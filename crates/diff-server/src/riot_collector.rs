@@ -9,7 +9,9 @@ use rusqlite::{params, Connection};
 use serde::Serialize;
 use tracing::{info, warn};
 
-use crate::riot_models::{platform_to_regional, short_patch, LeagueListDto, MatchDto};
+use crate::riot_models::{
+    platform_to_regional, short_patch, LeagueListDto, MatchDto, MatchTimelineDto,
+};
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -289,6 +291,28 @@ impl RiotCollector {
                     }
                 }
 
+                // Best-effort: fetch Match-V5 Timeline for real starting items, early 10m items & exact buy order/times
+                let tl_url = format!(
+                    "https://{regional}.api.riotgames.com/lol/match/v5/matches/{}/timeline",
+                    m.metadata.match_id
+                );
+                match self.get_json::<MatchTimelineDto>(&tl_url).await {
+                    Ok(tl) => {
+                        if let Ok(tl_json) = serde_json::to_string(&tl) {
+                            if let Ok(conn) = db.lock() {
+                                let _ = conn.execute(
+                                    "INSERT OR IGNORE INTO match_timelines (match_id, payload_json, ingested_at)
+                                     VALUES (?1, ?2, ?3)",
+                                    params![m.metadata.match_id, tl_json, now],
+                                );
+                            }
+                        }
+                    }
+                    Err(err) => {
+                        warn!(error = %err, match_id = %m.metadata.match_id, "Skipping timeline fetch error");
+                    }
+                }
+
                 fetched_matches += 1;
                 if fetched_matches == 1 || fetched_matches % 5 == 0 || fetched_matches == max_matches {
                     info!(
@@ -327,5 +351,73 @@ impl RiotCollector {
             queued_puuids,
             total_in_db,
         })
+    }
+
+    /// Backfill Match-V5 Timelines for matches already stored in `match_samples`
+    /// that do not yet have a corresponding row in `match_timelines`.
+    pub async fn sync_missing_timelines(
+        &self,
+        db: &Mutex<Connection>,
+        platform: &str,
+        max_timelines: u32,
+    ) -> Result<u32> {
+        let missing_ids: Vec<String> = db
+            .lock()
+            .ok()
+            .and_then(|conn| {
+                let mut stmt = conn
+                    .prepare(
+                        "SELECT m.match_id FROM match_samples m
+                         LEFT JOIN match_timelines t ON m.match_id = t.match_id
+                         WHERE t.match_id IS NULL
+                         LIMIT ?1",
+                    )
+                    .ok()?;
+                let rows = stmt
+                    .query_map(params![max_timelines], |r| r.get::<_, String>(0))
+                    .ok()?;
+                Some(rows.flatten().collect())
+            })
+            .unwrap_or_default();
+
+        if missing_ids.is_empty() {
+            info!("All stored matches already have timelines");
+            return Ok(0);
+        }
+
+        let mut fetched = 0u32;
+        for match_id in missing_ids {
+            let regional = match match_id.split('_').next().unwrap_or(platform) {
+                p if !p.is_empty() => platform_to_regional(p),
+                _ => platform_to_regional(platform),
+            };
+            let url = format!(
+                "https://{regional}.api.riotgames.com/lol/match/v5/matches/{match_id}/timeline"
+            );
+            match self.get_json::<MatchTimelineDto>(&url).await {
+                Ok(tl) => {
+                    let payload_json = serde_json::to_string(&tl)?;
+                    let now = SystemTime::now()
+                        .duration_since(UNIX_EPOCH)
+                        .map(|d| d.as_secs() as i64)
+                        .unwrap_or(0);
+                    if let Ok(conn) = db.lock() {
+                        let _ = conn.execute(
+                            "INSERT OR IGNORE INTO match_timelines (match_id, payload_json, ingested_at)
+                             VALUES (?1, ?2, ?3)",
+                            params![match_id, payload_json, now],
+                        );
+                    }
+                    fetched += 1;
+                    if fetched == 1 || fetched % 10 == 0 {
+                        info!(fetched, %match_id, "Timeline backfill progress");
+                    }
+                }
+                Err(err) => {
+                    warn!(error = %err, %match_id, "Failed to fetch match timeline");
+                }
+            }
+        }
+        Ok(fetched)
     }
 }

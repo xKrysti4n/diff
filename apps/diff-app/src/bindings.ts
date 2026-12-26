@@ -145,6 +145,36 @@ export type AugmentRecommendation_Serialize = {
 
 export type AugmentVerdict = "bestPick" | "pickable" | "reroll";
 
+export type BuildAnalytics = BuildAnalytics_Serialize | BuildAnalytics_Deserialize;
+
+export type BuildAnalytics_Deserialize = {
+	totalGames?: number,
+	summonerSpells?: SpellPairStat[],
+	startingSets?: ItemSetStat_Deserialize[],
+	earlyItems?: ItemSlotStat_Deserialize[],
+	coreSets?: ItemSetStat_Deserialize[],
+	boots?: ItemSlotStat_Deserialize[],
+	item1?: ItemSlotStat_Deserialize[],
+	item2?: ItemSlotStat_Deserialize[],
+	item3?: ItemSlotStat_Deserialize[],
+	item4?: ItemSlotStat_Deserialize[],
+	item5?: ItemSlotStat_Deserialize[],
+};
+
+export type BuildAnalytics_Serialize = {
+	totalGames: number,
+	summonerSpells: SpellPairStat[],
+	startingSets: ItemSetStat_Serialize[],
+	earlyItems: ItemSlotStat_Serialize[],
+	coreSets: ItemSetStat_Serialize[],
+	boots: ItemSlotStat_Serialize[],
+	item1: ItemSlotStat_Serialize[],
+	item2: ItemSlotStat_Serialize[],
+	item3: ItemSlotStat_Serialize[],
+	item4: ItemSlotStat_Serialize[],
+	item5: ItemSlotStat_Serialize[],
+};
+
 export type CacheStatus = {
 	patch: string,
 	cacheDir: string,
@@ -170,6 +200,7 @@ export type ChampionBuild_Deserialize = {
 	items: ItemBuildPath,
 	matchups: MatchupEntry[],
 	augments: AugmentRecommendation_Deserialize[],
+	analytics?: BuildAnalytics_Deserialize,
 };
 
 export type ChampionBuild_Serialize = {
@@ -185,6 +216,7 @@ export type ChampionBuild_Serialize = {
 	items: ItemBuildPath,
 	matchups: MatchupEntry[],
 	augments: AugmentRecommendation_Serialize[],
+	analytics: BuildAnalytics_Serialize,
 };
 
 export type ChampionId = number;
@@ -313,6 +345,58 @@ export type ItemInfo = {
 	gold: number,
 	plaintext: string,
 	iconUrl: string,
+};
+
+export type ItemSetStat = ItemSetStat_Serialize | ItemSetStat_Deserialize;
+
+export type ItemSetStat_Deserialize = {
+	items: ItemStack_Deserialize[],
+	winRate: number | null,
+	pickRate: number | null,
+	games: number,
+	withBoots?: boolean,
+};
+
+export type ItemSetStat_Serialize = {
+	items: ItemStack_Serialize[],
+	winRate: number | null,
+	pickRate: number | null,
+	games: number,
+	withBoots: boolean,
+};
+
+export type ItemSlotStat = ItemSlotStat_Serialize | ItemSlotStat_Deserialize;
+
+export type ItemSlotStat_Deserialize = {
+	/**  `None` represents "No Boots" in the Boots slot. */
+	itemId?: ItemId | null,
+	winRate: number | null,
+	pickRate: number | null,
+	games: number,
+	/**  Average purchase time in minutes (e.g. `11` for `11m`), if available. */
+	avgTimeMin?: number | null,
+};
+
+export type ItemSlotStat_Serialize = {
+	/**  `None` represents "No Boots" in the Boots slot. */
+	itemId: ItemId | null,
+	winRate: number | null,
+	pickRate: number | null,
+	games: number,
+	/**  Average purchase time in minutes (e.g. `11` for `11m`), if available. */
+	avgTimeMin: number | null,
+};
+
+export type ItemStack = ItemStack_Serialize | ItemStack_Deserialize;
+
+export type ItemStack_Deserialize = {
+	itemId: ItemId,
+	count?: number,
+};
+
+export type ItemStack_Serialize = {
+	itemId: ItemId,
+	count: number,
 };
 
 export type LcuStatus = LcuStatus_Serialize | LcuStatus_Deserialize;
@@ -474,6 +558,13 @@ export type RunePageSetup = {
 
 export type SkillKey = "Q" | "W" | "E" | "R";
 
+export type SpellPairStat = {
+	spells: [SummonerSpellId, SummonerSpellId],
+	winRate: number | null,
+	pickRate: number | null,
+	games: number,
+};
+
 export type StateSnapshot = StateSnapshot_Serialize | StateSnapshot_Deserialize;
 
 export type StateSnapshot_Deserialize = {
@@ -539,6 +630,8 @@ export type TierListEntry_Deserialize = {
 	pickRate: number | null,
 	banRate: number | null,
 	matches: number,
+	counters?: ChampionId[],
+	trend?: number,
 };
 
 export type TierListEntry_Serialize = {
@@ -549,6 +642,8 @@ export type TierListEntry_Serialize = {
 	pickRate: number | null,
 	banRate: number | null,
 	matches: number,
+	counters: ChampionId[],
+	trend: number,
 };
 
 export type TierListFilter = TierListFilter_Serialize | TierListFilter_Deserialize;

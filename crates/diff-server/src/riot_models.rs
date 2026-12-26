@@ -21,7 +21,7 @@ pub struct MatchDto {
     pub info: MatchInfo,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MatchMetadata {
     pub match_id: String,
@@ -47,6 +47,8 @@ pub struct MatchInfo {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ParticipantDto {
+    #[serde(default)]
+    pub participant_id: u32,
     pub champion_id: u32,
     pub team_id: u32,
     #[serde(default)]
@@ -142,6 +144,45 @@ pub struct TeamDto {
 #[serde(rename_all = "camelCase")]
 pub struct BanDto {
     pub champion_id: i32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MatchTimelineDto {
+    #[serde(default)]
+    pub metadata: MatchMetadata,
+    pub info: TimelineInfoDto,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TimelineInfoDto {
+    #[serde(default)]
+    pub frames: Vec<TimelineFrameDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TimelineFrameDto {
+    #[serde(default)]
+    pub events: Vec<TimelineEventDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TimelineEventDto {
+    #[serde(rename = "type", default)]
+    pub event_type: String,
+    #[serde(default)]
+    pub timestamp: u64,
+    #[serde(default)]
+    pub participant_id: u32,
+    #[serde(default)]
+    pub item_id: u32,
+    #[serde(default)]
+    pub before_id: u32,
+    #[serde(default)]
+    pub after_id: u32,
 }
 
 pub fn platform_to_regional(platform: &str) -> &'static str {

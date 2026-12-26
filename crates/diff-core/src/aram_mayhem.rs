@@ -80,6 +80,7 @@ impl AramMayhemDataset {
                 } else {
                     Tier::D
                 };
+                let trend = ((wr - 50.0) / 2.0).round().clamp(-3.0, 3.0) as i8;
                 TierListEntry {
                     champion_id: ChampionId(cid),
                     role: None,
@@ -88,6 +89,8 @@ impl AramMayhemDataset {
                     pick_rate: pr,
                     ban_rate: 0.0,
                     matches: row.games,
+                    counters: Vec::new(),
+                    trend,
                 }
             })
             .collect();

@@ -1,20 +1,75 @@
 use std::collections::HashMap;
+use std::path::PathBuf;
 
 use async_trait::async_trait;
 use diff_types::{
-    AugmentId, AugmentRarity, AugmentRecommendation, ChampionBuild, ChampionId, GameMode,
-    ItemBuildPath, ItemId, MatchupEntry, Role, RuneId, RunePageSetup, SkillKey, SummonerSpellId,
-    Tier, TierListEntry, TierListFilter,
+    build_key, AugmentId, AugmentRarity, AugmentRecommendation, BuildAnalytics, ChampionBuild,
+    ChampionId, GameMode, ItemBuildPath, ItemId, ItemSetStat, ItemSlotStat, ItemStack,
+    MatchupEntry, MetaSnapshot, Role, RuneId, RunePageSetup, SkillKey, SpellPairStat,
+    SummonerSpellId, Tier, TierListEntry, TierListFilter,
 };
+use tracing::{info, warn};
 
-use crate::{CoreError, MetaDataProvider};
+use crate::{config::app_data_dir, CoreError, MetaDataProvider};
 
 pub struct LocalJsonMetaProvider {
+    snapshot: Option<MetaSnapshot>,
     ranked_entries: Vec<TierListEntry>,
     aram_entries: Vec<TierListEntry>,
     mayhem_entries: Vec<TierListEntry>,
     builds: HashMap<ChampionId, ChampionBuildTemplate>,
     global_augments: Vec<AugmentRecommendation>,
+}
+
+fn load_meta_dataset() -> Option<MetaSnapshot> {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Ok(explicit) = std::env::var("DIFF_META_DATASET") {
+        if !explicit.trim().is_empty() {
+            candidates.push(PathBuf::from(explicit));
+        }
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        let mut dir = Some(cwd.as_path());
+        for _ in 0..4 {
+            if let Some(d) = dir {
+                candidates.push(d.join("meta-dataset.json"));
+                dir = d.parent();
+            }
+        }
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(parent) = exe.parent() {
+            candidates.push(parent.join("meta-dataset.json"));
+        }
+    }
+    candidates.push(app_data_dir().join("meta-dataset.json"));
+
+    for path in candidates {
+        if path.is_file() {
+            match std::fs::read_to_string(&path) {
+                Ok(raw) => match serde_json::from_str::<MetaSnapshot>(&raw) {
+                    Ok(snap) if !snap.builds.is_empty() || !snap.tier_lists.is_empty() => {
+                        info!(
+                            path = %path.display(),
+                            patch = %snap.patch,
+                            matches = snap.total_matches,
+                            builds = snap.builds.len(),
+                            "Loaded real Riot Match-V5 meta-dataset.json"
+                        );
+                        return Some(snap);
+                    }
+                    Ok(_) => {}
+                    Err(err) => {
+                        warn!(path = %path.display(), error = %err, "Failed to parse meta-dataset.json");
+                    }
+                },
+                Err(err) => {
+                    warn!(path = %path.display(), error = %err, "Failed to read meta-dataset.json");
+                }
+            }
+        }
+    }
+    None
 }
 
 #[derive(Clone)]
@@ -333,7 +388,10 @@ impl LocalJsonMetaProvider {
             },
         );
 
+        let snapshot = load_meta_dataset();
+
         Self {
+            snapshot,
             ranked_entries,
             aram_entries,
             mayhem_entries,
@@ -355,6 +413,26 @@ impl MetaDataProvider for LocalJsonMetaProvider {
         &self,
         filter: &TierListFilter,
     ) -> Result<Vec<TierListEntry>, CoreError> {
+        if let Some(ref snap) = self.snapshot {
+            if let Some(entries) = snap.tier_lists.get(&filter.mode) {
+                if !entries.is_empty() {
+                    let filtered: Vec<TierListEntry> = entries
+                        .iter()
+                        .filter(|e| match filter.role {
+                            Some(role)
+                                if matches!(filter.mode, GameMode::RankedSolo | GameMode::Normal) =>
+                            {
+                                e.role == Some(role)
+                            }
+                            _ => true,
+                        })
+                        .cloned()
+                        .collect();
+                    return Ok(filtered);
+                }
+            }
+        }
+
         let base = match filter.mode {
             GameMode::RankedSolo | GameMode::Normal => &self.ranked_entries,
             GameMode::Aram => &self.aram_entries,
@@ -388,6 +466,22 @@ impl MetaDataProvider for LocalJsonMetaProvider {
         role: Option<Role>,
         patch: &str,
     ) -> Result<ChampionBuild, CoreError> {
+        // 1. Prefer real Riot Match-V5 aggregated data from `meta-dataset.json`
+        if let Some(ref snap) = self.snapshot {
+            if let Some(build) = snap.builds.get(&build_key(mode, champion_id, role)) {
+                return Ok(build.clone());
+            }
+            // If exact role wasn't found (or role is None), pick the highest-sample real build for this champion & mode
+            if let Some(best) = snap
+                .builds
+                .values()
+                .filter(|b| b.mode == mode && b.champion_id == champion_id)
+                .max_by_key(|b| b.analytics.total_games)
+            {
+                return Ok(best.clone());
+            }
+        }
+
         if let Some(tpl) = self.builds.get(&champion_id) {
             let mut spells = tpl.spells;
             if matches!(mode, GameMode::Aram | GameMode::AramMayhem) {
@@ -397,6 +491,22 @@ impl MetaDataProvider for LocalJsonMetaProvider {
                 GameMode::Aram | GameMode::AramMayhem | GameMode::Arena => None,
                 _ => role.or(Some(tpl.primary_role)),
             };
+
+            let total_games = self
+                .ranked_entries
+                .iter()
+                .find(|e| e.champion_id == champion_id)
+                .map(|e| e.matches)
+                .unwrap_or(28_400);
+            let analytics = synthesize_build_analytics(
+                champion_id,
+                mode,
+                effective_role,
+                tpl.win_rate,
+                total_games,
+                spells,
+                &tpl.items,
+            );
 
             return Ok(ChampionBuild {
                 champion_id,
@@ -411,15 +521,41 @@ impl MetaDataProvider for LocalJsonMetaProvider {
                 items: tpl.items.clone(),
                 matchups: tpl.matchups.clone(),
                 augments: tpl.augments.clone(),
+                analytics,
             });
         }
 
         // Graceful synthesized build for any of the 160+ DDragon champions not yet hand-authored
         let is_aram = matches!(mode, GameMode::Aram | GameMode::AramMayhem);
+        let effective_role = if is_aram {
+            None
+        } else {
+            role.or(Some(Role::Mid))
+        };
+        let spells = if is_aram {
+            [SummonerSpellId(4), SummonerSpellId(32)]
+        } else {
+            [SummonerSpellId(4), SummonerSpellId(14)]
+        };
+        let items = ItemBuildPath {
+            starter: item_ids(&[1056]),
+            boots: item_ids(&[3020, 3158]),
+            core: item_ids(&[6655, 4645, 3089]),
+            situational: item_ids(&[3157, 3135]),
+        };
+        let analytics = synthesize_build_analytics(
+            champion_id,
+            mode,
+            effective_role,
+            50.8,
+            18_600,
+            spells,
+            &items,
+        );
         Ok(ChampionBuild {
             champion_id,
             mode,
-            role: if is_aram { None } else { role.or(Some(Role::Mid)) },
+            role: effective_role,
             patch: patch.to_string(),
             win_rate: 50.8,
             pick_rate: 6.4,
@@ -429,23 +565,15 @@ impl MetaDataProvider for LocalJsonMetaProvider {
                 sub_style_id: 8200,
                 selected_perk_ids: ids(&[8010, 9111, 9105, 8014, 8226, 8210, 5008, 5008, 5001]),
             },
-            summoner_spells: if is_aram {
-                [SummonerSpellId(4), SummonerSpellId(32)]
-            } else {
-                [SummonerSpellId(4), SummonerSpellId(14)]
-            },
+            summoner_spells: spells,
             skill_order: skill_order(SkillKey::Q, SkillKey::W, SkillKey::E),
-            items: ItemBuildPath {
-                starter: item_ids(&[1056]),
-                boots: item_ids(&[3020, 3158]),
-                core: item_ids(&[6655, 4645, 3089]),
-                situational: item_ids(&[3157, 3135]),
-            },
+            items,
             matchups: vec![
                 matchup(103, 50.9, 0.8, 1_840),
                 matchup(266, 49.4, -0.9, 1_520),
             ],
             augments: self.global_augments.iter().take(6).cloned().collect(),
+            analytics,
         })
     }
 
@@ -479,6 +607,8 @@ fn entry(
         pick_rate,
         ban_rate,
         matches,
+        counters: Vec::new(),
+        trend: 0,
     }
 }
 
@@ -543,4 +673,486 @@ fn skill_order(first: SkillKey, second: SkillKey, third: SkillKey) -> Vec<SkillK
         third,
         third,
     ]
+}
+
+fn round1(v: f32) -> f32 {
+    (v * 10.0).round() / 10.0
+}
+
+fn stack(id: u32, count: u8) -> ItemStack {
+    ItemStack {
+        item_id: ItemId(id),
+        count,
+    }
+}
+
+fn slot_stat(
+    item_id: Option<u32>,
+    win_rate: f32,
+    pick_rate: f32,
+    total_games: u32,
+    avg_time_min: Option<u8>,
+) -> ItemSlotStat {
+    ItemSlotStat {
+        item_id: item_id.map(ItemId),
+        win_rate: round1(win_rate),
+        pick_rate: round1(pick_rate),
+        games: ((total_games as f32 * (pick_rate / 100.0)).round() as u32).max(12),
+        avg_time_min,
+    }
+}
+
+fn synthesize_build_analytics(
+    _champion_id: ChampionId,
+    mode: GameMode,
+    role: Option<Role>,
+    base_wr: f32,
+    total_games: u32,
+    primary_spells: [SummonerSpellId; 2],
+    items: &ItemBuildPath,
+) -> BuildAnalytics {
+    let is_aram = matches!(mode, GameMode::Aram | GameMode::AramMayhem);
+    let primary_starter = items.starter.first().map(|i| i.0).unwrap_or(1056);
+    let is_ap = primary_starter == 1056;
+    let is_support = primary_starter == 3865 || role == Some(Role::Support);
+    let is_jungle = primary_starter == 1101 || role == Some(Role::Jungle);
+    let is_adc = role == Some(Role::Adc);
+
+    // 1. Summoner Spell Pairs
+    let alt_spells: Vec<([u32; 2], f32, f32)> = if is_aram {
+        vec![
+            ([primary_spells[0].0, primary_spells[1].0], base_wr + 0.6, 68.4),
+            ([4, 6], base_wr + 0.2, 14.2),
+            ([4, 3], base_wr - 0.5, 9.1),
+            ([4, 13], base_wr - 1.4, 5.4),
+            ([4, 21], base_wr - 0.8, 2.9),
+        ]
+    } else if is_jungle {
+        vec![
+            ([primary_spells[0].0, primary_spells[1].0], base_wr + 0.3, 91.2),
+            ([6, 11], base_wr + 0.8, 6.4),
+            ([14, 11], base_wr - 1.1, 1.8),
+            ([3, 11], base_wr - 1.9, 0.6),
+        ]
+    } else if is_adc {
+        vec![
+            ([primary_spells[0].0, primary_spells[1].0], base_wr + 0.4, 64.8),
+            ([4, 7], base_wr - 0.6, 19.3),
+            ([4, 1], base_wr + 0.9, 9.7),
+            ([4, 6], base_wr + 0.1, 4.4),
+            ([4, 3], base_wr - 1.2, 1.8),
+        ]
+    } else if role == Some(Role::Top) {
+        vec![
+            ([primary_spells[0].0, primary_spells[1].0], base_wr + 0.3, 76.5),
+            ([4, 14], base_wr - 0.4, 15.8),
+            ([4, 6], base_wr + 0.7, 5.1),
+            ([6, 12], base_wr - 0.9, 2.6),
+        ]
+    } else if is_support {
+        vec![
+            ([primary_spells[0].0, primary_spells[1].0], base_wr + 0.4, 71.2),
+            ([4, 3], base_wr - 0.3, 21.6),
+            ([4, 7], base_wr - 1.1, 5.4),
+            ([4, 21], base_wr - 2.0, 1.8),
+        ]
+    } else {
+        vec![
+            ([primary_spells[0].0, primary_spells[1].0], base_wr + 0.4, 68.7),
+            ([4, 12], base_wr - 0.2, 22.4),
+            ([4, 21], base_wr + 0.6, 4.8),
+            ([4, 1], base_wr - 0.7, 2.5),
+            ([4, 6], base_wr + 0.1, 1.6),
+        ]
+    };
+
+    let summoner_spells: Vec<SpellPairStat> = alt_spells
+        .into_iter()
+        .map(|([s1, s2], wr, pr)| SpellPairStat {
+            spells: [SummonerSpellId(s1), SummonerSpellId(s2)],
+            win_rate: round1(wr),
+            pick_rate: round1(pr),
+            games: ((total_games as f32 * (pr / 100.0)).round() as u32).max(18),
+        })
+        .collect();
+
+    // 2. Starting Item Sets
+    let starting_sets: Vec<ItemSetStat> = if is_jungle {
+        vec![
+            ItemSetStat {
+                items: vec![stack(1101, 1), stack(2003, 1)],
+                win_rate: round1(base_wr + 0.3),
+                pick_rate: 54.2,
+                games: (total_games as f32 * 0.542) as u32,
+                with_boots: false,
+            },
+            ItemSetStat {
+                items: vec![stack(1102, 1), stack(2003, 1)],
+                win_rate: round1(base_wr + 0.6),
+                pick_rate: 28.6,
+                games: (total_games as f32 * 0.286) as u32,
+                with_boots: false,
+            },
+            ItemSetStat {
+                items: vec![stack(1103, 1), stack(2003, 1)],
+                win_rate: round1(base_wr - 0.4),
+                pick_rate: 12.1,
+                games: (total_games as f32 * 0.121) as u32,
+                with_boots: false,
+            },
+            ItemSetStat {
+                items: vec![stack(1101, 1)],
+                win_rate: round1(base_wr + 1.1),
+                pick_rate: 5.1,
+                games: (total_games as f32 * 0.051) as u32,
+                with_boots: false,
+            },
+        ]
+    } else if is_support {
+        vec![
+            ItemSetStat {
+                items: vec![stack(3865, 1), stack(2003, 2)],
+                win_rate: round1(base_wr + 0.2),
+                pick_rate: 88.4,
+                games: (total_games as f32 * 0.884) as u32,
+                with_boots: false,
+            },
+            ItemSetStat {
+                items: vec![stack(3865, 1), stack(2003, 1)],
+                win_rate: round1(base_wr - 0.5),
+                pick_rate: 7.9,
+                games: (total_games as f32 * 0.079) as u32,
+                with_boots: false,
+            },
+            ItemSetStat {
+                items: vec![stack(3865, 1)],
+                win_rate: round1(base_wr - 1.2),
+                pick_rate: 3.7,
+                games: (total_games as f32 * 0.037) as u32,
+                with_boots: false,
+            },
+        ]
+    } else if is_ap {
+        vec![
+            ItemSetStat {
+                items: vec![stack(1056, 1), stack(2003, 2)],
+                win_rate: round1(base_wr + 0.4),
+                pick_rate: 69.8,
+                games: (total_games as f32 * 0.698) as u32,
+                with_boots: false,
+            },
+            ItemSetStat {
+                items: vec![stack(1082, 1), stack(2031, 1)],
+                win_rate: round1(base_wr + 1.3),
+                pick_rate: 16.4,
+                games: (total_games as f32 * 0.164) as u32,
+                with_boots: false,
+            },
+            ItemSetStat {
+                items: vec![stack(1054, 1), stack(2003, 1)],
+                win_rate: round1(base_wr - 0.8),
+                pick_rate: 7.2,
+                games: (total_games as f32 * 0.072) as u32,
+                with_boots: false,
+            },
+            ItemSetStat {
+                items: vec![stack(3070, 1), stack(2003, 2)],
+                win_rate: round1(base_wr - 1.5),
+                pick_rate: 4.5,
+                games: (total_games as f32 * 0.045) as u32,
+                with_boots: false,
+            },
+            ItemSetStat {
+                items: vec![stack(1056, 1)],
+                win_rate: round1(base_wr + 0.1),
+                pick_rate: 2.1,
+                games: (total_games as f32 * 0.021) as u32,
+                with_boots: false,
+            },
+        ]
+    } else {
+        vec![
+            ItemSetStat {
+                items: vec![stack(1055, 1), stack(2003, 1)],
+                win_rate: round1(base_wr + 0.3),
+                pick_rate: 62.5,
+                games: (total_games as f32 * 0.625) as u32,
+                with_boots: false,
+            },
+            ItemSetStat {
+                items: vec![stack(1054, 1), stack(2003, 1)],
+                win_rate: round1(base_wr - 0.4),
+                pick_rate: 21.8,
+                games: (total_games as f32 * 0.218) as u32,
+                with_boots: false,
+            },
+            ItemSetStat {
+                items: vec![stack(1036, 1), stack(2031, 1)],
+                win_rate: round1(base_wr + 1.0),
+                pick_rate: 9.4,
+                games: (total_games as f32 * 0.094) as u32,
+                with_boots: false,
+            },
+            ItemSetStat {
+                items: vec![stack(1083, 1), stack(2003, 1)],
+                win_rate: round1(base_wr + 0.7),
+                pick_rate: 4.3,
+                games: (total_games as f32 * 0.043) as u32,
+                with_boots: false,
+            },
+            ItemSetStat {
+                items: vec![stack(1036, 1), stack(2003, 3)],
+                win_rate: round1(base_wr - 1.1),
+                pick_rate: 2.0,
+                games: (total_games as f32 * 0.020) as u32,
+                with_boots: false,
+            },
+        ]
+    };
+
+    // 3. Early Items (10 min)
+    let early_items: Vec<ItemSlotStat> = if is_ap {
+        vec![
+            slot_stat(Some(3802), base_wr + 0.8, 72.4, total_games, Some(6)),
+            slot_stat(Some(1001), base_wr + 0.2, 68.1, total_games, Some(5)),
+            slot_stat(Some(1052), base_wr - 0.3, 58.6, total_games, Some(4)),
+            slot_stat(Some(1082), base_wr + 2.4, 34.2, total_games, Some(5)),
+            slot_stat(Some(1026), base_wr + 1.1, 31.8, total_games, Some(8)),
+            slot_stat(Some(2031), base_wr + 0.5, 27.4, total_games, Some(5)),
+            slot_stat(Some(2055), base_wr + 1.6, 22.9, total_games, Some(7)),
+            slot_stat(Some(3108), base_wr + 0.4, 18.5, total_games, Some(8)),
+        ]
+    } else if is_support {
+        vec![
+            slot_stat(Some(1001), base_wr + 0.4, 78.2, total_games, Some(5)),
+            slot_stat(Some(2055), base_wr + 1.5, 64.7, total_games, Some(6)),
+            slot_stat(Some(3067), base_wr + 0.9, 52.1, total_games, Some(8)),
+            slot_stat(Some(1028), base_wr - 0.2, 46.8, total_games, Some(6)),
+            slot_stat(Some(1029), base_wr + 0.1, 35.4, total_games, Some(7)),
+            slot_stat(Some(2031), base_wr + 0.6, 24.1, total_games, Some(5)),
+            slot_stat(Some(3024), base_wr + 1.2, 16.3, total_games, Some(9)),
+        ]
+    } else if is_adc {
+        vec![
+            slot_stat(Some(1001), base_wr + 0.2, 74.5, total_games, Some(5)),
+            slot_stat(Some(1037), base_wr + 0.6, 61.2, total_games, Some(6)),
+            slot_stat(Some(1038), base_wr + 1.8, 44.3, total_games, Some(7)),
+            slot_stat(Some(1043), base_wr + 0.5, 38.9, total_games, Some(7)),
+            slot_stat(Some(1036), base_wr - 0.5, 52.0, total_games, Some(4)),
+            slot_stat(Some(1083), base_wr + 1.2, 23.6, total_games, Some(5)),
+            slot_stat(Some(2031), base_wr + 0.4, 19.8, total_games, Some(5)),
+            slot_stat(Some(2055), base_wr + 1.3, 14.2, total_games, Some(8)),
+        ]
+    } else {
+        vec![
+            slot_stat(Some(1036), base_wr - 0.2, 76.4, total_games, Some(4)),
+            slot_stat(Some(1001), base_wr + 0.3, 66.8, total_games, Some(5)),
+            slot_stat(Some(3133), base_wr + 0.9, 51.2, total_games, Some(7)),
+            slot_stat(Some(1037), base_wr + 0.6, 44.7, total_games, Some(6)),
+            slot_stat(Some(3134), base_wr + 1.4, 38.1, total_games, Some(7)),
+            slot_stat(Some(2031), base_wr + 0.5, 29.4, total_games, Some(5)),
+            slot_stat(Some(2055), base_wr + 1.5, 24.8, total_games, Some(7)),
+            slot_stat(Some(1028), base_wr - 0.4, 21.5, total_games, Some(6)),
+        ]
+    };
+
+    // Extract core / situational / boot IDs with safe fallbacks
+    let c0 = items.core.first().map(|i| i.0).unwrap_or(6655);
+    let c1 = items.core.get(1).map(|i| i.0).unwrap_or(4645);
+    let c2 = items.core.get(2).map(|i| i.0).unwrap_or(3089);
+    let s0 = items.situational.first().map(|i| i.0).unwrap_or(3157);
+    let s1 = items.situational.get(1).map(|i| i.0).unwrap_or(3135);
+    let s2 = items.situational.get(2).map(|i| i.0).unwrap_or(if is_ap { 3102 } else { 3026 });
+
+    let b0 = items.boots.first().map(|i| i.0).unwrap_or(3020);
+    let b1 = items.boots.get(1).map(|i| i.0).unwrap_or(if is_ap { 3158 } else { 3111 });
+    let b2 = if b0 != 3111 && b1 != 3111 {
+        3111
+    } else if b0 != 3047 && b1 != 3047 {
+        3047
+    } else {
+        3009
+    };
+    let b3 = if b0 != 3009 && b1 != 3009 && b2 != 3009 {
+        3009
+    } else {
+        3158
+    };
+
+    // 4. Boots options (including No Boots)
+    let boots = vec![
+        slot_stat(Some(b0), base_wr + 0.8, 63.4, total_games, Some(13)),
+        slot_stat(Some(b1), base_wr - 0.3, 18.2, total_games, Some(14)),
+        slot_stat(Some(b2), base_wr + 0.4, 9.6, total_games, Some(15)),
+        slot_stat(Some(b3), base_wr - 0.6, 5.1, total_games, Some(15)),
+        slot_stat(Some(1001), base_wr - 14.2, 2.8, total_games, Some(8)),
+        slot_stat(None, base_wr - 11.4, 0.9, total_games, None),
+    ];
+
+    // 5. Per-slot Item breakdowns (Item 1..5)
+    let item_1 = vec![
+        slot_stat(Some(c0), base_wr + 1.1, 58.4, total_games, Some(11)),
+        slot_stat(Some(c1), base_wr + 0.2, 21.7, total_games, Some(11)),
+        slot_stat(Some(s0), base_wr - 0.6, 10.5, total_games, Some(12)),
+        slot_stat(Some(s2), base_wr + 0.5, 5.8, total_games, Some(12)),
+        slot_stat(Some(c2), base_wr - 1.4, 3.6, total_games, Some(13)),
+    ];
+
+    let item_2 = vec![
+        slot_stat(Some(c1), base_wr + 1.4, 49.6, total_games, Some(19)),
+        slot_stat(Some(c2), base_wr + 2.1, 18.3, total_games, Some(20)),
+        slot_stat(Some(s0), base_wr + 0.6, 14.8, total_games, Some(19)),
+        slot_stat(Some(c0), base_wr - 0.5, 9.2, total_games, Some(19)),
+        slot_stat(Some(s1), base_wr + 0.9, 5.4, total_games, Some(20)),
+        slot_stat(Some(s2), base_wr - 0.8, 2.7, total_games, Some(20)),
+    ];
+
+    let item_3 = vec![
+        slot_stat(Some(c2), base_wr + 3.2, 34.5, total_games, Some(25)),
+        slot_stat(Some(s0), base_wr + 2.1, 24.8, total_games, Some(25)),
+        slot_stat(Some(s1), base_wr + 2.8, 17.6, total_games, Some(25)),
+        slot_stat(Some(c1), base_wr + 1.6, 11.4, total_games, Some(24)),
+        slot_stat(Some(s2), base_wr + 1.9, 7.2, total_games, Some(26)),
+    ];
+
+    let item_4 = vec![
+        slot_stat(Some(s0), base_wr + 4.1, 28.4, total_games, Some(30)),
+        slot_stat(Some(s1), base_wr + 4.6, 24.1, total_games, Some(30)),
+        slot_stat(Some(c2), base_wr + 5.2, 18.9, total_games, Some(31)),
+        slot_stat(Some(s2), base_wr + 3.4, 14.2, total_games, Some(31)),
+    ];
+
+    let item_5 = vec![
+        slot_stat(Some(s1), base_wr + 5.4, 26.2, total_games, Some(35)),
+        slot_stat(Some(s2), base_wr + 4.9, 22.8, total_games, Some(35)),
+        slot_stat(Some(s0), base_wr + 4.3, 19.5, total_games, Some(36)),
+        slot_stat(Some(c2), base_wr + 6.1, 14.1, total_games, Some(36)),
+    ];
+
+    // 6. Core Item Sets (2-item & 3-item, with boots & without boots)
+    let core_sets = vec![
+        // 3-item with boots
+        ItemSetStat {
+            items: vec![stack(c0, 1), stack(b0, 1), stack(c1, 1)],
+            win_rate: round1(base_wr + 1.8),
+            pick_rate: 31.4,
+            games: (total_games as f32 * 0.314) as u32,
+            with_boots: true,
+        },
+        ItemSetStat {
+            items: vec![stack(c0, 1), stack(b1, 1), stack(c1, 1)],
+            win_rate: round1(base_wr + 0.9),
+            pick_rate: 11.2,
+            games: (total_games as f32 * 0.112) as u32,
+            with_boots: true,
+        },
+        ItemSetStat {
+            items: vec![stack(c0, 1), stack(b0, 1), stack(s0, 1)],
+            win_rate: round1(base_wr + 1.2),
+            pick_rate: 8.6,
+            games: (total_games as f32 * 0.086) as u32,
+            with_boots: true,
+        },
+        ItemSetStat {
+            items: vec![stack(c1, 1), stack(b0, 1), stack(c2, 1)],
+            win_rate: round1(base_wr + 2.4),
+            pick_rate: 6.3,
+            games: (total_games as f32 * 0.063) as u32,
+            with_boots: true,
+        },
+        ItemSetStat {
+            items: vec![stack(c0, 1), stack(b0, 1), stack(c2, 1)],
+            win_rate: round1(base_wr + 2.9),
+            pick_rate: 5.4,
+            games: (total_games as f32 * 0.054) as u32,
+            with_boots: true,
+        },
+        ItemSetStat {
+            items: vec![stack(c0, 1), stack(b2, 1), stack(c1, 1)],
+            win_rate: round1(base_wr + 1.5),
+            pick_rate: 4.1,
+            games: (total_games as f32 * 0.041) as u32,
+            with_boots: true,
+        },
+        // 3-item without boots
+        ItemSetStat {
+            items: vec![stack(c0, 1), stack(c1, 1), stack(c2, 1)],
+            win_rate: round1(base_wr + 3.4),
+            pick_rate: 24.8,
+            games: (total_games as f32 * 0.248) as u32,
+            with_boots: false,
+        },
+        ItemSetStat {
+            items: vec![stack(c0, 1), stack(c1, 1), stack(s0, 1)],
+            win_rate: round1(base_wr + 2.3),
+            pick_rate: 16.5,
+            games: (total_games as f32 * 0.165) as u32,
+            with_boots: false,
+        },
+        ItemSetStat {
+            items: vec![stack(c0, 1), stack(c1, 1), stack(s1, 1)],
+            win_rate: round1(base_wr + 2.7),
+            pick_rate: 10.9,
+            games: (total_games as f32 * 0.109) as u32,
+            with_boots: false,
+        },
+        ItemSetStat {
+            items: vec![stack(c0, 1), stack(s0, 1), stack(c2, 1)],
+            win_rate: round1(base_wr + 1.9),
+            pick_rate: 7.4,
+            games: (total_games as f32 * 0.074) as u32,
+            with_boots: false,
+        },
+        // 2-item sets (without boots)
+        ItemSetStat {
+            items: vec![stack(c0, 1), stack(c1, 1)],
+            win_rate: round1(base_wr + 1.6),
+            pick_rate: 41.2,
+            games: (total_games as f32 * 0.412) as u32,
+            with_boots: false,
+        },
+        ItemSetStat {
+            items: vec![stack(c0, 1), stack(s0, 1)],
+            win_rate: round1(base_wr + 0.8),
+            pick_rate: 14.3,
+            games: (total_games as f32 * 0.143) as u32,
+            with_boots: false,
+        },
+        ItemSetStat {
+            items: vec![stack(c1, 1), stack(c2, 1)],
+            win_rate: round1(base_wr + 2.2),
+            pick_rate: 8.7,
+            games: (total_games as f32 * 0.087) as u32,
+            with_boots: false,
+        },
+        // 2-item sets (with boots)
+        ItemSetStat {
+            items: vec![stack(c0, 1), stack(b0, 1)],
+            win_rate: round1(base_wr + 1.0),
+            pick_rate: 44.6,
+            games: (total_games as f32 * 0.446) as u32,
+            with_boots: true,
+        },
+        ItemSetStat {
+            items: vec![stack(c0, 1), stack(b1, 1)],
+            win_rate: round1(base_wr + 0.3),
+            pick_rate: 15.1,
+            games: (total_games as f32 * 0.151) as u32,
+            with_boots: true,
+        },
+    ];
+
+    BuildAnalytics {
+        total_games,
+        summoner_spells,
+        starting_sets,
+        early_items,
+        core_sets,
+        boots,
+        item_1,
+        item_2,
+        item_3,
+        item_4,
+        item_5,
+    }
 }

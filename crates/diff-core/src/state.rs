@@ -229,15 +229,44 @@ impl AppCore {
                     Tier::D
                 };
 
+                let rounded_wr = (wr * 10.0).round() / 10.0;
                 entries.push(TierListEntry {
                     champion_id: champ.id,
                     role: role_opt,
                     tier,
-                    win_rate: (wr * 10.0).round() / 10.0,
+                    win_rate: rounded_wr,
                     pick_rate: (pr * 10.0).round() / 10.0,
                     ban_rate: (br * 10.0).round() / 10.0,
                     matches,
+                    counters: Vec::new(),
+                    trend: ((rounded_wr - 50.0) / 1.8).round().clamp(-3.0, 3.0) as i8,
                 });
+            }
+        }
+
+        // Populate counters and trend for ranked entries when not provided by upstream
+        if is_ranked {
+            let champ_by_id: HashMap<ChampionId, &ChampionSummary> = catalog
+                .champions
+                .iter()
+                .map(|c| (c.id, c))
+                .collect();
+            for entry in &mut entries {
+                if entry.counters.is_empty() {
+                    if let Some(champ) = champ_by_id.get(&entry.champion_id) {
+                        let mut matchups = build_role_matchups(champ, entry.role, &catalog);
+                        matchups.sort_by(|a, b| a.delta.total_cmp(&b.delta));
+                        entry.counters = matchups
+                            .into_iter()
+                            .filter(|m| m.delta < 0.0)
+                            .take(3)
+                            .map(|m| m.opponent_id)
+                            .collect();
+                    }
+                }
+                if entry.trend == 0 && (entry.win_rate - 50.0).abs() >= 1.5 {
+                    entry.trend = ((entry.win_rate - 50.0) / 2.0).round().clamp(-3.0, 3.0) as i8;
+                }
             }
         }
 

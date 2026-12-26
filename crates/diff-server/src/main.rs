@@ -19,14 +19,15 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use diff_core::{LocalJsonMetaProvider, MetaDataProvider};
 use diff_types::{
-    AugmentRecommendation, ChampionBuild, ChampionId, GameMode, Role, TierListEntry, TierListFilter,
+    build_key, AugmentRecommendation, ChampionBuild, ChampionId, GameMode, MetaSnapshot, Role,
+    TierListEntry, TierListFilter,
 };
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use tokio::sync::RwLock;
 use tracing::{info, warn};
 
-use crate::aggregator::{aggregate_from_db, build_key, MetaSnapshot};
+use crate::aggregator::aggregate_from_db;
 use crate::riot_collector::{RiotCollector, SyncReport};
 
 struct ServerState {
@@ -70,6 +71,11 @@ fn init_db(path: &str) -> Result<Connection> {
             match_id TEXT PRIMARY KEY,
             patch TEXT NOT NULL,
             queue_id INTEGER NOT NULL,
+            payload_json TEXT NOT NULL,
+            ingested_at INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS match_timelines (
+            match_id TEXT PRIMARY KEY,
             payload_json TEXT NOT NULL,
             ingested_at INTEGER NOT NULL
         );
@@ -271,6 +277,36 @@ async fn main() -> Result<()> {
             builds = initial_snap.builds.len(),
             matches = initial_snap.total_matches,
             "Exported meta-dataset.json from SQLite"
+        );
+        return Ok(());
+    }
+    if args.iter().any(|a| a == "--sync-timelines") {
+        let api_key = std::env::var("RIOT_API_KEY")
+            .expect("Set RIOT_API_KEY env var before running `diff-server --sync-timelines`");
+        let platform = std::env::var("RIOT_PLATFORM").unwrap_or_else(|_| "EUW1".into());
+        let max_timelines: u32 = std::env::var("RIOT_MAX_TIMELINES")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(200);
+        let rate_ms: u64 = std::env::var("RIOT_RATE_DELAY_MS")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(1250);
+
+        let db_mutex = Mutex::new(db);
+        let collector = RiotCollector::new(&api_key, rate_ms)?;
+        let fetched = collector
+            .sync_missing_timelines(&db_mutex, &platform, max_timelines)
+            .await?;
+        info!(fetched, "Timeline backfill complete");
+
+        let conn = db_mutex.lock().unwrap();
+        let snap = aggregate_from_db(&conn)?;
+        std::fs::write("meta-dataset.json", serde_json::to_string_pretty(&snap)?)?;
+        info!(
+            builds = snap.builds.len(),
+            matches = snap.total_matches,
+            "Exported meta-dataset.json with timeline analytics"
         );
         return Ok(());
     }
