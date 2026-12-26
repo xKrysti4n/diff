@@ -1,0 +1,2879 @@
+<!doctype html>
+<html lang="en" data-theme="obsidian">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>diff — UI/UX Redesign Prototype</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    /* =====================================================================
+       DESIGN TOKENS — 3 LIVE-SWITCHABLE AESTHETIC DIRECTIONS
+       ===================================================================== */
+    :root,
+    [data-theme="obsidian"] {
+      --bg-canvas: #06070a;
+      --bg-app: #090b10;
+      --bg-rail: #07090d;
+      --bg-surface: #0f1219;
+      --bg-surface-2: #151923;
+      --bg-surface-hover: #1b202d;
+      --border-subtle: rgba(255, 255, 255, 0.065);
+      --border-strong: rgba(255, 255, 255, 0.13);
+      --text-primary: #f4f6fb;
+      --text-secondary: #98a2b3;
+      --text-muted: #5d677a;
+
+      --accent: #c8ff3d;
+      --accent-fg: #090b10;
+      --accent-soft: rgba(200, 255, 61, 0.11);
+      --accent-border: rgba(200, 255, 61, 0.32);
+      --accent-glow: 0 0 28px rgba(200, 255, 61, 0.16);
+
+      --secondary: #38bdf8;
+      --secondary-soft: rgba(56, 189, 248, 0.12);
+      --secondary-border: rgba(56, 189, 248, 0.32);
+
+      --win: #34d399;
+      --win-soft: rgba(52, 211, 153, 0.12);
+      --loss: #fb7185;
+      --loss-soft: rgba(251, 113, 133, 0.12);
+      --warn: #fbbf24;
+      --warn-soft: rgba(251, 191, 36, 0.12);
+      --prismatic: #c084fc;
+
+      --hero-tint: rgba(9, 11, 16, 0.86);
+      --radius-sm: 6px;
+      --radius-md: 10px;
+      --radius-lg: 14px;
+      --app-ambient: radial-gradient(900px 420px at 15% -10%, rgba(200, 255, 61, 0.055), transparent 60%),
+                     radial-gradient(700px 400px at 88% 0%, rgba(56, 189, 248, 0.05), transparent 60%);
+    }
+
+    [data-theme="hextech"] {
+      --bg-canvas: #04070d;
+      --bg-app: #070c15;
+      --bg-rail: #050911;
+      --bg-surface: #0c1321;
+      --bg-surface-2: #121c2e;
+      --bg-surface-hover: #18253c;
+      --border-subtle: rgba(216, 180, 106, 0.11);
+      --border-strong: rgba(216, 180, 106, 0.26);
+      --text-primary: #f5f2e9;
+      --text-secondary: #9ba8be;
+      --text-muted: #5d6d87;
+
+      --accent: #dfb868;
+      --accent-fg: #0b0f17;
+      --accent-soft: rgba(223, 184, 104, 0.13);
+      --accent-border: rgba(223, 184, 104, 0.4);
+      --accent-glow: 0 0 28px rgba(223, 184, 104, 0.18);
+
+      --secondary: #2dd4bf;
+      --secondary-soft: rgba(45, 212, 191, 0.12);
+      --secondary-border: rgba(45, 212, 191, 0.35);
+
+      --win: #2dd4bf;
+      --win-soft: rgba(45, 212, 191, 0.12);
+      --loss: #f43f5e;
+      --loss-soft: rgba(244, 63, 94, 0.12);
+      --warn: #eab308;
+      --warn-soft: rgba(234, 179, 8, 0.12);
+      --prismatic: #d8b4fe;
+
+      --hero-tint: rgba(7, 12, 21, 0.84);
+      --radius-sm: 4px;
+      --radius-md: 8px;
+      --radius-lg: 12px;
+      --app-ambient: radial-gradient(850px 440px at 18% -12%, rgba(223, 184, 104, 0.08), transparent 60%),
+                     radial-gradient(750px 440px at 90% 5%, rgba(45, 212, 191, 0.075), transparent 60%);
+    }
+
+    [data-theme="kinetic"] {
+      --bg-canvas: #050509;
+      --bg-app: #080810;
+      --bg-rail: #06060c;
+      --bg-surface: rgba(18, 18, 32, 0.78);
+      --bg-surface-2: rgba(26, 26, 46, 0.86);
+      --bg-surface-hover: rgba(36, 36, 62, 0.92);
+      --border-subtle: rgba(168, 85, 247, 0.14);
+      --border-strong: rgba(56, 189, 248, 0.3);
+      --text-primary: #f8fafc;
+      --text-secondary: #a5a8c4;
+      --text-muted: #666a88;
+
+      --accent: #38bdf8;
+      --accent-fg: #050814;
+      --accent-soft: rgba(56, 189, 248, 0.14);
+      --accent-border: rgba(56, 189, 248, 0.42);
+      --accent-glow: 0 0 32px rgba(56, 189, 248, 0.24);
+
+      --secondary: #c084fc;
+      --secondary-soft: rgba(192, 132, 252, 0.15);
+      --secondary-border: rgba(192, 132, 252, 0.4);
+
+      --win: #4ade80;
+      --win-soft: rgba(74, 222, 128, 0.14);
+      --loss: #fb7185;
+      --loss-soft: rgba(251, 113, 133, 0.14);
+      --warn: #fbbf24;
+      --warn-soft: rgba(251, 191, 36, 0.14);
+      --prismatic: #e879f9;
+
+      --hero-tint: rgba(8, 8, 16, 0.82);
+      --radius-sm: 8px;
+      --radius-md: 12px;
+      --radius-lg: 16px;
+      --app-ambient: radial-gradient(900px 460px at 10% -10%, rgba(56, 189, 248, 0.11), transparent 60%),
+                     radial-gradient(800px 460px at 90% 10%, rgba(192, 132, 252, 0.12), transparent 60%);
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      scrollbar-width: thin;
+      scrollbar-color: rgba(255,255,255,0.14) transparent;
+    }
+
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      background: var(--bg-canvas);
+      color: var(--text-primary);
+      height: 100vh;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      -webkit-font-smoothing: antialiased;
+      transition: background 0.25s ease, color 0.25s ease;
+    }
+
+    .font-display { font-family: 'Space Grotesk', 'Inter', sans-serif; }
+    .font-mono { font-family: 'JetBrains Mono', monospace; font-variant-numeric: tabular-nums; }
+    .tabular { font-variant-numeric: tabular-nums; }
+
+    /* =====================================================================
+       PROTOTYPE CONTROL STRIP (outside the app window)
+       ===================================================================== */
+    .proto-bar {
+      height: 44px;
+      flex-shrink: 0;
+      background: #040507;
+      border-bottom: 1px solid rgba(255,255,255,0.08);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 18px;
+      gap: 12px;
+      font-size: 12px;
+      z-index: 60;
+    }
+    .proto-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .proto-badge {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 10px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      padding: 3px 8px;
+      border-radius: 999px;
+      background: rgba(255,255,255,0.07);
+      color: #cbd5e1;
+      border: 1px solid rgba(255,255,255,0.1);
+    }
+    .theme-pills {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      background: rgba(255,255,255,0.04);
+      padding: 3px;
+      border-radius: 9px;
+      border: 1px solid rgba(255,255,255,0.07);
+    }
+    .theme-pill {
+      border: none;
+      background: transparent;
+      color: #94a3b8;
+      padding: 5px 11px;
+      border-radius: 6px;
+      font-size: 11.5px;
+      font-weight: 500;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      transition: all 0.18s ease;
+    }
+    .theme-pill:hover { color: #f8fafc; }
+    .theme-pill.active {
+      background: rgba(255,255,255,0.12);
+      color: #fff;
+      box-shadow: inset 0 1px 0 rgba(255,255,255,0.12);
+    }
+    .swatch {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+    }
+    .proto-right {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .proto-btn {
+      border: 1px solid rgba(255,255,255,0.12);
+      background: rgba(255,255,255,0.05);
+      color: #cbd5e1;
+      padding: 5px 10px;
+      border-radius: 7px;
+      font-size: 11px;
+      font-weight: 500;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: all 0.15s ease;
+    }
+    .proto-btn:hover { background: rgba(255,255,255,0.1); color: #fff; }
+    .proto-btn.on {
+      border-color: var(--accent-border);
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+
+    /* =====================================================================
+       APP SHELL (FRAMELESS TAURI DESKTOP WINDOW)
+       ===================================================================== */
+    .stage {
+      flex: 1;
+      padding: 14px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      position: relative;
+      background: radial-gradient(1200px 600px at 50% 0%, rgba(255,255,255,0.025), transparent 70%);
+    }
+
+    .app-window {
+      width: 100%;
+      max-width: 1420px;
+      height: 100%;
+      background: var(--bg-app);
+      background-image: var(--app-ambient);
+      border: 1px solid var(--border-strong);
+      border-radius: 14px;
+      box-shadow: 0 28px 90px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255,255,255,0.03) inset;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      position: relative;
+      transition: background 0.25s ease, border-color 0.25s ease;
+    }
+
+    /* Custom Frameless Titlebar */
+    .titlebar {
+      height: 44px;
+      flex-shrink: 0;
+      display: grid;
+      grid-template-columns: 240px 1fr 260px;
+      align-items: center;
+      padding: 0 14px;
+      border-bottom: 1px solid var(--border-subtle);
+      background: rgba(0, 0, 0, 0.24);
+      backdrop-filter: blur(12px);
+      user-select: none;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      cursor: pointer;
+    }
+    .brand-mark {
+      width: 24px;
+      height: 24px;
+      border-radius: 6px;
+      background: var(--accent);
+      color: var(--accent-fg);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: 'Space Grotesk', sans-serif;
+      font-weight: 700;
+      font-size: 14px;
+      box-shadow: var(--accent-glow);
+      letter-spacing: -0.04em;
+    }
+    .brand-name {
+      font-family: 'Space Grotesk', sans-serif;
+      font-weight: 700;
+      font-size: 15px;
+      letter-spacing: -0.02em;
+    }
+    .patch-tag {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 10px;
+      color: var(--text-secondary);
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      padding: 2px 6px;
+      border-radius: 5px;
+    }
+
+    .cmd-trigger {
+      justify-self: center;
+      width: 100%;
+      max-width: 390px;
+      height: 29px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: 8px;
+      color: var(--text-muted);
+      padding: 0 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      cursor: pointer;
+      transition: all 0.16s ease;
+    }
+    .cmd-trigger:hover {
+      border-color: var(--border-strong);
+      color: var(--text-secondary);
+      background: var(--bg-surface-2);
+    }
+    .cmd-trigger-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .kbd {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 10px;
+      padding: 1px 5px;
+      border-radius: 4px;
+      border: 1px solid var(--border-subtle);
+      background: rgba(255,255,255,0.04);
+      color: var(--text-secondary);
+    }
+
+    .titlebar-right {
+      justify-self: end;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .lcu-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11px;
+      color: var(--text-secondary);
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      padding: 4px 9px;
+      border-radius: 999px;
+    }
+    .pulse-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--win);
+      box-shadow: 0 0 8px var(--win);
+      animation: pulse 2s infinite;
+    }
+    .pulse-dot.off { background: var(--text-muted); box-shadow: none; animation: none; }
+    .pulse-dot.ingame { background: var(--secondary); box-shadow: 0 0 8px var(--secondary); }
+    @keyframes pulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.55; transform: scale(0.88); }
+    }
+
+    .win-controls {
+      display: flex;
+      align-items: center;
+      gap: 2px;
+      margin-left: 6px;
+    }
+    .win-btn {
+      width: 26px;
+      height: 24px;
+      border: none;
+      background: transparent;
+      color: var(--text-muted);
+      border-radius: 5px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 12px;
+    }
+    .win-btn:hover { background: rgba(255,255,255,0.08); color: var(--text-primary); }
+    .win-btn.close:hover { background: #e11d48; color: #fff; }
+
+    /* Body: Left Rail + Main Viewport */
+    .app-body {
+      flex: 1;
+      display: flex;
+      overflow: hidden;
+    }
+
+    .nav-rail {
+      width: 72px;
+      flex-shrink: 0;
+      background: var(--bg-rail);
+      border-right: 1px solid var(--border-subtle);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: space-between;
+      padding: 12px 0;
+    }
+    .rail-group {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+      width: 100%;
+      padding: 0 8px;
+    }
+    .rail-btn {
+      width: 100%;
+      padding: 9px 4px;
+      border-radius: var(--radius-md);
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--text-muted);
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 4px;
+      position: relative;
+      transition: all 0.16s ease;
+    }
+    .rail-btn svg { width: 18px; height: 18px; stroke-width: 1.8; }
+    .rail-btn span { font-size: 10px; font-weight: 500; letter-spacing: 0.01em; }
+    .rail-btn:hover {
+      background: var(--bg-surface);
+      color: var(--text-primary);
+    }
+    .rail-btn.active {
+      background: var(--accent-soft);
+      border-color: var(--accent-border);
+      color: var(--accent);
+    }
+    .rail-btn.active::before {
+      content: '';
+      position: absolute;
+      left: -8px;
+      top: 10px;
+      bottom: 10px;
+      width: 3px;
+      border-radius: 0 4px 4px 0;
+      background: var(--accent);
+      box-shadow: var(--accent-glow);
+    }
+    .live-pip {
+      position: absolute;
+      top: 6px;
+      right: 10px;
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--prismatic);
+      box-shadow: 0 0 8px var(--prismatic);
+    }
+
+    .hud-rail-btn {
+      width: 100%;
+      padding: 8px 4px;
+      border-radius: var(--radius-md);
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-surface);
+      color: var(--text-secondary);
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 4px;
+      transition: all 0.16s ease;
+    }
+    .hud-rail-btn:hover { border-color: var(--border-strong); color: var(--text-primary); }
+    .hud-rail-btn.running {
+      border-color: var(--accent-border);
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+    .hud-rail-btn span { font-size: 9.5px; font-weight: 600; font-family: 'JetBrains Mono', monospace; }
+
+    /* Main Content Container */
+    .main-area {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      position: relative;
+    }
+
+    /* Live Match Context Bar */
+    .live-bar {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px 20px;
+      background: linear-gradient(90deg, var(--accent-soft), rgba(56,189,248,0.06));
+      border-bottom: 1px solid var(--accent-border);
+      font-size: 12px;
+      gap: 12px;
+    }
+    .live-bar.visible { display: flex; }
+    .live-bar-left { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+    .live-tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 10.5px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--accent);
+    }
+    .bench-strip { display: flex; align-items: center; gap: 5px; }
+    .bench-strip img {
+      width: 22px; height: 22px; border-radius: 5px;
+      border: 1px solid var(--border-strong);
+      cursor: pointer; transition: transform 0.14s ease, border-color 0.14s ease;
+    }
+    .bench-strip img:hover { transform: translateY(-1px); border-color: var(--accent); }
+
+    .view-scroll {
+      flex: 1;
+      overflow-y: auto;
+      padding: 20px 24px 28px;
+    }
+    .view-pane { display: none; animation: fadeIn 0.2s ease; }
+    .view-pane.active { display: block; }
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(4px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    /* =====================================================================
+       SHARED UI PRIMITIVES
+       ===================================================================== */
+    .card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-lg);
+      padding: 16px;
+    }
+    .section-title {
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--text-secondary);
+      display: flex;
+      align-items: center;
+      gap: 7px;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      padding: 8px 14px;
+      border-radius: var(--radius-sm);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-surface-2);
+      color: var(--text-primary);
+      transition: all 0.15s ease;
+    }
+    .btn:hover { background: var(--bg-surface-hover); border-color: var(--border-strong); }
+    .btn-primary {
+      background: var(--accent);
+      color: var(--accent-fg);
+      border-color: transparent;
+      box-shadow: var(--accent-glow);
+    }
+    .btn-primary:hover { filter: brightness(1.08); background: var(--accent); border-color: transparent; }
+    .btn-success {
+      background: var(--win-soft);
+      color: var(--win);
+      border-color: rgba(52,211,153,0.4);
+    }
+
+    .segmented {
+      display: inline-flex;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-sm);
+      padding: 3px;
+      gap: 2px;
+    }
+    .seg-btn {
+      border: none;
+      background: transparent;
+      color: var(--text-secondary);
+      padding: 5px 11px;
+      border-radius: 5px;
+      font-size: 11.5px;
+      font-weight: 500;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: all 0.14s ease;
+    }
+    .seg-btn:hover { color: var(--text-primary); }
+    .seg-btn.active {
+      background: var(--bg-surface-2);
+      color: var(--text-primary);
+      box-shadow: inset 0 1px 0 rgba(255,255,255,0.08);
+    }
+
+    .pill-badge {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 9.5px;
+      font-weight: 700;
+      padding: 2px 6px;
+      border-radius: 4px;
+      background: var(--accent-soft);
+      color: var(--accent);
+      border: 1px solid var(--accent-border);
+    }
+
+    .tier-chip {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 30px;
+      padding: 2px 7px;
+      border-radius: 5px;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 11px;
+      font-weight: 700;
+    }
+    .tier-Sp { background: var(--accent-soft); color: var(--accent); border: 1px solid var(--accent-border); }
+    .tier-S  { background: var(--warn-soft); color: var(--warn); border: 1px solid rgba(251,191,36,0.35); }
+    .tier-A  { background: var(--secondary-soft); color: var(--secondary); border: 1px solid var(--secondary-border); }
+    .tier-B  { background: rgba(255,255,255,0.06); color: var(--text-secondary); border: 1px solid var(--border-subtle); }
+
+    .wr-pos { color: var(--win); }
+    .wr-neg { color: var(--loss); }
+    .wr-neu { color: var(--text-secondary); }
+
+    .input-wrap {
+      position: relative;
+      display: flex;
+      align-items: center;
+    }
+    .input-wrap svg {
+      position: absolute;
+      left: 10px;
+      width: 14px;
+      height: 14px;
+      color: var(--text-muted);
+      pointer-events: none;
+    }
+    .input {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-sm);
+      color: var(--text-primary);
+      padding: 7px 10px 7px 31px;
+      font-size: 12px;
+      outline: none;
+      transition: border-color 0.15s ease;
+    }
+    .input:focus { border-color: var(--accent-border); }
+
+    /* =====================================================================
+       VIEW 1: TIER LIST (META HUB)
+       ===================================================================== */
+    .page-header {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      margin-bottom: 18px;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+    .page-title {
+      font-family: 'Space Grotesk', sans-serif;
+      font-size: 24px;
+      font-weight: 700;
+      letter-spacing: -0.025em;
+    }
+    .page-sub {
+      font-size: 12.5px;
+      color: var(--text-secondary);
+      margin-top: 3px;
+    }
+
+    .mode-tabs {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      border-bottom: 1px solid var(--border-subtle);
+      margin-bottom: 16px;
+    }
+    .mode-tab {
+      border: none;
+      background: transparent;
+      color: var(--text-secondary);
+      padding: 10px 14px;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      position: relative;
+      transition: color 0.15s ease;
+    }
+    .mode-tab:hover { color: var(--text-primary); }
+    .mode-tab.active { color: var(--text-primary); }
+    .mode-tab.active::after {
+      content: '';
+      position: absolute;
+      left: 0; right: 0; bottom: -1px;
+      height: 2px;
+      background: var(--accent);
+      box-shadow: var(--accent-glow);
+    }
+
+    .filter-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 18px;
+      flex-wrap: wrap;
+    }
+    .filter-left { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+    /* Tier Board 2.0 */
+    .tier-board { display: flex; flex-direction: column; gap: 12px; }
+    .tier-row {
+      display: grid;
+      grid-template-columns: 78px 1fr;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-lg);
+      overflow: hidden;
+    }
+    .tier-crest {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      border-right: 1px solid var(--border-subtle);
+      background: rgba(255,255,255,0.015);
+      position: relative;
+    }
+    .tier-crest::before {
+      content: '';
+      position: absolute;
+      left: 0; top: 0; bottom: 0;
+      width: 3px;
+    }
+    .tier-crest.t-Sp::before { background: var(--accent); box-shadow: var(--accent-glow); }
+    .tier-crest.t-S::before  { background: var(--warn); }
+    .tier-crest.t-A::before  { background: var(--secondary); }
+    .tier-crest.t-B::before  { background: var(--text-muted); }
+
+    .tier-letter {
+      font-family: 'Space Grotesk', sans-serif;
+      font-size: 22px;
+      font-weight: 700;
+      letter-spacing: -0.03em;
+    }
+    .tier-crest.t-Sp .tier-letter { color: var(--accent); }
+    .tier-crest.t-S  .tier-letter { color: var(--warn); }
+    .tier-crest.t-A  .tier-letter { color: var(--secondary); }
+    .tier-crest.t-B  .tier-letter { color: var(--text-secondary); }
+    .tier-count { font-family: 'JetBrains Mono', monospace; font-size: 10px; color: var(--text-muted); }
+
+    .tier-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+      gap: 8px;
+      padding: 12px;
+    }
+    .champ-tile {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 10px;
+      border-radius: var(--radius-md);
+      background: rgba(255,255,255,0.018);
+      border: 1px solid transparent;
+      cursor: pointer;
+      position: relative;
+      transition: all 0.16s ease;
+    }
+    .champ-tile:hover {
+      background: var(--bg-surface-2);
+      border-color: var(--border-strong);
+      transform: translateY(-1px);
+    }
+    .portrait-wrap { position: relative; flex-shrink: 0; }
+    .portrait-wrap img {
+      width: 42px;
+      height: 42px;
+      border-radius: 9px;
+      object-fit: cover;
+      border: 1px solid var(--border-strong);
+      display: block;
+    }
+    .role-dot {
+      position: absolute;
+      right: -4px;
+      bottom: -4px;
+      width: 17px;
+      height: 17px;
+      border-radius: 5px;
+      background: var(--bg-app);
+      border: 1px solid var(--border-strong);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 8.5px;
+      font-weight: 700;
+      color: var(--text-secondary);
+    }
+    .tile-meta { min-width: 0; flex: 1; }
+    .tile-name {
+      font-size: 13px;
+      font-weight: 600;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .tile-stats {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin-top: 2px;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 11px;
+    }
+    .star-btn {
+      position: absolute;
+      top: 6px;
+      right: 6px;
+      border: none;
+      background: transparent;
+      color: var(--text-muted);
+      cursor: pointer;
+      opacity: 0;
+      transition: opacity 0.14s ease, color 0.14s ease;
+      font-size: 13px;
+      line-height: 1;
+    }
+    .champ-tile:hover .star-btn, .star-btn.fav { opacity: 1; }
+    .star-btn.fav { color: var(--warn); }
+
+    /* Table 2.0 */
+    .table-wrap {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-lg);
+      overflow: hidden;
+    }
+    table.meta-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12.5px;
+    }
+    .meta-table th {
+      text-align: left;
+      padding: 11px 14px;
+      font-size: 10.5px;
+      text-transform: uppercase;
+      letter-spacing: 0.07em;
+      color: var(--text-muted);
+      background: rgba(255,255,255,0.02);
+      border-bottom: 1px solid var(--border-subtle);
+      font-weight: 600;
+    }
+    .meta-table th.num, .meta-table td.num { text-align: right; }
+    .meta-table td {
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--border-subtle);
+      vertical-align: middle;
+    }
+    .meta-table tbody tr {
+      cursor: pointer;
+      transition: background 0.12s ease;
+    }
+    .meta-table tbody tr:hover { background: var(--bg-surface-2); }
+    .meta-table tbody tr:last-child td { border-bottom: none; }
+
+    /* Bidirectional Win Rate Bar centered at 50% */
+    .wr-cell { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+    .bi-bar {
+      width: 92px;
+      height: 5px;
+      background: rgba(255,255,255,0.07);
+      border-radius: 99px;
+      position: relative;
+      overflow: hidden;
+    }
+    .bi-bar::after {
+      content: '';
+      position: absolute;
+      left: 50%; top: 0; bottom: 0;
+      width: 1px;
+      background: rgba(255,255,255,0.28);
+    }
+    .bi-fill {
+      position: absolute;
+      top: 0; bottom: 0;
+      border-radius: 99px;
+    }
+
+    /* =====================================================================
+       VIEW 2: CHAMPION BUILDS (CINEMATIC HERO + BENTO)
+       ===================================================================== */
+    .champ-hero {
+      position: relative;
+      border-radius: var(--radius-lg);
+      border: 1px solid var(--border-subtle);
+      overflow: hidden;
+      margin-bottom: 18px;
+      min-height: 176px;
+      display: flex;
+      align-items: flex-end;
+      padding: 20px 22px;
+      background: var(--bg-surface);
+    }
+    .champ-hero-bg {
+      position: absolute;
+      inset: 0;
+      background-size: cover;
+      background-position: center 22%;
+      filter: saturate(1.08);
+      transform: scale(1.03);
+      transition: background-image 0.35s ease;
+    }
+    .champ-hero-mask {
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(95deg, var(--bg-app) 12%, var(--hero-tint) 52%, rgba(0,0,0,0.28) 100%),
+                  linear-gradient(0deg, var(--bg-app) 0%, transparent 55%);
+    }
+    .champ-hero-content {
+      position: relative;
+      z-index: 2;
+      width: 100%;
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 20px;
+      flex-wrap: wrap;
+    }
+    .hero-left { display: flex; align-items: center; gap: 16px; }
+    .hero-portrait {
+      width: 72px;
+      height: 72px;
+      border-radius: 14px;
+      border: 2px solid var(--accent-border);
+      box-shadow: 0 10px 30px rgba(0,0,0,0.6);
+      object-fit: cover;
+    }
+    .hero-title-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .hero-name {
+      font-family: 'Space Grotesk', sans-serif;
+      font-size: 28px;
+      font-weight: 700;
+      letter-spacing: -0.03em;
+      line-height: 1.05;
+    }
+    .hero-epithet { font-size: 12.5px; color: var(--text-secondary); margin-top: 3px; }
+    .hero-kpis {
+      display: flex;
+      align-items: center;
+      gap: 18px;
+      margin-top: 10px;
+    }
+    .kpi { display: flex; align-items: baseline; gap: 6px; }
+    .kpi-label { font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-muted); }
+    .kpi-val { font-family: 'JetBrains Mono', monospace; font-size: 14px; font-weight: 700; }
+
+    .hero-actions { display: flex; flex-direction: column; align-items: flex-end; gap: 10px; }
+    .hero-switcher { display: flex; align-items: center; gap: 6px; }
+    .mini-champ-pick {
+      width: 30px; height: 30px;
+      border-radius: 7px;
+      border: 1px solid var(--border-strong);
+      overflow: hidden;
+      cursor: pointer;
+      opacity: 0.65;
+      transition: all 0.15s ease;
+    }
+    .mini-champ-pick:hover, .mini-champ-pick.active {
+      opacity: 1;
+      border-color: var(--accent);
+      transform: translateY(-2px);
+      box-shadow: var(--accent-glow);
+    }
+    .mini-champ-pick img { width: 100%; height: 100%; object-fit: cover; }
+
+    .build-grid {
+      display: grid;
+      grid-template-columns: 410px 1fr;
+      gap: 16px;
+    }
+    @media (max-width: 1120px) { .build-grid { grid-template-columns: 1fr; } }
+
+    .build-col { display: flex; flex-direction: column; gap: 16px; }
+
+    /* Visual Rune Tree */
+    .rune-layout {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px;
+      margin-top: 14px;
+    }
+    .rune-tree {
+      background: rgba(255,255,255,0.02);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-md);
+      padding: 14px 12px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 12px;
+      position: relative;
+    }
+    .rune-tree-head {
+      font-size: 10px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.1em;
+    }
+    .rune-node {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      width: 100%;
+      padding: 5px 8px;
+      border-radius: 8px;
+      background: rgba(0,0,0,0.22);
+      border: 1px solid var(--border-subtle);
+    }
+    .rune-node.keystone {
+      flex-direction: column;
+      text-align: center;
+      padding: 10px;
+      background: radial-gradient(circle at 50% 30%, var(--accent-soft), rgba(0,0,0,0.25));
+      border-color: var(--accent-border);
+    }
+    .rune-node img {
+      width: 28px; height: 28px;
+      border-radius: 50%;
+      background: #0b0d12;
+      border: 1px solid var(--border-strong);
+      padding: 2px;
+    }
+    .rune-node.keystone img {
+      width: 48px; height: 48px;
+      border-color: var(--accent);
+      box-shadow: var(--accent-glow);
+    }
+    .rune-name { font-size: 11.5px; font-weight: 600; }
+    .rune-sub { font-size: 10px; color: var(--text-muted); }
+
+    .shards-row {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+      width: 100%;
+      margin-top: auto;
+    }
+    .shard-pill {
+      background: rgba(0,0,0,0.28);
+      border: 1px solid var(--border-subtle);
+      border-radius: 7px;
+      padding: 6px 4px;
+      text-align: center;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 10px;
+      color: var(--text-secondary);
+    }
+
+    /* Item Build Flow */
+    .item-flow {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      margin-top: 14px;
+    }
+    .item-flow-top {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+    }
+    .item-stage {
+      background: rgba(255,255,255,0.02);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-md);
+      padding: 12px;
+    }
+    .item-stage.core {
+      background: linear-gradient(135deg, var(--accent-soft), rgba(255,255,255,0.015));
+      border-color: var(--accent-border);
+    }
+    .stage-label {
+      font-size: 10px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--text-muted);
+      margin-bottom: 10px;
+      display: flex;
+      justify-content: space-between;
+    }
+    .item-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .item-tile {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 4px;
+      cursor: pointer;
+    }
+    .item-tile img {
+      width: 44px;
+      height: 44px;
+      border-radius: 9px;
+      border: 1px solid var(--border-strong);
+      transition: transform 0.15s ease, border-color 0.15s ease;
+    }
+    .item-tile:hover img { transform: translateY(-2px); border-color: var(--accent); }
+    .item-gold {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 10px;
+      color: var(--warn);
+    }
+    .flow-arrow { color: var(--text-muted); font-size: 14px; margin-bottom: 14px; }
+
+    /* Skill Priority + Grid */
+    .skill-priority {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin: 12px 0 14px;
+    }
+    .skill-badge {
+      width: 30px; height: 30px;
+      border-radius: 8px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: 'Space Grotesk', sans-serif;
+      font-weight: 700;
+      font-size: 14px;
+      background: var(--accent-soft);
+      border: 1px solid var(--accent-border);
+      color: var(--accent);
+    }
+    .skill-badge.sec {
+      background: var(--bg-surface-2);
+      border-color: var(--border-strong);
+      color: var(--text-primary);
+    }
+    .skill-matrix {
+      display: grid;
+      grid-template-columns: 26px repeat(18, 1fr);
+      gap: 4px;
+      align-items: center;
+    }
+    .sk-lvl {
+      text-align: center;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 10px;
+      color: var(--text-muted);
+      margin-bottom: 3px;
+    }
+    .sk-key {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--text-secondary);
+    }
+    .sk-cell {
+      height: 22px;
+      border-radius: 4px;
+      background: rgba(255,255,255,0.03);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 10px;
+      font-weight: 700;
+    }
+    .sk-cell.on {
+      background: var(--accent-soft);
+      border: 1px solid var(--accent-border);
+      color: var(--accent);
+    }
+    .sk-cell.ult {
+      background: var(--secondary-soft);
+      border: 1px solid var(--secondary-border);
+      color: var(--secondary);
+    }
+
+    /* Matchups */
+    .matchup-list { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; }
+    .matchup-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px 10px;
+      border-radius: var(--radius-sm);
+      background: rgba(255,255,255,0.02);
+      border: 1px solid transparent;
+      cursor: pointer;
+      transition: all 0.14s ease;
+    }
+    .matchup-row:hover { background: var(--bg-surface-2); border-color: var(--border-subtle); }
+    .matchup-left { display: flex; align-items: center; gap: 10px; }
+    .matchup-left img { width: 30px; height: 30px; border-radius: 7px; border: 1px solid var(--border-strong); }
+
+    /* =====================================================================
+       VIEW 3: ARAM MAYHEM (FLAGSHIP 3-CARD AUGMENTS SHOWCASE)
+       ===================================================================== */
+    .mayhem-stage {
+      background: linear-gradient(180deg, rgba(255,255,255,0.025), rgba(255,255,255,0.01));
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-lg);
+      padding: 18px 20px 22px;
+      margin-bottom: 18px;
+      position: relative;
+      overflow: hidden;
+    }
+    .mayhem-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 18px;
+      flex-wrap: wrap;
+    }
+    .aug-cards-3 {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 16px;
+    }
+    @media (max-width: 960px) { .aug-cards-3 { grid-template-columns: 1fr; } }
+
+    .aug-card {
+      position: relative;
+      border-radius: 16px;
+      padding: 20px 18px;
+      background: var(--bg-app);
+      border: 1px solid var(--border-strong);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      overflow: hidden;
+      transition: transform 0.22s ease, box-shadow 0.22s ease;
+    }
+    .aug-card:hover { transform: translateY(-4px); }
+
+    /* Rarity styling */
+    .aug-card.rarity-prismatic {
+      border-color: rgba(216, 180, 254, 0.45);
+      background: radial-gradient(circle at 50% 0%, rgba(192,132,252,0.18), transparent 55%),
+                  radial-gradient(circle at 80% 100%, rgba(56,189,248,0.12), transparent 50%),
+                  var(--bg-app);
+      box-shadow: 0 12px 40px rgba(192, 132, 252, 0.12);
+    }
+    .aug-card.rarity-prismatic::before {
+      content: '';
+      position: absolute;
+      inset: -1px;
+      border-radius: 16px;
+      padding: 1px;
+      background: linear-gradient(125deg, rgba(192,132,252,0.7), rgba(56,189,248,0.6), rgba(244,114,182,0.7), rgba(192,132,252,0.7));
+      background-size: 220% 220%;
+      animation: shimmer 5s linear infinite;
+      -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+      -webkit-mask-composite: xor;
+      mask-composite: exclude;
+      pointer-events: none;
+    }
+    @keyframes shimmer {
+      0% { background-position: 0% 50%; }
+      50% { background-position: 100% 50%; }
+      100% { background-position: 0% 50%; }
+    }
+    .aug-card.rarity-gold {
+      border-color: rgba(251, 191, 36, 0.45);
+      background: radial-gradient(circle at 50% 0%, rgba(251,191,36,0.15), transparent 58%), var(--bg-app);
+    }
+    .aug-card.rarity-silver {
+      border-color: rgba(148, 163, 184, 0.35);
+      background: radial-gradient(circle at 50% 0%, rgba(148,163,184,0.11), transparent 58%), var(--bg-app);
+    }
+
+    .verdict-ribbon {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 10.5px;
+      font-weight: 700;
+      letter-spacing: 0.1em;
+      padding: 4px 12px;
+      border-radius: 999px;
+      margin-bottom: 14px;
+    }
+    .verdict-best { background: var(--win-soft); color: var(--win); border: 1px solid rgba(52,211,153,0.45); box-shadow: 0 0 18px rgba(52,211,153,0.18); }
+    .verdict-pick { background: var(--secondary-soft); color: var(--secondary); border: 1px solid var(--secondary-border); }
+    .verdict-reroll { background: var(--loss-soft); color: var(--loss); border: 1px solid rgba(251,113,133,0.4); }
+
+    .aug-emblem {
+      width: 62px;
+      height: 62px;
+      border-radius: 16px;
+      background: rgba(255,255,255,0.04);
+      border: 1px solid var(--border-strong);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 26px;
+      margin-bottom: 12px;
+    }
+    .aug-delta-big {
+      font-family: 'Space Grotesk', sans-serif;
+      font-size: 28px;
+      font-weight: 700;
+      letter-spacing: -0.03em;
+      margin-bottom: 2px;
+    }
+    .aug-sub-stats {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 11px;
+      color: var(--text-secondary);
+      margin-bottom: 14px;
+    }
+    .aug-name {
+      font-family: 'Space Grotesk', sans-serif;
+      font-size: 16px;
+      font-weight: 700;
+      margin-bottom: 6px;
+    }
+    .aug-note {
+      font-size: 12px;
+      line-height: 1.5;
+      color: var(--text-secondary);
+      background: rgba(255,255,255,0.03);
+      border: 1px solid var(--border-subtle);
+      border-radius: 9px;
+      padding: 8px 10px;
+      width: 100%;
+      margin-top: auto;
+    }
+
+    .aug-db-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+      gap: 10px;
+    }
+    .aug-db-card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-md);
+      padding: 13px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      transition: border-color 0.15s ease;
+    }
+    .aug-db-card:hover { border-color: var(--border-strong); }
+
+    /* =====================================================================
+       VIEW 4: DRAFT ASSISTANT (TACTICAL 5v5 BOARD)
+       ===================================================================== */
+    .bans-strip {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      padding: 10px 16px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-md);
+      margin-bottom: 14px;
+    }
+    .ban-group { display: flex; align-items: center; gap: 6px; }
+    .ban-slot {
+      width: 28px; height: 28px;
+      border-radius: 6px;
+      overflow: hidden;
+      border: 1px solid var(--border-subtle);
+      position: relative;
+      filter: grayscale(0.75) brightness(0.75);
+    }
+    .ban-slot img { width: 100%; height: 100%; object-fit: cover; }
+    .ban-slot::after {
+      content: '';
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(135deg, transparent 46%, var(--loss) 48%, var(--loss) 52%, transparent 54%);
+    }
+
+    .draft-3col {
+      display: grid;
+      grid-template-columns: 270px 1fr 270px;
+      gap: 16px;
+      align-items: start;
+    }
+    @media (max-width: 1120px) { .draft-3col { grid-template-columns: 1fr; } }
+
+    .team-col { display: flex; flex-direction: column; gap: 8px; }
+    .team-label {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      padding: 0 4px 4px;
+      display: flex;
+      justify-content: space-between;
+    }
+    .draft-slot {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 10px;
+      border-radius: var(--radius-md);
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .draft-slot:hover { background: var(--bg-surface-2); border-color: var(--border-strong); }
+    .draft-slot.you {
+      border-color: var(--accent-border);
+      background: linear-gradient(90deg, var(--accent-soft), var(--bg-surface));
+      box-shadow: var(--accent-glow);
+    }
+    .draft-slot-avatar {
+      width: 42px; height: 42px;
+      border-radius: 9px;
+      border: 1px solid var(--border-strong);
+      background: rgba(255,255,255,0.03);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      flex-shrink: 0;
+      font-size: 16px;
+      color: var(--text-muted);
+    }
+    .draft-slot-avatar img { width: 100%; height: 100%; object-fit: cover; }
+
+    .draft-center { display: flex; flex-direction: column; gap: 14px; }
+    .gauge-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .prob-bar {
+      height: 10px;
+      border-radius: 99px;
+      overflow: hidden;
+      display: flex;
+      background: rgba(255,255,255,0.08);
+      margin: 10px 0 6px;
+    }
+    .rec-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 11px 12px;
+      border-radius: var(--radius-md);
+      background: rgba(255,255,255,0.02);
+      border: 1px solid var(--border-subtle);
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .rec-row:hover { background: var(--bg-surface-2); border-color: var(--accent-border); }
+    .reason-pills { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 5px; }
+    .reason-pill {
+      font-size: 10px;
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: rgba(255,255,255,0.05);
+      border: 1px solid var(--border-subtle);
+      color: var(--text-secondary);
+    }
+    .reason-pill.good { background: var(--win-soft); color: var(--win); border-color: rgba(52,211,153,0.3); }
+    .reason-pill.pool { background: var(--warn-soft); color: var(--warn); border-color: rgba(251,191,36,0.3); }
+
+    /* =====================================================================
+       VIEW 5: SETTINGS (SECTIONED + CUSTOM TOGGLES)
+       ===================================================================== */
+    .settings-shell {
+      display: grid;
+      grid-template-columns: 210px 1fr;
+      gap: 20px;
+      max-width: 980px;
+    }
+    .settings-nav { display: flex; flex-direction: column; gap: 4px; }
+    .settings-tab {
+      text-align: left;
+      padding: 9px 12px;
+      border-radius: var(--radius-sm);
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--text-secondary);
+      font-size: 12.5px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    .settings-tab:hover { background: var(--bg-surface); color: var(--text-primary); }
+    .settings-tab.active {
+      background: var(--accent-soft);
+      border-color: var(--accent-border);
+      color: var(--accent);
+      font-weight: 600;
+    }
+    .toggle-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 13px 0;
+      border-bottom: 1px solid var(--border-subtle);
+      gap: 16px;
+    }
+    .toggle-row:last-child { border-bottom: none; }
+    .switch {
+      width: 40px;
+      height: 22px;
+      border-radius: 99px;
+      background: rgba(255,255,255,0.12);
+      border: 1px solid var(--border-subtle);
+      position: relative;
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: all 0.18s ease;
+    }
+    .switch::after {
+      content: '';
+      position: absolute;
+      top: 2px; left: 2px;
+      width: 16px; height: 16px;
+      border-radius: 50%;
+      background: #fff;
+      transition: transform 0.18s ease;
+    }
+    .switch.on {
+      background: var(--accent);
+      border-color: transparent;
+    }
+    .switch.on::after {
+      background: var(--accent-fg);
+      transform: translateX(18px);
+    }
+
+    /* =====================================================================
+       COMMAND PALETTE MODAL (Ctrl+K) & CHAMPION PICKER MODAL
+       ===================================================================== */
+    .modal-backdrop {
+      position: absolute;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.65);
+      backdrop-filter: blur(6px);
+      display: none;
+      align-items: flex-start;
+      justify-content: center;
+      padding-top: 86px;
+      z-index: 80;
+    }
+    .modal-backdrop.open { display: flex; }
+    .cmd-modal {
+      width: 100%;
+      max-width: 520px;
+      background: var(--bg-app);
+      border: 1px solid var(--border-strong);
+      border-radius: 14px;
+      box-shadow: 0 30px 90px rgba(0,0,0,0.8);
+      overflow: hidden;
+    }
+    .cmd-input-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 14px 16px;
+      border-bottom: 1px solid var(--border-subtle);
+    }
+    .cmd-input-row input {
+      flex: 1;
+      border: none;
+      background: transparent;
+      color: var(--text-primary);
+      font-size: 14px;
+      outline: none;
+    }
+    .cmd-results {
+      max-height: 320px;
+      overflow-y: auto;
+      padding: 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .cmd-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px 10px;
+      border-radius: 8px;
+      cursor: pointer;
+      font-size: 13px;
+    }
+    .cmd-item:hover { background: var(--bg-surface-2); }
+    .cmd-item-left { display: flex; align-items: center; gap: 10px; }
+    .cmd-item-left img { width: 28px; height: 28px; border-radius: 6px; }
+
+    /* =====================================================================
+       IN-GAME NATIVE OVERLAY HUD PREVIEW (FLOATING)
+       ===================================================================== */
+    .overlay-preview {
+      position: fixed;
+      right: 26px;
+      bottom: 26px;
+      width: 340px;
+      background: rgba(9, 11, 16, 0.88);
+      backdrop-filter: blur(14px);
+      border: 1px solid var(--accent-border);
+      border-radius: 12px;
+      box-shadow: 0 18px 50px rgba(0,0,0,0.75), var(--accent-glow);
+      padding: 12px 14px;
+      z-index: 90;
+      display: none;
+    }
+    .overlay-preview.visible { display: block; animation: fadeIn 0.2s ease; }
+    .ov-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 10px;
+      color: var(--text-secondary);
+      padding-bottom: 8px;
+      border-bottom: 1px solid var(--border-subtle);
+      margin-bottom: 10px;
+    }
+    .ov-cards {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+    }
+    .ov-card {
+      border-radius: 8px;
+      padding: 8px 6px;
+      text-align: center;
+      border: 1px solid var(--border-subtle);
+      background: rgba(255,255,255,0.03);
+    }
+    .ov-card.best { border-color: rgba(52,211,153,0.5); background: var(--win-soft); }
+
+    /* Toast */
+    .toast {
+      position: fixed;
+      bottom: 22px;
+      left: 50%;
+      transform: translateX(-50%) translateY(16px);
+      opacity: 0;
+      pointer-events: none;
+      background: var(--bg-surface-2);
+      border: 1px solid var(--accent-border);
+      color: var(--accent);
+      padding: 9px 16px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      box-shadow: 0 12px 35px rgba(0,0,0,0.6);
+      transition: all 0.2s ease;
+      z-index: 100;
+    }
+    .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+  </style>
+</head>
+<body>
+  <!-- PROTOTYPE SWITCHER BAR -->
+  <div class="proto-bar">
+    <div class="proto-left">
+      <span class="proto-badge">diff · UI/UX Prototype</span>
+      <div class="theme-pills" id="themePills">
+        <button class="theme-pill active" data-set-theme="obsidian">
+          <span class="swatch" style="background:#c8ff3d"></span> A. Obsidian Telemetry
+        </button>
+        <button class="theme-pill" data-set-theme="hextech">
+          <span class="swatch" style="background:#dfb868"></span> B. Hextech Noir
+        </button>
+        <button class="theme-pill" data-set-theme="kinetic">
+          <span class="swatch" style="background:#38bdf8"></span> C. Kinetic Broadcast
+        </button>
+      </div>
+    </div>
+    <div class="proto-right">
+      <button class="proto-btn on" id="toggleLiveBtn">● Live Champ Select Bar</button>
+      <button class="proto-btn" id="toggleOverlayBtn">◫ Preview Overlay HUD</button>
+    </div>
+  </div>
+
+  <!-- DESKTOP APP WINDOW -->
+  <div class="stage">
+    <div class="app-window">
+      <!-- Custom Frameless Titlebar -->
+      <header class="titlebar">
+        <div class="brand" onclick="switchTab('tierlist')">
+          <div class="brand-mark">d</div>
+          <span class="brand-name">diff</span>
+          <span class="patch-tag">15.24</span>
+        </div>
+
+        <button class="cmd-trigger" onclick="openCmd()">
+          <span class="cmd-trigger-left">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+            Search champions, builds, augments...
+          </span>
+          <span class="kbd">Ctrl K</span>
+        </button>
+
+        <div class="titlebar-right">
+          <div class="lcu-pill">
+            <span class="pulse-dot" id="lcuDot"></span>
+            <span id="lcuText">Champ Select</span>
+          </div>
+          <div class="win-controls">
+            <button class="win-btn" title="Minimize">─</button>
+            <button class="win-btn" title="Maximize">□</button>
+            <button class="win-btn close" title="Close">✕</button>
+          </div>
+        </div>
+      </header>
+
+      <div class="app-body">
+        <!-- Narrow Left Rail -->
+        <aside class="nav-rail">
+          <div class="rail-group">
+            <button class="rail-btn active" data-tab="tierlist" onclick="switchTab('tierlist')">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M3 3v18h18"/><rect x="7" y="10" width="3" height="7" rx="1"/><rect x="12" y="6" width="3" height="11" rx="1"/><rect x="17" y="13" width="3" height="4" rx="1"/></svg>
+              <span>Meta</span>
+            </button>
+            <button class="rail-btn" data-tab="champion" onclick="switchTab('champion')">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M14.5 17.5 3 6V3h3l11.5 11.5"/><path d="M13 19l6-6"/><path d="M16 16l4 4"/><path d="M19 21l2-2"/></svg>
+              <span>Builds</span>
+            </button>
+            <button class="rail-btn" data-tab="augments" onclick="switchTab('augments')">
+              <span class="live-pip"></span>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z"/></svg>
+              <span>Mayhem</span>
+            </button>
+            <button class="rail-btn" data-tab="draft" onclick="switchTab('draft')">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+              <span>Draft</span>
+            </button>
+          </div>
+
+          <div class="rail-group">
+            <button class="hud-rail-btn" id="hudRailBtn" onclick="toggleOverlay()">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>
+              <span id="hudRailLabel">HUD</span>
+            </button>
+            <button class="rail-btn" data-tab="settings" onclick="switchTab('settings')">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
+              <span>Settings</span>
+            </button>
+          </div>
+        </aside>
+
+        <!-- Main Workspace -->
+        <main class="main-area">
+          <!-- Contextual Live Match Bar -->
+          <div class="live-bar visible" id="liveBar">
+            <div class="live-bar-left">
+              <span class="live-tag"><span class="pulse-dot"></span> LIVE CHAMP SELECT · RANKED SOLO</span>
+              <span class="font-mono" style="font-size:11.5px; color:var(--text-primary)">
+                Win Prob <strong class="wr-pos">54.2%</strong>
+              </span>
+              <span class="font-mono" style="font-size:11px; color:var(--text-secondary)">
+                AD 52% · AP 43% · True 5%
+              </span>
+              <div class="bench-strip" title="ARAM Bench Quick-Check">
+                <span class="font-mono" style="font-size:10px; color:var(--text-muted); margin-right:3px;">POOL:</span>
+                <img src="https://ddragon.leagueoflegends.com/cdn/15.24.1/img/champion/Ahri.png" onclick="openChampion('Ahri')" alt="Ahri" />
+                <img src="https://ddragon.leagueoflegends.com/cdn/15.24.1/img/champion/Jinx.png" onclick="openChampion('Jinx')" alt="Jinx" />
+                <img src="https://ddragon.leagueoflegends.com/cdn/15.24.1/img/champion/Aatrox.png" onclick="openChampion('Aatrox')" alt="Aatrox" />
+              </div>
+            </div>
+            <button class="btn btn-primary" style="padding:5px 11px; font-size:11.5px;" onclick="openChampion('Ahri')">
+              Open Ahri Build →
+            </button>
+          </div>
+
+          <div class="view-scroll">
+            <!-- =========================================================
+                 VIEW 1: TIER LIST (META HUB)
+                 ========================================================= -->
+            <section class="view-pane active" id="view-tierlist">
+              <div class="page-header">
+                <div>
+                  <h1 class="page-title">Meta Tier List</h1>
+                  <p class="page-sub">Live statistical rankings across Emerald+ · Patch 15.24.1 · 1,428,910 matches</p>
+                </div>
+                <div class="segmented" id="viewModeSeg">
+                  <button class="seg-btn active" onclick="setTierView('board', this)">▦ Board</button>
+                  <button class="seg-btn" onclick="setTierView('table', this)">☰ Table</button>
+                </div>
+              </div>
+
+              <div class="mode-tabs" id="modeTabs">
+                <button class="mode-tab active" onclick="setModeTab(this, 'Ranked Solo/Duo')">Ranked Solo/Duo</button>
+                <button class="mode-tab" onclick="setModeTab(this, 'ARAM Mayhem')">ARAM Mayhem <span class="pill-badge">64M</span></button>
+                <button class="mode-tab" onclick="setModeTab(this, 'ARAM')">ARAM</button>
+                <button class="mode-tab" onclick="setModeTab(this, 'Arena')">Arena</button>
+              </div>
+
+              <div class="filter-toolbar">
+                <div class="filter-left">
+                  <div class="input-wrap">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+                    <input class="input" id="tierSearch" placeholder="Filter champion..." oninput="renderTierList()" />
+                  </div>
+                  <div class="segmented" id="roleSeg">
+                    <button class="seg-btn active" onclick="setRoleFilter(null, this)">All</button>
+                    <button class="seg-btn" onclick="setRoleFilter('TOP', this)">Top</button>
+                    <button class="seg-btn" onclick="setRoleFilter('JGL', this)">Jungle</button>
+                    <button class="seg-btn" onclick="setRoleFilter('MID', this)">Mid</button>
+                    <button class="seg-btn" onclick="setRoleFilter('ADC', this)">ADC</button>
+                    <button class="seg-btn" onclick="setRoleFilter('SUP', this)">Support</button>
+                  </div>
+                  <button class="btn" id="poolFilterBtn" onclick="togglePoolFilter()" style="padding:6px 11px;">
+                    ★ My Pool
+                  </button>
+                </div>
+                <div class="font-mono" style="font-size:11px; color:var(--text-muted);" id="tierCountMeta">
+                  Emerald+ · 16 champions shown
+                </div>
+              </div>
+
+              <div id="tierContent"></div>
+            </section>
+
+            <!-- =========================================================
+                 VIEW 2: CHAMPION BUILDS (CINEMATIC HERO)
+                 ========================================================= -->
+            <section class="view-pane" id="view-champion">
+              <div class="champ-hero">
+                <div class="champ-hero-bg" id="heroBg"></div>
+                <div class="champ-hero-mask"></div>
+                <div class="champ-hero-content">
+                  <div class="hero-left">
+                    <img class="hero-portrait" id="heroPortrait" src="" alt="" />
+                    <div>
+                      <div class="hero-title-row">
+                        <h1 class="hero-name" id="heroName">Ahri</h1>
+                        <span class="tier-chip tier-Sp" id="heroTier">S+</span>
+                        <span class="patch-tag" id="heroRole">MID · RANKED SOLO</span>
+                      </div>
+                      <div class="hero-epithet" id="heroEpithet">the Nine-Tailed Fox</div>
+                      <div class="hero-kpis">
+                        <div class="kpi"><span class="kpi-label">Win Rate</span><span class="kpi-val wr-pos" id="heroWr">52.8%</span></div>
+                        <div class="kpi"><span class="kpi-label">Pick Rate</span><span class="kpi-val" id="heroPr">11.4%</span></div>
+                        <div class="kpi"><span class="kpi-label">Ban Rate</span><span class="kpi-val" id="heroBan">8.2%</span></div>
+                        <div class="kpi"><span class="kpi-label">Matches</span><span class="kpi-val" style="color:var(--text-secondary)" id="heroMatches">84,210</span></div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="hero-actions">
+                    <div class="hero-switcher" id="heroSwitcher"></div>
+                    <div style="display:flex; gap:8px;">
+                      <button class="btn btn-primary" id="importRunesBtn" onclick="simulateImport('runes')">
+                        ↓ Import Runes
+                      </button>
+                      <button class="btn" id="importSpellsBtn" onclick="simulateImport('spells')">
+                        ✦ Import Spells
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="build-grid">
+                <!-- Left Column: Visual Rune Tree + Spells + Matchups -->
+                <div class="build-col">
+                  <div class="card">
+                    <div style="display:flex; justify-content:space-between; align-items:center;">
+                      <div class="section-title">Optimal Rune Tree</div>
+                      <span class="font-mono" style="font-size:11px; color:var(--text-muted)">Domination + Sorcery</span>
+                    </div>
+                    <div class="rune-layout">
+                      <div class="rune-tree">
+                        <div class="rune-tree-head" style="color:var(--loss)">Domination</div>
+                        <div class="rune-node keystone">
+                          <img src="https://ddragon.leagueoflegends.com/cdn/img/perk-images/Styles/Domination/Electrocute/Electrocute.png" alt="Electrocute" />
+                          <div class="rune-name">Electrocute</div>
+                          <div class="rune-sub">Keystone · 53.1% WR</div>
+                        </div>
+                        <div class="rune-node">
+                          <img src="https://ddragon.leagueoflegends.com/cdn/img/perk-images/Styles/Domination/TasteOfBlood/GreenTerror_TasteOfBlood.png" alt="Taste of Blood" />
+                          <div><div class="rune-name">Taste of Blood</div><div class="rune-sub">Sustain</div></div>
+                        </div>
+                        <div class="rune-node">
+                          <img src="https://ddragon.leagueoflegends.com/cdn/img/perk-images/Styles/Domination/EyeballCollection/EyeballCollection.png" alt="Grisly Mementos" />
+                          <div><div class="rune-name">Grisly Mementos</div><div class="rune-sub">Vision / AP</div></div>
+                        </div>
+                        <div class="rune-node">
+                          <img src="https://ddragon.leagueoflegends.com/cdn/img/perk-images/Styles/Domination/UltimateHunter/UltimateHunter.png" alt="Ultimate Hunter" />
+                          <div><div class="rune-name">Ultimate Hunter</div><div class="rune-sub">R Haste</div></div>
+                        </div>
+                      </div>
+
+                      <div class="rune-tree">
+                        <div class="rune-tree-head" style="color:var(--secondary)">Sorcery</div>
+                        <div class="rune-node">
+                          <img src="https://ddragon.leagueoflegends.com/cdn/img/perk-images/Styles/Sorcery/ManaflowBand/ManaflowBand.png" alt="Manaflow" />
+                          <div><div class="rune-name">Manaflow Band</div><div class="rune-sub">Mana Scaling</div></div>
+                        </div>
+                        <div class="rune-node">
+                          <img src="https://ddragon.leagueoflegends.com/cdn/img/perk-images/Styles/Sorcery/Transcendence/Transcendence.png" alt="Transcendence" />
+                          <div><div class="rune-name">Transcendence</div><div class="rune-sub">Ability Haste</div></div>
+                        </div>
+
+                        <div style="width:100%; margin-top:auto;">
+                          <div class="stage-label" style="margin-bottom:6px;">Stat Shards</div>
+                          <div class="shards-row">
+                            <div class="shard-pill">+10% AS</div>
+                            <div class="shard-pill">+9 AF</div>
+                            <div class="shard-pill">+65 HP</div>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="card">
+                    <div style="display:flex; justify-content:space-between; align-items:center;">
+                      <div class="section-title">Lane Matchups</div>
+                      <div class="segmented" style="padding:2px;">
+                        <button class="seg-btn active" style="padding:3px 8px; font-size:10.5px;" onclick="renderMatchups('hard', this)">Counters</button>
+                        <button class="seg-btn" style="padding:3px 8px; font-size:10.5px;" onclick="renderMatchups('easy', this)">Strong Into</button>
+                      </div>
+                    </div>
+                    <div class="matchup-list" id="matchupList"></div>
+                  </div>
+                </div>
+
+                <!-- Right Column: Item Flow + Skill Priority + Summoners -->
+                <div class="build-col">
+                  <div class="card">
+                    <div style="display:flex; justify-content:space-between; align-items:center;">
+                      <div class="section-title">Item Build Path</div>
+                      <div style="display:flex; align-items:center; gap:8px;">
+                        <span class="font-mono" style="font-size:10.5px; color:var(--text-muted)">SPELLS</span>
+                        <img src="https://ddragon.leagueoflegends.com/cdn/15.24.1/img/spell/SummonerFlash.png" style="width:26px;height:26px;border-radius:6px;border:1px solid var(--border-strong)" title="Flash" />
+                        <img src="https://ddragon.leagueoflegends.com/cdn/15.24.1/img/spell/SummonerDot.png" style="width:26px;height:26px;border-radius:6px;border:1px solid var(--border-strong)" title="Ignite" />
+                      </div>
+                    </div>
+
+                    <div class="item-flow">
+                      <div class="item-flow-top">
+                        <div class="item-stage">
+                          <div class="stage-label"><span>Starter</span><span class="font-mono wr-pos">53.0% WR</span></div>
+                          <div class="item-row">
+                            <div class="item-tile" title="Doran's Ring — 400g"><img src="https://ddragon.leagueoflegends.com/cdn/15.24.1/img/item/1056.png" /><span class="item-gold">400g</span></div>
+                            <div class="item-tile" title="Health Potion x2 — 100g"><img src="https://ddragon.leagueoflegends.com/cdn/15.24.1/img/item/2003.png" /><span class="item-gold">100g</span></div>
+                          </div>
+                        </div>
+                        <div class="item-stage">
+                          <div class="stage-label"><span>Boots</span><span class="font-mono wr-pos">53.4% WR</span></div>
+                          <div class="item-row">
+                            <div class="item-tile" title="Sorcerer's Shoes — 1100g"><img src="https://ddragon.leagueoflegends.com/cdn/15.24.1/img/item/3020.png" /><span class="item-gold">1100g</span></div>
+                            <div class="item-tile" title="Ionian Boots — 900g"><img src="https://ddragon.leagueoflegends.com/cdn/15.24.1/img/item/3158.png" /><span class="item-gold">900g</span></div>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div class="item-stage core">
+                        <div class="stage-label">
+                          <span style="color:var(--accent)">Core Build Progression</span>
+                          <span class="font-mono wr-pos">56.8% WR · 41,200 games</span>
+                        </div>
+                        <div class="item-row">
+                          <div class="item-tile" title="Malignance — 2700g"><img src="https://ddragon.leagueoflegends.com/cdn/15.24.1/img/item/3118.png" /><span class="item-gold">2700g</span></div>
+                          <span class="flow-arrow">→</span>
+                          <div class="item-tile" title="Shadowflame — 3200g"><img src="https://ddragon.leagueoflegends.com/cdn/15.24.1/img/item/4645.png" /><span class="item-gold">3200g</span></div>
+                          <span class="flow-arrow">→</span>
+                          <div class="item-tile" title="Rabadon's Deathcap — 3600g"><img src="https://ddragon.leagueoflegends.com/cdn/15.24.1/img/item/3089.png" /><span class="item-gold">3600g</span></div>
+                        </div>
+                      </div>
+
+                      <div class="item-stage">
+                        <div class="stage-label"><span>Situational 4th / 5th</span><span class="font-mono">Counter-build</span></div>
+                        <div class="item-row">
+                          <div class="item-tile" title="Zhonya's Hourglass — 3250g"><img src="https://ddragon.leagueoflegends.com/cdn/15.24.1/img/item/3157.png" /><span class="item-gold">3250g</span></div>
+                          <div class="item-tile" title="Cryptbloom — 2850g"><img src="https://ddragon.leagueoflegends.com/cdn/15.24.1/img/item/3137.png" /><span class="item-gold">2850g</span></div>
+                          <div class="item-tile" title="Banshee's Veil — 3000g"><img src="https://ddragon.leagueoflegends.com/cdn/15.24.1/img/item/3102.png" /><span class="item-gold">3000g</span></div>
+                          <div class="item-tile" title="Horizon Focus — 2700g"><img src="https://ddragon.leagueoflegends.com/cdn/15.24.1/img/item/4628.png" /><span class="item-gold">2700g</span></div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="card">
+                    <div style="display:flex; justify-content:space-between; align-items:center;">
+                      <div class="section-title">Skill Max Priority & Lv 1–18</div>
+                      <span class="font-mono wr-pos" style="font-size:11px;">53.6% WR</span>
+                    </div>
+                    <div class="skill-priority">
+                      <span style="font-size:11px; color:var(--text-muted); margin-right:4px;">MAX ORDER</span>
+                      <div class="skill-badge">Q</div>
+                      <span style="color:var(--text-muted)">›</span>
+                      <div class="skill-badge sec">W</div>
+                      <span style="color:var(--text-muted)">›</span>
+                      <div class="skill-badge sec">E</div>
+                    </div>
+                    <div class="skill-matrix" id="skillMatrix"></div>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <!-- =========================================================
+                 VIEW 3: ARAM MAYHEM (FLAGSHIP AUGMENTS SHOWCASE)
+                 ========================================================= -->
+            <section class="view-pane" id="view-augments">
+              <div class="page-header">
+                <div>
+                  <h1 class="page-title">ARAM Mayhem · Augment Lab</h1>
+                  <p class="page-sub">Powered by 64M+ ARAM Mayhem matches · Live 3-card verdicts synced to native Overlay HUD</p>
+                </div>
+                <button class="btn btn-primary" onclick="rollAugments()">
+                  ↻ Roll 3 Cards
+                </button>
+              </div>
+
+              <div class="mayhem-stage">
+                <div class="mayhem-head">
+                  <div style="display:flex; align-items:center; gap:10px;">
+                    <img src="https://ddragon.leagueoflegends.com/cdn/15.24.1/img/champion/Jinx.png" style="width:36px;height:36px;border-radius:9px;border:1px solid var(--accent-border);" />
+                    <div>
+                      <div style="font-size:13.5px; font-weight:700;">Jinx · Active 3-Card Comparator</div>
+                      <div class="font-mono" style="font-size:11px; color:var(--text-secondary);">Synced live to Overlay HUD · Click Roll to simulate in-game choice</div>
+                    </div>
+                  </div>
+                  <div class="segmented" id="augRaritySeg">
+                    <button class="seg-btn active" onclick="setAugRarity('all', this)">All</button>
+                    <button class="seg-btn" onclick="setAugRarity('prismatic', this)">Prismatic</button>
+                    <button class="seg-btn" onclick="setAugRarity('gold', this)">Gold</button>
+                    <button class="seg-btn" onclick="setAugRarity('silver', this)">Silver</button>
+                  </div>
+                </div>
+
+                <div class="aug-cards-3" id="augCards3"></div>
+              </div>
+
+              <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+                <div class="section-title">Full Augment Tier Database</div>
+                <span class="font-mono" style="font-size:11px; color:var(--text-muted);">Sorted by Δ Win Rate (pp)</span>
+              </div>
+              <div class="aug-db-grid" id="augDbGrid"></div>
+            </section>
+
+            <!-- =========================================================
+                 VIEW 4: DRAFT ASSISTANT (TACTICAL 5v5 BOARD)
+                 ========================================================= -->
+            <section class="view-pane" id="view-draft">
+              <div class="page-header">
+                <div>
+                  <h1 class="page-title">Tactical Draft Assistant</h1>
+                  <p class="page-sub">Click any slot to swap champions with instant search — zero dropdown scrolling</p>
+                </div>
+                <div style="display:flex; gap:8px;">
+                  <button class="btn" onclick="resetDraft()">↺ Reset Sandbox</button>
+                  <button class="btn btn-primary" onclick="showToast('Draft synced with LCU Champ Select')">● Live LCU Sync</button>
+                </div>
+              </div>
+
+              <div class="bans-strip">
+                <div class="ban-group">
+                  <span class="font-mono" style="font-size:10px; color:var(--secondary); margin-right:6px;">BLUE BANS</span>
+                  <div class="ban-slot"><img src="https://ddragon.leagueoflegends.com/cdn/15.24.1/img/champion/Zed.png" /></div>
+                  <div class="ban-slot"><img src="https://ddragon.leagueoflegends.com/cdn/15.24.1/img/champion/Sylas.png" /></div>
+                  <div class="ban-slot"><img src="https://ddragon.leagueoflegends.com/cdn/15.24.1/img/champion/Viego.png" /></div>
+                  <div class="ban-slot"><img src="https://ddragon.leagueoflegends.com/cdn/15.24.1/img/champion/Draven.png" /></div>
+                  <div class="ban-slot"><img src="https://ddragon.leagueoflegends.com/cdn/15.24.1/img/champion/Nautilus.png" /></div>
+                </div>
+                <span class="font-mono" style="font-size:10.5px; color:var(--text-muted);">PATCH 15.24 · EMERALD+</span>
+                <div class="ban-group">
+                  <div class="ban-slot"><img src="https://ddragon.leagueoflegends.com/cdn/15.24.1/img/champion/Orianna.png" /></div>
+                  <div class="ban-slot"><img src="https://ddragon.leagueoflegends.com/cdn/15.24.1/img/champion/Maokai.png" /></div>
+                  <div class="ban-slot"><img src="https://ddragon.leagueoflegends.com/cdn/15.24.1/img/champion/Ambessa.png" /></div>
+                  <div class="ban-slot"><img src="https://ddragon.leagueoflegends.com/cdn/15.24.1/img/champion/Caitlyn.png" /></div>
+                  <div class="ban-slot"><img src="https://ddragon.leagueoflegends.com/cdn/15.24.1/img/champion/Lulu.png" /></div>
+                  <span class="font-mono" style="font-size:10px; color:var(--loss); margin-left:6px;">RED BANS</span>
+                </div>
+              </div>
+
+              <div class="draft-3col">
+                <div class="team-col" id="blueTeamCol"></div>
+
+                <div class="draft-center">
+                  <div class="gauge-grid">
+                    <div class="card">
+                      <div style="display:flex; justify-content:space-between; align-items:baseline;">
+                        <span class="section-title">Win Probability</span>
+                        <span class="font-mono wr-pos" style="font-size:18px; font-weight:700;" id="draftWinProb">54.2%</span>
+                      </div>
+                      <div class="prob-bar">
+                        <div style="width:54.2%; background:var(--win);" id="draftWinBar"></div>
+                        <div style="flex:1; background:var(--loss); opacity:0.65;"></div>
+                      </div>
+                      <div class="font-mono" style="display:flex; justify-content:space-between; font-size:10px; color:var(--text-muted);">
+                        <span>BLUE 54.2%</span>
+                        <span>RED 45.8%</span>
+                      </div>
+                    </div>
+
+                    <div class="card">
+                      <div style="display:flex; justify-content:space-between; align-items:baseline;">
+                        <span class="section-title">Ally Damage Mix</span>
+                        <span class="pill-badge" style="font-size:9px;">BALANCED</span>
+                      </div>
+                      <div class="prob-bar">
+                        <div style="width:52%; background:#fbbf24;"></div>
+                        <div style="width:43%; background:#38bdf8;"></div>
+                        <div style="width:5%; background:#e2e8f0;"></div>
+                      </div>
+                      <div class="font-mono" style="display:flex; gap:10px; font-size:10px; color:var(--text-secondary);">
+                        <span style="color:#fbbf24">■ 52% AD</span>
+                        <span style="color:#38bdf8">■ 43% AP</span>
+                        <span>■ 5% True</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="card">
+                    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+                      <div class="section-title">Recommended Mid Picks</div>
+                      <span class="font-mono" style="font-size:10.5px; color:var(--text-muted);">Based on enemy comp + synergy</span>
+                    </div>
+                    <div style="display:flex; flex-direction:column; gap:8px;" id="draftRecs"></div>
+                  </div>
+                </div>
+
+                <div class="team-col" id="redTeamCol"></div>
+              </div>
+            </section>
+
+            <!-- =========================================================
+                 VIEW 5: SETTINGS (CLEAN SECTIONED LAYOUT)
+                 ========================================================= -->
+            <section class="view-pane" id="view-settings">
+              <div class="page-header">
+                <div>
+                  <h1 class="page-title">Settings</h1>
+                  <p class="page-sub">Cleanly separated gameplay automation, overlay HUD preferences, and developer LCU tools</p>
+                </div>
+              </div>
+
+              <div class="settings-shell">
+                <div class="settings-nav" id="settingsNav">
+                  <button class="settings-tab active" onclick="setSettingsPane('general', this)">General & Automation</button>
+                  <button class="settings-tab" onclick="setSettingsPane('overlay', this)">Overlay HUD</button>
+                  <button class="settings-tab" onclick="setSettingsPane('dev', this)">Developer & LCU Replay</button>
+                </div>
+
+                <div>
+                  <div class="card settings-pane" id="sp-general">
+                    <div class="section-title" style="margin-bottom:8px;">Client Automation</div>
+                    <div class="toggle-row">
+                      <div>
+                        <div style="font-size:13px; font-weight:600;">Auto-Import Runes on Lock-In</div>
+                        <div style="font-size:11.5px; color:var(--text-secondary); margin-top:2px;">Push optimal rune page to League Client automatically when locking in.</div>
+                      </div>
+                      <div class="switch on" onclick="this.classList.toggle('on')"></div>
+                    </div>
+                    <div class="toggle-row">
+                      <div>
+                        <div style="font-size:13px; font-weight:600;">Auto-Import Summoner Spells</div>
+                        <div style="font-size:11.5px; color:var(--text-secondary); margin-top:2px;">Assign optimal Flash + Ignite/Smite/Barrier automatically in Champ Select.</div>
+                      </div>
+                      <div class="switch" onclick="this.classList.toggle('on')"></div>
+                    </div>
+                    <div class="toggle-row">
+                      <div>
+                        <div style="font-size:13px; font-weight:600;">Auto-Open Build on Match Found</div>
+                        <div style="font-size:11.5px; color:var(--text-secondary); margin-top:2px;">Switch directly to your locked champion's build sheet when loading starts.</div>
+                      </div>
+                      <div class="switch on" onclick="this.classList.toggle('on')"></div>
+                    </div>
+                  </div>
+
+                  <div class="card settings-pane" id="sp-overlay" style="display:none;">
+                    <div class="section-title" style="margin-bottom:8px;">Native DX12 Overlay HUD (diff-overlay)</div>
+                    <div class="toggle-row">
+                      <div>
+                        <div style="font-size:13px; font-weight:600;">Sync Theme with Desktop App</div>
+                        <div style="font-size:11.5px; color:var(--text-secondary); margin-top:2px;">Mirror Obsidian / Hextech / Kinetic tokens inside egui in-game widgets.</div>
+                      </div>
+                      <div class="switch on" onclick="this.classList.toggle('on')"></div>
+                    </div>
+                    <div class="toggle-row">
+                      <div>
+                        <div style="font-size:13px; font-weight:600;">Click-Through Lock Shortcut</div>
+                        <div style="font-size:11.5px; color:var(--text-secondary); margin-top:2px;">Toggle interactive widget dragging without alt-tabbing.</div>
+                      </div>
+                      <span class="kbd">Ctrl + Shift + L</span>
+                    </div>
+                    <div style="margin-top:14px;">
+                      <button class="btn btn-primary" onclick="toggleOverlay()">◫ Toggle Live HUD Preview</button>
+                    </div>
+                  </div>
+
+                  <div class="card settings-pane" id="sp-dev" style="display:none;">
+                    <div class="section-title" style="margin-bottom:8px;">Developer · LCU & Replay Fixtures</div>
+                    <div class="toggle-row">
+                      <div>
+                        <div style="font-size:13px; font-weight:600;">Mock / Replay Mode</div>
+                        <div style="font-size:11.5px; color:var(--text-secondary); margin-top:2px;">Tucked cleanly away from the main header when playing live matches.</div>
+                      </div>
+                      <div class="switch on" onclick="this.classList.toggle('on')"></div>
+                    </div>
+                    <div style="display:grid; grid-template-columns:repeat(3,1fr); gap:10px; margin-top:14px;">
+                      <div style="background:rgba(255,255,255,0.025); border:1px solid var(--border-subtle); border-radius:8px; padding:10px;">
+                        <div style="font-size:10px; color:var(--text-muted); text-transform:uppercase;">LCU Port</div>
+                        <div class="font-mono" style="font-size:13px; font-weight:700; margin-top:3px;">127.0.0.1:54312</div>
+                      </div>
+                      <div style="background:rgba(255,255,255,0.025); border:1px solid var(--border-subtle); border-radius:8px; padding:10px;">
+                        <div style="font-size:10px; color:var(--text-muted); text-transform:uppercase;">Patch Cache</div>
+                        <div class="font-mono" style="font-size:13px; font-weight:700; margin-top:3px;">15.24.1</div>
+                      </div>
+                      <div style="background:rgba(255,255,255,0.025); border:1px solid var(--border-subtle); border-radius:8px; padding:10px;">
+                        <div style="font-size:10px; color:var(--text-muted); text-transform:uppercase;">Augments DB</div>
+                        <div class="font-mono" style="font-size:13px; font-weight:700; margin-top:3px;">184 entries</div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </section>
+          </div>
+
+          <!-- Command Palette / Champion Picker Modal -->
+          <div class="modal-backdrop" id="cmdBackdrop" onclick="if(event.target===this) closeCmd()">
+            <div class="cmd-modal">
+              <div class="cmd-input-row">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color:var(--accent)"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+                <input id="cmdInput" placeholder="Jump to champion build or pick for draft slot..." oninput="renderCmdResults()" />
+                <span class="kbd">ESC</span>
+              </div>
+              <div class="cmd-results" id="cmdResults"></div>
+            </div>
+          </div>
+        </main>
+      </div>
+    </div>
+  </div>
+
+  <!-- FLOATING IN-GAME OVERLAY HUD PREVIEW -->
+  <div class="overlay-preview" id="overlayPreview">
+    <div class="ov-head">
+      <span><strong style="color:var(--accent)">diff</strong> · IN-GAME HUD (LOCKED)</span>
+      <span style="cursor:pointer" onclick="toggleOverlay()">✕</span>
+    </div>
+    <div class="ov-cards">
+      <div class="ov-card best">
+        <div class="font-mono" style="font-size:9px; font-weight:700; color:var(--win);">★ BEST</div>
+        <div style="font-size:11px; font-weight:700; margin:4px 0 2px;">Dual Wield</div>
+        <div class="font-mono wr-pos" style="font-size:11px; font-weight:700;">+5.4pp</div>
+        <div class="font-mono" style="font-size:9px; color:var(--text-muted);">58.2% WR</div>
+      </div>
+      <div class="ov-card">
+        <div class="font-mono" style="font-size:9px; font-weight:700; color:var(--secondary);">PICKABLE</div>
+        <div style="font-size:11px; font-weight:700; margin:4px 0 2px;">Tap Dancer</div>
+        <div class="font-mono" style="font-size:11px; font-weight:700;">+1.9pp</div>
+        <div class="font-mono" style="font-size:9px; color:var(--text-muted);">54.7% WR</div>
+      </div>
+      <div class="ov-card">
+        <div class="font-mono" style="font-size:9px; font-weight:700; color:var(--loss);">REROLL</div>
+        <div style="font-size:11px; font-weight:700; margin:4px 0 2px;">Back to Basics</div>
+        <div class="font-mono wr-neg" style="font-size:11px; font-weight:700;">-3.1pp</div>
+        <div class="font-mono" style="font-size:9px; color:var(--text-muted);">49.7% WR</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script>
+    const PATCH = '15.24.1';
+    const champIcon = (key) => `https://ddragon.leagueoflegends.com/cdn/${PATCH}/img/champion/${key}.png`;
+    const champSplash = (key) => `https://ddragon.leagueoflegends.com/cdn/img/champion/splash/${key}_0.jpg`;
+
+    const CHAMPIONS = [
+      { key: 'Ahri', name: 'Ahri', title: 'the Nine-Tailed Fox', role: 'MID', tier: 'S+', wr: 52.8, pr: 11.4, ban: 8.2, matches: 84210, fav: true },
+      { key: 'Jinx', name: 'Jinx', title: 'the Loose Cannon', role: 'ADC', tier: 'S+', wr: 53.1, pr: 16.8, ban: 9.4, matches: 119400, fav: true },
+      { key: 'Aatrox', name: 'Aatrox', title: 'the Darkin Blade', role: 'TOP', tier: 'S+', wr: 52.2, pr: 10.9, ban: 14.1, matches: 79320, fav: true },
+      { key: 'Viego', name: 'Viego', title: 'The Ruined King', role: 'JGL', tier: 'S+', wr: 51.9, pr: 13.5, ban: 11.2, matches: 98100, fav: false },
+      { key: 'Thresh', name: 'Thresh', title: 'the Chain Warden', role: 'SUP', tier: 'S', wr: 51.6, pr: 12.2, ban: 6.5, matches: 87420, fav: false },
+      { key: 'Yasuo', name: 'Yasuo', title: 'the Unforgiven', role: 'MID', tier: 'S', wr: 50.9, pr: 12.8, ban: 18.4, matches: 92310, fav: false },
+      { key: 'LeeSin', name: 'Lee Sin', title: 'the Blind Monk', role: 'JGL', tier: 'S', wr: 50.6, pr: 14.1, ban: 9.8, matches: 101400, fav: false },
+      { key: 'Kaisa', name: "Kai'Sa", title: 'Daughter of the Void', role: 'ADC', tier: 'S', wr: 51.4, pr: 19.2, ban: 7.3, matches: 138500, fav: false },
+      { key: 'Darius', name: 'Darius', title: 'the Hand of Noxus', role: 'TOP', tier: 'A', wr: 50.8, pr: 8.4, ban: 16.9, matches: 61200, fav: false },
+      { key: 'Syndra', name: 'Syndra', title: 'the Dark Sovereign', role: 'MID', tier: 'A', wr: 51.1, pr: 7.9, ban: 5.4, matches: 56900, fav: false },
+      { key: 'Nautilus', name: 'Nautilus', title: 'the Titan of the Depths', role: 'SUP', tier: 'A', wr: 50.4, pr: 9.7, ban: 11.8, matches: 71300, fav: false },
+      { key: 'Katarina', name: 'Katarina', title: 'the Sinister Blade', role: 'MID', tier: 'A', wr: 50.3, pr: 7.1, ban: 9.1, matches: 51200, fav: false },
+      { key: 'Ezreal', name: 'Ezreal', title: 'the Prodigal Explorer', role: 'ADC', tier: 'B', wr: 48.9, pr: 15.1, ban: 3.2, matches: 108400, fav: false },
+      { key: 'Zed', name: 'Zed', title: 'the Master of Shadows', role: 'MID', tier: 'B', wr: 49.1, pr: 9.3, ban: 24.5, matches: 67800, fav: false },
+      { key: 'Camille', name: 'Camille', title: 'the Steel Shadow', role: 'TOP', tier: 'B', wr: 49.4, pr: 5.8, ban: 4.1, matches: 42100, fav: false },
+      { key: 'Lulu', name: 'Lulu', title: 'the Fae Sorceress', role: 'SUP', tier: 'A', wr: 51.8, pr: 10.4, ban: 13.7, matches: 74900, fav: false },
+    ];
+
+    const AUGMENTS = [
+      { id: 1, name: 'Dual Wield', rarity: 'prismatic', tier: 'S+', wr: 58.2, delta: 5.4, rank: '1/48', icon: '⚡', verdict: 'best', note: 'Doubles Fishbones rocket bolts with lethal on-hit procs in teamfights.' },
+      { id: 2, name: 'Symphony of War', rarity: 'prismatic', tier: 'S+', wr: 57.1, delta: 4.3, rank: '3/48', icon: '🔥', verdict: 'best', note: 'Lethal Tempo + Conqueror combined breaks Jinx attack speed cap.' },
+      { id: 3, name: 'Tap Dancer', rarity: 'prismatic', tier: 'S', wr: 54.7, delta: 1.9, rank: '9/48', icon: '💨', verdict: 'pick', note: 'Massive kiting movement speed scales with every minigun stack.' },
+      { id: 4, name: 'Back to Basics', rarity: 'prismatic', tier: 'C', wr: 49.7, delta: -3.1, rank: '41/48', icon: '⛔', verdict: 'reroll', note: 'Sealing Super Mega Death Rocket removes cross-map execute resets.' },
+      { id: 5, name: 'Twice Thrice', rarity: 'gold', tier: 'S+', wr: 56.4, delta: 3.6, rank: '2/54', icon: '✦', verdict: 'best', note: 'Every 3rd attack triggers on-hit effects twice — insane with Kraken/Runaan.' },
+      { id: 6, name: 'Scoped Weapons', rarity: 'gold', tier: 'S', wr: 55.1, delta: 2.3, rank: '6/54', icon: '🎯', verdict: 'pick', note: '+50 bonus attack range lets rockets poke safely outside engage range.' },
+      { id: 7, name: 'Deft', rarity: 'silver', tier: 'S', wr: 54.2, delta: 1.4, rank: '4/62', icon: '⚔️', verdict: 'pick', note: '60% flat Attack Speed accelerates early 1-item spikes.' },
+      { id: 8, name: 'Blunt Force', rarity: 'silver', tier: 'A', wr: 53.0, delta: 0.2, rank: '17/62', icon: '🛡️', verdict: 'pick', note: 'Reliable 15% AD amplifier for raw critical strike rockets.' },
+      { id: 9, name: 'Mind to Matter', rarity: 'silver', tier: 'D', wr: 48.4, delta: -4.4, rank: '59/62', icon: '💧', verdict: 'reroll', note: 'Mana-to-HP conversion offers almost zero DPS value on crit marksmen.' },
+    ];
+
+    const MATCHUPS_HARD = [
+      { key: 'Yasuo', name: 'Yasuo', wr: 46.8, delta: -3.4, games: 4120 },
+      { key: 'Syndra', name: 'Syndra', wr: 47.9, delta: -2.1, games: 3680 },
+      { key: 'Katarina', name: 'Katarina', wr: 48.6, delta: -1.4, games: 2940 },
+    ];
+    const MATCHUPS_EASY = [
+      { key: 'Zed', name: 'Zed', wr: 55.9, delta: +4.1, games: 5210 },
+      { key: 'Ezreal', name: 'Ezreal', wr: 54.8, delta: +3.2, games: 1840 },
+      { key: 'Jinx', name: 'Jinx', wr: 54.1, delta: +2.6, games: 1410 },
+    ];
+
+    let state = {
+      tierView: 'board',
+      roleFilter: null,
+      poolOnly: false,
+      selectedChamp: 'Ahri',
+      augRarity: 'all',
+      activeThree: [1, 3, 4],
+      draftPickTarget: null, // { side: 'blue'|'red', idx: number }
+      draft: {
+        blue: [
+          { role: 'TOP', key: 'Aatrox', you: false },
+          { role: 'JGL', key: 'LeeSin', you: false },
+          { role: 'MID', key: 'Ahri', you: true },
+          { role: 'ADC', key: 'Jinx', you: false },
+          { role: 'SUP', key: null, you: false },
+        ],
+        red: [
+          { role: 'TOP', key: 'Darius', you: false },
+          { role: 'JGL', key: 'Viego', you: false },
+          { role: 'MID', key: 'Yasuo', you: false },
+          { role: 'ADC', key: 'Kaisa', you: false },
+          { role: 'SUP', key: 'Thresh', you: false },
+        ]
+      }
+    };
+
+    /* Theme switcher */
+    document.querySelectorAll('[data-set-theme]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const t = btn.dataset.setTheme;
+        document.documentElement.setAttribute('data-theme', t);
+        document.querySelectorAll('[data-set-theme]').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        showToast(`Theme switched → ${btn.textContent.trim()}`);
+      });
+    });
+
+    /* Live bar & Overlay toggles */
+    document.getElementById('toggleLiveBtn').addEventListener('click', function() {
+      const bar = document.getElementById('liveBar');
+      bar.classList.toggle('visible');
+      this.classList.toggle('on');
+      const dot = document.getElementById('lcuDot');
+      const txt = document.getElementById('lcuText');
+      if (bar.classList.contains('visible')) {
+        dot.className = 'pulse-dot';
+        txt.textContent = 'Champ Select';
+      } else {
+        dot.className = 'pulse-dot off';
+        txt.textContent = 'Idle · LCU Ready';
+      }
+    });
+
+    function toggleOverlay() {
+      const ov = document.getElementById('overlayPreview');
+      const rail = document.getElementById('hudRailBtn');
+      const topBtn = document.getElementById('toggleOverlayBtn');
+      const on = ov.classList.toggle('visible');
+      rail.classList.toggle('running', on);
+      topBtn.classList.toggle('on', on);
+      document.getElementById('hudRailLabel').textContent = on ? 'LIVE' : 'HUD';
+      showToast(on ? 'Native DX12 Overlay HUD launched (preview)' : 'Overlay HUD stopped');
+    }
+    document.getElementById('toggleOverlayBtn').addEventListener('click', toggleOverlay);
+
+    /* Tab switching */
+    function switchTab(tab) {
+      document.querySelectorAll('.view-pane').forEach(p => p.classList.remove('active'));
+      document.getElementById('view-' + tab).classList.add('active');
+      document.querySelectorAll('.rail-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+    }
+
+    /* TIER LIST RENDER */
+    function setTierView(v, el) {
+      state.tierView = v;
+      el.parentElement.querySelectorAll('.seg-btn').forEach(b => b.classList.remove('active'));
+      el.classList.add('active');
+      renderTierList();
+    }
+    function setModeTab(el, label) {
+      el.parentElement.querySelectorAll('.mode-tab').forEach(b => b.classList.remove('active'));
+      el.classList.add('active');
+      showToast(`Switched Meta Queue → ${label}`);
+    }
+    function setRoleFilter(r, el) {
+      state.roleFilter = r;
+      el.parentElement.querySelectorAll('.seg-btn').forEach(b => b.classList.remove('active'));
+      el.classList.add('active');
+      renderTierList();
+    }
+    function togglePoolFilter() {
+      state.poolOnly = !state.poolOnly;
+      const btn = document.getElementById('poolFilterBtn');
+      btn.classList.toggle('btn-primary', state.poolOnly);
+      renderTierList();
+    }
+    function toggleFav(key, e) {
+      e.stopPropagation();
+      const c = CHAMPIONS.find(x => x.key === key);
+      if (c) {
+        c.fav = !c.fav;
+        renderTierList();
+        showToast(c.fav ? `${c.name} added to Champion Pool` : `${c.name} removed from Pool`);
+      }
+    }
+
+    function renderTierList() {
+      const q = (document.getElementById('tierSearch').value || '').toLowerCase();
+      const list = CHAMPIONS.filter(c => {
+        if (state.roleFilter && c.role !== state.roleFilter) return false;
+        if (state.poolOnly && !c.fav) return false;
+        if (q && !c.name.toLowerCase().includes(q)) return false;
+        return true;
+      });
+      document.getElementById('tierCountMeta').textContent = `Emerald+ · ${list.length} champions shown`;
+      const container = document.getElementById('tierContent');
+
+      if (state.tierView === 'board') {
+        const tiers = ['S+', 'S', 'A', 'B'];
+        container.innerHTML = `<div class="tier-board">${tiers.map(t => {
+          const items = list.filter(c => c.tier === t);
+          if (!items.length) return '';
+          const cls = t === 'S+' ? 'Sp' : t;
+          return `
+            <div class="tier-row">
+              <div class="tier-crest t-${cls}">
+                <div class="tier-letter">${t}</div>
+                <div class="tier-count">${items.length}</div>
+              </div>
+              <div class="tier-grid">
+                ${items.map(c => `
+                  <div class="champ-tile" onclick="openChampion('${c.key}')">
+                    <div class="portrait-wrap">
+                      <img src="${champIcon(c.key)}" alt="${c.name}" loading="lazy" />
+                      <span class="role-dot">${c.role[0]}</span>
+                    </div>
+                    <div class="tile-meta">
+                      <div class="tile-name">${c.name}</div>
+                      <div class="tile-stats">
+                        <span class="${c.wr >= 51.5 ? 'wr-pos' : c.wr < 49.5 ? 'wr-neg' : 'wr-neu'}">${c.wr.toFixed(1)}%</span>
+                        <span style="color:var(--text-muted)">· ${c.pr.toFixed(1)}%</span>
+                      </div>
+                    </div>
+                    <button class="star-btn ${c.fav ? 'fav' : ''}" onclick="toggleFav('${c.key}', event)" title="Champion Pool">★</button>
+                  </div>
+                `).join('')}
+              </div>
+            </div>
+          `;
+        }).join('')}</div>`;
+      } else {
+        container.innerHTML = `
+          <div class="table-wrap">
+            <table class="meta-table">
+              <thead>
+                <tr>
+                  <th style="width:46px">#</th>
+                  <th>Champion</th>
+                  <th>Role</th>
+                  <th>Tier</th>
+                  <th class="num">Win Rate (vs 50%)</th>
+                  <th class="num">Pick %</th>
+                  <th class="num">Ban %</th>
+                  <th class="num">Matches</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${list.map((c, idx) => {
+                  const diff = c.wr - 50;
+                  const pct = Math.min(48, Math.abs(diff) * 10);
+                  const fillStyle = diff >= 0
+                    ? `left:50%; width:${pct}%; background:var(--win);`
+                    : `right:50%; width:${pct}%; background:var(--loss);`;
+                  const tCls = c.tier === 'S+' ? 'tier-Sp' : `tier-${c.tier}`;
+                  return `
+                    <tr onclick="openChampion('${c.key}')">
+                      <td class="font-mono" style="color:var(--text-muted)">${idx + 1}</td>
+                      <td>
+                        <div style="display:flex; align-items:center; gap:10px;">
+                          <img src="${champIcon(c.key)}" style="width:32px;height:32px;border-radius:7px;border:1px solid var(--border-strong);" />
+                          <div>
+                            <div style="font-weight:600">${c.name} ${c.fav ? '<span style="color:var(--warn)">★</span>' : ''}</div>
+                            <div style="font-size:11px; color:var(--text-muted)">${c.title}</div>
+                          </div>
+                        </div>
+                      </td>
+                      <td><span class="patch-tag">${c.role}</span></td>
+                      <td><span class="tier-chip ${tCls}">${c.tier}</span></td>
+                      <td class="num">
+                        <div class="wr-cell">
+                          <span class="font-mono ${diff >= 1.5 ? 'wr-pos' : diff < -0.5 ? 'wr-neg' : ''}" style="font-weight:600;">${c.wr.toFixed(1)}%</span>
+                          <div class="bi-bar"><div class="bi-fill" style="${fillStyle}"></div></div>
+                        </div>
+                      </td>
+                      <td class="num font-mono" style="color:var(--text-secondary)">${c.pr.toFixed(1)}%</td>
+                      <td class="num font-mono" style="color:var(--text-muted)">${c.ban.toFixed(1)}%</td>
+                      <td class="num font-mono" style="color:var(--text-muted)">${c.matches.toLocaleString()}</td>
+                    </tr>
+                  `;
+                }).join('')}
+              </tbody>
+            </table>
+          </div>
+        `;
+      }
+    }
+
+    /* CHAMPION VIEW */
+    function openChampion(key) {
+      state.selectedChamp = key;
+      const c = CHAMPIONS.find(x => x.key === key) || CHAMPIONS[0];
+      document.getElementById('heroBg').style.backgroundImage = `url('${champSplash(c.key)}')`;
+      document.getElementById('heroPortrait').src = champIcon(c.key);
+      document.getElementById('heroName').textContent = c.name;
+      document.getElementById('heroEpithet').textContent = c.title;
+      document.getElementById('heroTier').textContent = c.tier;
+      document.getElementById('heroRole').textContent = `${c.role} · RANKED SOLO`;
+      document.getElementById('heroWr').textContent = `${c.wr.toFixed(1)}%`;
+      document.getElementById('heroPr').textContent = `${c.pr.toFixed(1)}%`;
+      document.getElementById('heroBan').textContent = `${c.ban.toFixed(1)}%`;
+      document.getElementById('heroMatches').textContent = c.matches.toLocaleString();
+
+      // Quick switcher
+      const quick = ['Ahri', 'Jinx', 'Aatrox', 'Viego', 'Thresh', 'Yasuo'];
+      document.getElementById('heroSwitcher').innerHTML = quick.map(k => `
+        <div class="mini-champ-pick ${k === c.key ? 'active' : ''}" onclick="openChampion('${k}')" title="${k}">
+          <img src="${champIcon(k)}" />
+        </div>
+      `).join('');
+
+      // Reset import buttons
+      const rb = document.getElementById('importRunesBtn');
+      rb.className = 'btn btn-primary';
+      rb.textContent = '↓ Import Runes';
+      const sb = document.getElementById('importSpellsBtn');
+      sb.className = 'btn';
+      sb.textContent = '✦ Import Spells';
+
+      switchTab('champion');
+    }
+
+    function simulateImport(kind) {
+      const btn = document.getElementById(kind === 'runes' ? 'importRunesBtn' : 'importSpellsBtn');
+      btn.textContent = 'Syncing LCU...';
+      setTimeout(() => {
+        btn.className = 'btn btn-success';
+        btn.textContent = kind === 'runes' ? '✓ Runes Imported' : '✓ Spells Set';
+        showToast(kind === 'runes' ? `Runes pushed to League Client for ${state.selectedChamp}` : `Summoner Spells updated in Champ Select`);
+      }, 360);
+    }
+
+    function renderSkillMatrix() {
+      const order = ['Q','E','W','Q','Q','R','Q','W','Q','W','R','W','W','E','E','R','E','E'];
+      const keys = ['Q','W','E','R'];
+      let html = `<div></div>` + Array.from({length:18}, (_,i) => `<div class="sk-lvl">${i+1}</div>`).join('');
+      for (const k of keys) {
+        html += `<div class="sk-key">${k}</div>`;
+        for (let i = 0; i < 18; i++) {
+          const hit = order[i] === k;
+          html += `<div class="sk-cell ${hit ? (k === 'R' ? 'ult' : 'on') : ''}">${hit ? k : ''}</div>`;
+        }
+      }
+      document.getElementById('skillMatrix').innerHTML = html;
+    }
+
+    function renderMatchups(kind, el) {
+      if (el) {
+        el.parentElement.querySelectorAll('.seg-btn').forEach(b => b.classList.remove('active'));
+        el.classList.add('active');
+      }
+      const list = kind === 'hard' ? MATCHUPS_HARD : MATCHUPS_EASY;
+      document.getElementById('matchupList').innerHTML = list.map(m => `
+        <div class="matchup-row" onclick="openChampion('${m.key}')">
+          <div class="matchup-left">
+            <img src="${champIcon(m.key)}" />
+            <div>
+              <div style="font-size:12.5px; font-weight:600;">${m.name}</div>
+              <div class="font-mono" style="font-size:10px; color:var(--text-muted);">${m.games.toLocaleString()} matches</div>
+            </div>
+          </div>
+          <div style="text-align:right;" class="font-mono">
+            <div style="font-size:12px; font-weight:600;">${m.wr.toFixed(1)}%</div>
+            <div style="font-size:10.5px;" class="${m.delta >= 0 ? 'wr-pos' : 'wr-neg'}">${m.delta >= 0 ? '+' : ''}${m.delta.toFixed(1)}%</div>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    /* ARAM MAYHEM */
+    function setAugRarity(r, el) {
+      state.augRarity = r;
+      el.parentElement.querySelectorAll('.seg-btn').forEach(b => b.classList.remove('active'));
+      el.classList.add('active');
+      renderAugments();
+    }
+    function rollAugments() {
+      const pool = state.augRarity === 'all' ? AUGMENTS : AUGMENTS.filter(a => a.rarity === state.augRarity);
+      const src = pool.length >= 3 ? pool : AUGMENTS;
+      const picked = [...src].sort(() => Math.random() - 0.5).slice(0, 3);
+      state.activeThree = picked.map(a => a.id);
+      renderAugments();
+      showToast('Rolled 3 augments & synced to Native Overlay HUD');
+    }
+    function renderAugments() {
+      const three = state.activeThree.map(id => AUGMENTS.find(a => a.id === id)).filter(Boolean);
+      const maxWr = Math.max(...three.map(a => a.wr));
+      document.getElementById('augCards3').innerHTML = three.map(a => {
+        const isBest = a.wr === maxWr && a.verdict !== 'reroll';
+        const vClass = isBest ? 'verdict-best' : a.verdict === 'reroll' ? 'verdict-reroll' : 'verdict-pick';
+        const vText = isBest ? '★ BEST PICK' : a.verdict === 'reroll' ? '↻ REROLL' : 'PICKABLE';
+        const sign = a.delta >= 0 ? '+' : '';
+        return `
+          <div class="aug-card rarity-${a.rarity}">
+            <span class="verdict-ribbon ${vClass}">${vText}</span>
+            <div class="aug-emblem">${a.icon}</div>
+            <div class="aug-delta-big ${a.delta >= 0 ? 'wr-pos' : 'wr-neg'}">${sign}${a.delta.toFixed(1)}pp</div>
+            <div class="aug-sub-stats">WR ${a.wr.toFixed(1)}% · <span style="text-transform:capitalize">${a.rarity}</span> #${a.rank} · ${a.tier}</div>
+            <div class="aug-name">${a.name}</div>
+            <div class="aug-note">${a.note}</div>
+          </div>
+        `;
+      }).join('');
+
+      const db = AUGMENTS.filter(a => state.augRarity === 'all' || a.rarity === state.augRarity);
+      document.getElementById('augDbGrid').innerHTML = db.map(a => {
+        const sign = a.delta >= 0 ? '+' : '';
+        return `
+          <div class="aug-db-card">
+            <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:10px;">
+              <div style="display:flex; align-items:center; gap:10px;">
+                <div style="width:36px;height:36px;border-radius:9px;background:var(--bg-surface-2);border:1px solid var(--border-strong);display:flex;align-items:center;justify-content:center;font-size:17px;">${a.icon}</div>
+                <div>
+                  <div style="font-size:13px; font-weight:700;">${a.name}</div>
+                  <div class="font-mono" style="font-size:10px; color:var(--text-muted); text-transform:capitalize;">${a.rarity} #${a.rank} · Tier ${a.tier}</div>
+                </div>
+              </div>
+              <div class="font-mono" style="text-align:right;">
+                <div style="font-size:12.5px; font-weight:700;" class="${a.delta >= 0 ? 'wr-pos' : 'wr-neg'}">${sign}${a.delta.toFixed(1)}pp</div>
+                <div style="font-size:10.5px; color:var(--text-secondary)">${a.wr.toFixed(1)}% WR</div>
+              </div>
+            </div>
+            <div style="font-size:11.5px; color:var(--text-secondary); line-height:1.45;">${a.note}</div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    /* DRAFT ASSISTANT */
+    function renderDraft() {
+      const renderSide = (side, title, color) => `
+        <div class="team-label" style="color:${color}">
+          <span>${title}</span>
+          <span>5 SLOTS</span>
+        </div>
+        ${state.draft[side].map((slot, idx) => {
+          const c = slot.key ? CHAMPIONS.find(x => x.key === slot.key) : null;
+          return `
+            <div class="draft-slot ${slot.you ? 'you' : ''}" onclick="openDraftPicker('${side}', ${idx})">
+              <div class="draft-slot-avatar">
+                ${c ? `<img src="${champIcon(c.key)}" />` : '+'}
+              </div>
+              <div style="flex:1; min-width:0;">
+                <div style="display:flex; justify-content:space-between; align-items:center;">
+                  <span class="font-mono" style="font-size:10px; color:var(--text-muted);">${slot.role}</span>
+                  ${slot.you ? '<span class="pill-badge" style="font-size:8.5px; padding:1px 5px;">YOU</span>' : ''}
+                </div>
+                <div style="font-size:13px; font-weight:600; margin-top:2px; color:${c ? 'var(--text-primary)' : 'var(--text-muted)'}">
+                  ${c ? c.name : 'Click to pick...'}
+                </div>
+              </div>
+            </div>
+          `;
+        }).join('')}
+      `;
+      document.getElementById('blueTeamCol').innerHTML = renderSide('blue', 'BLUE TEAM (ALLIES)', 'var(--secondary)');
+      document.getElementById('redTeamCol').innerHTML = renderSide('red', 'RED TEAM (ENEMIES)', 'var(--loss)');
+
+      const recs = [
+        { key: 'Ahri', wr: 54.6, score: 94.2, tags: [{ t: '★ In Your Pool', cls: 'pool' }, { t: '+3.1% Synergy w/ Lee Sin', cls: 'good' }, { t: 'AP Balance', cls: '' }] },
+        { key: 'Syndra', wr: 53.9, score: 91.0, tags: [{ t: 'Strong vs Yasuo', cls: 'good' }, { t: 'Pick Potential', cls: '' }] },
+        { key: 'Katarina', wr: 52.4, score: 86.5, tags: [{ t: 'Reset Synergy w/ Jinx', cls: 'good' }, { t: 'High Snowball', cls: '' }] },
+      ];
+      document.getElementById('draftRecs').innerHTML = recs.map((r, i) => `
+        <div class="rec-row" onclick="openChampion('${r.key}')">
+          <div style="display:flex; align-items:center; gap:11px;">
+            <span class="font-mono" style="font-size:11px; color:var(--text-muted); width:16px;">#${i+1}</span>
+            <img src="${champIcon(r.key)}" style="width:38px;height:38px;border-radius:8px;border:1px solid var(--border-strong);" />
+            <div>
+              <div style="font-size:13px; font-weight:700;">${r.key}</div>
+              <div class="reason-pills">
+                ${r.tags.map(tg => `<span class="reason-pill ${tg.cls}">${tg.t}</span>`).join('')}
+              </div>
+            </div>
+          </div>
+          <div class="font-mono" style="text-align:right;">
+            <div class="wr-pos" style="font-size:13px; font-weight:700;">${r.wr.toFixed(1)}%</div>
+            <div style="font-size:10px; color:var(--text-muted);">Score ${r.score}</div>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    function openDraftPicker(side, idx) {
+      state.draftPickTarget = { side, idx };
+      openCmd(`Pick champion for ${side.toUpperCase()} ${state.draft[side][idx].role}...`);
+    }
+    function resetDraft() {
+      state.draft.blue.forEach(s => s.key = null);
+      state.draft.red.forEach(s => s.key = null);
+      renderDraft();
+      showToast('Draft board cleared');
+    }
+
+    /* SETTINGS PANE */
+    function setSettingsPane(id, el) {
+      el.parentElement.querySelectorAll('.settings-tab').forEach(b => b.classList.remove('active'));
+      el.classList.add('active');
+      document.querySelectorAll('.settings-pane').forEach(p => p.style.display = 'none');
+      document.getElementById('sp-' + id).style.display = 'block';
+    }
+
+    /* COMMAND PALETTE (Ctrl+K) & CHAMPION PICKER */
+    function openCmd(placeholder) {
+      const inp = document.getElementById('cmdInput');
+      inp.value = '';
+      inp.placeholder = placeholder || 'Jump to champion build, augment, or mode...';
+      document.getElementById('cmdBackdrop').classList.add('open');
+      renderCmdResults();
+      setTimeout(() => inp.focus(), 20);
+    }
+    function closeCmd() {
+      document.getElementById('cmdBackdrop').classList.remove('open');
+      state.draftPickTarget = null;
+    }
+    function renderCmdResults() {
+      const q = (document.getElementById('cmdInput').value || '').toLowerCase();
+      const matches = CHAMPIONS.filter(c => c.name.toLowerCase().includes(q) || c.role.toLowerCase().includes(q));
+      document.getElementById('cmdResults').innerHTML = matches.map(c => `
+        <div class="cmd-item" onclick="selectCmdChampion('${c.key}')">
+          <div class="cmd-item-left">
+            <img src="${champIcon(c.key)}" />
+            <div>
+              <div style="font-weight:600;">${c.name}</div>
+              <div style="font-size:11px; color:var(--text-muted);">${c.title}</div>
+            </div>
+          </div>
+          <div style="display:flex; align-items:center; gap:8px;">
+            <span class="patch-tag">${c.role}</span>
+            <span class="font-mono wr-pos" style="font-size:11.5px;">${c.wr.toFixed(1)}%</span>
+          </div>
+        </div>
+      `).join('');
+    }
+    function selectCmdChampion(key) {
+      if (state.draftPickTarget) {
+        const { side, idx } = state.draftPickTarget;
+        state.draft[side][idx].key = key;
+        renderDraft();
+        showToast(`Assigned ${key} to ${side.toUpperCase()} ${state.draft[side][idx].role}`);
+        closeCmd();
+      } else {
+        closeCmd();
+        openChampion(key);
+      }
+    }
+
+    window.addEventListener('keydown', (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        state.draftPickTarget = null;
+        openCmd();
+      } else if (e.key === 'Escape') {
+        closeCmd();
+      }
+    });
+
+    /* TOAST */
+    let toastTimer;
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.classList.add('show');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => el.classList.remove('show'), 2600);
+    }
+
+    /* INITIAL RENDER */
+    renderTierList();
+    renderSkillMatrix();
+    renderMatchups('hard');
+    renderAugments();
+    renderDraft();
+    // Pre-hydrate hero without switching tab
+    document.getElementById('heroBg').style.backgroundImage = `url('${champSplash('Ahri')}')`;
+    document.getElementById('heroPortrait').src = champIcon('Ahri');
+    document.getElementById('heroSwitcher').innerHTML = ['Ahri','Jinx','Aatrox','Viego','Thresh','Yasuo'].map(k => `
+      <div class="mini-champ-pick ${k === 'Ahri' ? 'active' : ''}" onclick="openChampion('${k}')"><img src="${champIcon(k)}" /></div>
+    `).join('');
+  </script>
+</body>
+</html>

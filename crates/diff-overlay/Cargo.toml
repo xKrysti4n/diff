@@ -1,0 +1,24 @@
+[package]
+name = "diff-overlay"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+diff-ipc.workspace = true
+diff-types.workspace = true
+egui = { version = "0.38.1", features = ["default_fonts"] }
+egui-wgpu = "0.38.1"
+egui-winit = "0.38.1"
+pollster = "0.4"
+raw-window-handle = "0.6"
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+] }
