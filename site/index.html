@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>diff — League of Legends Companion</title>
+    <meta
+      name="description"
+      content="diff is a fast League of Legends companion with tier lists, builds, draft analysis, augments, and a native DX12 overlay."
+    />
+    <style>
+      :root {
+        --bg: #07080b;
+        --card: #131317;
+        --border: rgba(255, 255, 255, 0.08);
+        --text: #f2f2f3;
+        --muted: #8e8e98;
+        --accent: #4ade80;
+        --accent-soft: rgba(74, 222, 128, 0.14);
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: grid;
+        place-items: center;
+        padding: 24px;
+        background:
+          radial-gradient(600px 300px at 50% -10%, rgba(74, 222, 128, 0.09), transparent 70%),
+          var(--bg);
+        color: var(--text);
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+        -webkit-font-smoothing: antialiased;
+      }
+
+      main {
+        width: 100%;
+        max-width: 640px;
+      }
+
+      .badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        padding: 5px 11px;
+        border-radius: 999px;
+        border: 1px solid var(--border);
+        background: var(--card);
+        color: var(--muted);
+        font-size: 12px;
+        font-weight: 500;
+      }
+
+      .dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: var(--accent);
+        box-shadow: 0 0 10px var(--accent);
+      }
+
+      h1 {
+        margin: 18px 0 10px;
+        font-size: clamp(32px, 6vw, 44px);
+        line-height: 1.08;
+        letter-spacing: -0.03em;
+      }
+
+      .subtitle {
+        margin: 0 0 28px;
+        color: var(--muted);
+        font-size: 15px;
+        line-height: 1.6;
+      }
+
+      .install-card {
+        border-radius: 16px;
+        border: 1px solid var(--border);
+        background: var(--card);
+        padding: 18px;
+        box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
+      }
+
+      .install-label {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin-bottom: 10px;
+        font-size: 12px;
+        color: var(--muted);
+      }
+
+      .cmd-row {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        border-radius: 10px;
+        border: 1px solid rgba(255, 255, 255, 0.07);
+        background: #0b0c10;
+        padding: 12px 14px;
+      }
+
+      code {
+        flex: 1;
+        overflow-x: auto;
+        white-space: nowrap;
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font-size: 13px;
+        color: #e4e4e7;
+      }
+
+      .copy-btn {
+        flex-shrink: 0;
+        border: 1px solid rgba(74, 222, 128, 0.3);
+        background: var(--accent-soft);
+        color: #86efac;
+        border-radius: 8px;
+        padding: 7px 13px;
+        font-size: 12px;
+        font-weight: 600;
+        cursor: pointer;
+        transition: background 140ms ease, transform 100ms ease;
+      }
+
+      .copy-btn:hover {
+        background: rgba(74, 222, 128, 0.24);
+      }
+
+      .copy-btn:active {
+        transform: scale(0.97);
+      }
+
+      .hint {
+        margin: 12px 0 0;
+        font-size: 12px;
+        color: var(--muted);
+      }
+
+      .pills {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-top: 22px;
+      }
+
+      .pill {
+        border-radius: 8px;
+        border: 1px solid var(--border);
+        background: rgba(255, 255, 255, 0.025);
+        padding: 6px 10px;
+        font-size: 12px;
+        color: #c4c4cc;
+      }
+
+      .links {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 16px;
+        margin-top: 24px;
+        font-size: 13px;
+      }
+
+      a {
+        color: #d4d4d8;
+        text-decoration: none;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.16);
+        padding-bottom: 1px;
+      }
+
+      a:hover {
+        color: #fff;
+        border-bottom-color: #fff;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <div class="badge">
+        <span class="dot"></span>
+        Windows 10 / 11 · Auto-updating
+      </div>
+
+      <h1>diff</h1>
+      <p class="subtitle">
+        Fast League of Legends companion with tier lists, optimal builds, live draft analysis,
+        augment recommendations, and a native DX12 in-game overlay.
+      </p>
+
+      <section class="install-card">
+        <div class="install-label">
+          <span>Install via PowerShell</span>
+          <span>No admin required</span>
+        </div>
+        <div class="cmd-row">
+          <code id="install-cmd">irm https://getdiff.pages.dev/install.ps1 | iex</code>
+          <button class="copy-btn" id="copy-btn" type="button">Copy</button>
+        </div>
+        <p class="hint">
+          Open PowerShell, paste the command, and press Enter. Future updates install automatically.
+        </p>
+      </section>
+
+      <div class="pills">
+        <span class="pill">Tier Lists</span>
+        <span class="pill">Auto-Import Runes &amp; Spells</span>
+        <span class="pill">Live Draft Analysis</span>
+        <span class="pill">ARAM Mayhem Augments</span>
+        <span class="pill">DX12 Transparent HUD</span>
+      </div>
+
+      <div class="links">
+        <a href="https://github.com/xKrysti4n/diff/releases/latest">Download .exe manually</a>
+        <a href="/install.ps1">View install.ps1</a>
+        <a href="https://github.com/xKrysti4n/diff">GitHub</a>
+      </div>
+    </main>
+
+    <script>
+      const cmdEl = document.getElementById("install-cmd");
+      const copyBtn = document.getElementById("copy-btn");
+      if (window.location.protocol.startsWith("http")) {
+        cmdEl.textContent = `irm ${window.location.origin}/install.ps1 | iex`;
+      }
+      copyBtn.addEventListener("click", async () => {
+        try {
+          await navigator.clipboard.writeText(cmdEl.textContent);
+          copyBtn.textContent = "Copied!";
+          setTimeout(() => (copyBtn.textContent = "Copy"), 1800);
+        } catch {
+          const sel = window.getSelection();
+          const range = document.createRange();
+          range.selectNodeContents(cmdEl);
+          sel.removeAllRanges();
+          sel.addRange(range);
+        }
+      });
+    </script>
+  </body>
+</html>
