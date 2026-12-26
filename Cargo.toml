@@ -51,3 +51,4 @@ directories = "6"
 # Tauri v2
 tauri = { version = "2", features = [] }
 tauri-build = { version = "2", features = [] }
+tauri-plugin-updater = "2"

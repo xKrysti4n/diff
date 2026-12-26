@@ -15,6 +15,7 @@ use diff_types::{
     OverlayCommand, Role, StateSnapshot, StaticCatalog, TierListEntry, TierListFilter, UserConfig,
 };
 use serde::Serialize;
+#[cfg(any(debug_assertions, test))]
 use specta_typescript::Typescript;
 use tauri::{Manager, State};
 use tauri_specta::{collect_commands, collect_events, Builder, Event};
@@ -284,15 +285,17 @@ async fn submit_feedback(
     }
 
     let cfg = state.core.get_config().await;
-    let webhook_url = cfg
+    let configured_url = cfg
         .feedback_webhook_url
         .as_deref()
         .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .or(option_env!("DIFF_FEEDBACK_WEBHOOK_URL"))
-        .ok_or_else(|| {
-            "Discord webhook URL is not configured yet. Add it in Settings → Data & LCU.".to_string()
-        })?;
+        .filter(|s| !s.is_empty());
+    let baked_in_url = option_env!("DIFF_FEEDBACK_WEBHOOK_URL")
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let webhook_url = configured_url.or(baked_in_url).ok_or_else(|| {
+        "Discord webhook URL is not configured yet. Add it in Settings → Data & LCU.".to_string()
+    })?;
 
     if !is_valid_discord_webhook(webhook_url) {
         return Err("Invalid Discord webhook URL (must start with https://discord.com/api/webhooks/).".into());
@@ -469,6 +472,7 @@ pub fn run() {
     };
 
     tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(runtime)
         .invoke_handler(builder.invoke_handler())
         .setup(move |app| {

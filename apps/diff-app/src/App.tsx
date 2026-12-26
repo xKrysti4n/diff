@@ -1,11 +1,14 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { isTauri } from "@tauri-apps/api/core";
+import { check, type Update } from "@tauri-apps/plugin-updater";
 import {
   FlaskConical,
   Layers,
   Lock,
   MessageSquarePlus,
   Minus,
+  RefreshCw,
   Search,
   Settings,
   Square,
@@ -93,6 +96,11 @@ export function App() {
   const [mockMenuOpen, setMockMenuOpen] = useState(false);
   const [hudMenuOpen, setHudMenuOpen] = useState(false);
 
+  const [updateReady, setUpdateReady] = useState<string | null>(null);
+  const [updateInstalling, setUpdateInstalling] = useState(false);
+  const updateRef = useRef<Update | null>(null);
+  const updateCheckedRef = useRef(false);
+
   const catalog = useMemo(() => indexCatalog(rawCatalog), [rawCatalog]);
 
   const showToast = useCallback((msg: string) => {
@@ -133,6 +141,52 @@ export function App() {
         console.error("Failed to hydrate initial state:", err);
       });
   }, []);
+
+  // Check for app updates on startup, pre-download in the background and let the user restart when ready.
+  useEffect(() => {
+    if (!isTauri() || updateCheckedRef.current) return;
+    updateCheckedRef.current = true;
+    let cancelled = false;
+
+    (async () => {
+      let update: Update | null = null;
+      try {
+        update = await check();
+        if (!update) return;
+        if (cancelled) {
+          await update.close();
+          return;
+        }
+        updateRef.current = update;
+        await update.download();
+        if (cancelled) return;
+        setUpdateReady(update.version);
+        showToast(`Update v${update.version} ready — click to restart`);
+      } catch (err) {
+        console.warn("Update check failed:", err);
+        if (update) {
+          void update.close().catch(() => {});
+        }
+        if (updateRef.current === update) updateRef.current = null;
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [showToast]);
+
+  const handleInstallUpdate = async () => {
+    const update = updateRef.current;
+    if (!update || updateInstalling) return;
+    setUpdateInstalling(true);
+    try {
+      await update.install({ restartAfterInstall: true });
+    } catch (err) {
+      setUpdateInstalling(false);
+      showToast(`Update failed: ${String(err)}`);
+    }
+  };
 
   useEffect(() => {
     let unlisten: (() => void) | undefined;
@@ -440,6 +494,19 @@ export function App() {
                 </div>
               )}
             </div>
+          )}
+
+          {/* Update Ready Button */}
+          {updateReady && (
+            <button
+              onClick={() => void handleInstallUpdate()}
+              disabled={updateInstalling}
+              title={`Restart to install v${updateReady}`}
+              className="flex h-7 items-center gap-1.5 rounded-md bg-[#4ade80]/15 px-2 text-[11px] font-medium text-[#86efac] transition-colors hover:bg-[#4ade80]/25 disabled:opacity-60"
+            >
+              <RefreshCw className={`h-3 w-3 ${updateInstalling ? "animate-spin" : ""}`} />
+              {updateInstalling ? "Installing…" : `Update v${updateReady}`}
+            </button>
           )}
 
           {/* Feedback Button */}

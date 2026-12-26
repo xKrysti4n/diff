@@ -27,7 +27,7 @@ export const commands = {
 	sendOverlayCommand: (command: OverlayCommand_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<null>("send_overlay_command", { command }, options),
 	analyzeDraft: (draft: DraftState_Deserialize, targetRole: Role | null, options?: InvokeOptions) => __TAURI_INVOKE<DraftState_Serialize>("analyze_draft", { draft, targetRole }, options),
 	previewAugmentRoll: (augmentIds: AugmentId[], options?: InvokeOptions) => __TAURI_INVOKE<null>("preview_augment_roll", { augmentIds }, options),
-	submitFeedback: (submission: FeedbackSubmission, options?: InvokeOptions) => __TAURI_INVOKE<null>("submit_feedback", { submission }, options),
+	submitFeedback: (submission: FeedbackSubmission_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<null>("submit_feedback", { submission }, options),
 };
 
 /** Events */
@@ -189,6 +189,12 @@ export type ChampionBuild_Serialize = {
 
 export type ChampionId = number;
 
+export type ChampionRoleRate = {
+	championId: ChampionId,
+	role: Role,
+	playRate: number | null,
+};
+
 export type ChampionSummary = {
 	id: ChampionId,
 	key: string,
@@ -266,11 +272,20 @@ export type DraftState_Serialize = {
 
 export type FeedbackCategory = "bug" | "feature" | "ui" | "data" | "other";
 
-export type FeedbackSubmission = {
+export type FeedbackSubmission = FeedbackSubmission_Serialize | FeedbackSubmission_Deserialize;
+
+export type FeedbackSubmission_Deserialize = {
 	category: FeedbackCategory,
 	message: string,
 	author?: string | null,
 	includeDiagnostics?: boolean,
+};
+
+export type FeedbackSubmission_Serialize = {
+	category: FeedbackCategory,
+	message: string,
+	author: string | null,
+	includeDiagnostics: boolean,
 };
 
 export type FixtureSummary = {
@@ -480,6 +495,7 @@ export type StateSnapshot_Serialize = {
 export type StaticCatalog = StaticCatalog_Serialize | StaticCatalog_Deserialize;
 
 export type StaticCatalog_Deserialize = {
+	catalogVersion?: number,
 	patch: string,
 	champions: ChampionSummary[],
 	items: ItemInfo[],
@@ -487,9 +503,11 @@ export type StaticCatalog_Deserialize = {
 	summonerSpells: SummonerSpellInfo[],
 	augments: AugmentInfo[],
 	recommendedRunes?: RecommendedRuneEntry[],
+	rolePlayRates?: ChampionRoleRate[],
 };
 
 export type StaticCatalog_Serialize = {
+	catalogVersion: number,
 	patch: string,
 	champions: ChampionSummary[],
 	items: ItemInfo[],
@@ -497,6 +515,7 @@ export type StaticCatalog_Serialize = {
 	summonerSpells: SummonerSpellInfo[],
 	augments: AugmentInfo[],
 	recommendedRunes: RecommendedRuneEntry[],
+	rolePlayRates: ChampionRoleRate[],
 };
 
 export type SummonerSpellId = number;
