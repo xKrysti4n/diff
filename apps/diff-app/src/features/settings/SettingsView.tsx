@@ -2,6 +2,7 @@ import { useState } from "react";
 import {
   CircleDot,
   Database,
+  Download,
   Layers,
   Lock,
   Play,
@@ -11,6 +12,7 @@ import {
   Square,
   Terminal,
 } from "lucide-react";
+import type { AppUpdateState } from "../../App";
 import type {
   CacheStatus,
   FixtureSummary,
@@ -29,6 +31,9 @@ interface SettingsViewProps {
   fixtures: FixtureSummary[];
   config: UserConfig;
   overlayRunning: boolean;
+  updateState: AppUpdateState;
+  onCheckForUpdates: () => Promise<void>;
+  onInstallUpdate: () => Promise<void>;
   onLaunchOverlay: () => Promise<void>;
   onStopOverlay: () => Promise<void>;
   onToggleOverlayLock: () => Promise<void>;
@@ -49,6 +54,9 @@ export function SettingsView({
   fixtures,
   config,
   overlayRunning,
+  updateState,
+  onCheckForUpdates,
+  onInstallUpdate,
   onLaunchOverlay,
   onStopOverlay,
   onToggleOverlayLock,
@@ -111,47 +119,132 @@ export function SettingsView({
 
           <div className="space-y-4">
             {section === "general" && (
-              <section className="rounded-2xl border border-white/[0.06] bg-[#131317] p-5">
-                <h2 className="text-xs font-semibold text-[#e4e4e7]">Client Automation</h2>
+              <>
+                <section className="rounded-2xl border border-white/[0.06] bg-[#131317] p-5">
+                  <h2 className="text-xs font-semibold text-[#e4e4e7]">Client Automation</h2>
 
-                <div className="mt-3 divide-y divide-white/[0.06]">
-                  <ToggleRow
-                    label="Auto-Import Runes on Lock-In"
-                    description="Push optimal runes to the League Client automatically when locking in."
-                    checked={config.autoImportRunes}
-                    onChange={(autoImportRunes) =>
-                      void onUpdateConfig({ ...config, autoImportRunes })
-                    }
-                  />
-                  <ToggleRow
-                    label="Auto-Import Summoner Spells"
-                    description="Assign recommended summoner spells in Champ Select."
-                    checked={config.autoImportSpells}
-                    onChange={(autoImportSpells) =>
-                      void onUpdateConfig({ ...config, autoImportSpells })
-                    }
-                  />
-                </div>
-
-                <div className="mt-4 border-t border-white/[0.06] pt-4">
-                  <div className="text-xs font-medium text-[#f2f2f3]">Default Queue</div>
-                  <div className="mt-2.5 flex flex-wrap gap-1.5">
-                    {PREFERRED_MODES.map((m) => (
-                      <button
-                        key={m}
-                        onClick={() => void onUpdateConfig({ ...config, preferredMode: m })}
-                        className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
-                          config.preferredMode === m
-                            ? "border-white/25 bg-[#23232a] text-white"
-                            : "border-white/[0.07] bg-[#16161b] text-[#8e8e98] hover:text-white"
-                        }`}
-                      >
-                        {modeLabel(m)}
-                      </button>
-                    ))}
+                  <div className="mt-3 divide-y divide-white/[0.06]">
+                    <ToggleRow
+                      label="Auto-Import Runes on Lock-In"
+                      description="Push optimal runes to the League Client automatically when locking in."
+                      checked={config.autoImportRunes}
+                      onChange={(autoImportRunes) =>
+                        void onUpdateConfig({ ...config, autoImportRunes })
+                      }
+                    />
+                    <ToggleRow
+                      label="Auto-Import Summoner Spells"
+                      description="Assign recommended summoner spells in Champ Select."
+                      checked={config.autoImportSpells}
+                      onChange={(autoImportSpells) =>
+                        void onUpdateConfig({ ...config, autoImportSpells })
+                      }
+                    />
                   </div>
-                </div>
-              </section>
+
+                  <div className="mt-4 border-t border-white/[0.06] pt-4">
+                    <div className="text-xs font-medium text-[#f2f2f3]">Default Queue</div>
+                    <div className="mt-2.5 flex flex-wrap gap-1.5">
+                      {PREFERRED_MODES.map((m) => (
+                        <button
+                          key={m}
+                          onClick={() => void onUpdateConfig({ ...config, preferredMode: m })}
+                          className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
+                            config.preferredMode === m
+                              ? "border-white/25 bg-[#23232a] text-white"
+                              : "border-white/[0.07] bg-[#16161b] text-[#8e8e98] hover:text-white"
+                          }`}
+                        >
+                          {modeLabel(m)}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </section>
+
+                <section className="space-y-3 rounded-2xl border border-white/[0.06] bg-[#131317] p-5">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <h2 className="text-xs font-semibold text-[#e4e4e7]">App Updates</h2>
+                        <span className="rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-[10.5px] text-[#a1a1aa]">
+                          v{updateState.currentVersion}
+                        </span>
+                      </div>
+                      <p className="mt-1 text-xs text-[#71717a]">
+                        {updateState.status === "checking" && "Checking GitHub Releases for updates…"}
+                        {updateState.status === "downloading" &&
+                          `Downloading v${updateState.version}${
+                            updateState.progress != null ? ` (${updateState.progress}%)` : "…"
+                          }`}
+                        {updateState.status === "ready" &&
+                          `Update v${updateState.version} downloaded and ready to install.`}
+                        {updateState.status === "installing" &&
+                          `Installing v${updateState.version} and restarting…`}
+                        {updateState.status === "up-to-date" && "You are running the latest version."}
+                        {updateState.status === "error" &&
+                          (updateState.error || "Failed to check for updates.")}
+                        {updateState.status === "idle" &&
+                          "Updates download automatically in the background."}
+                      </p>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      {updateState.status === "ready" || updateState.status === "installing" ? (
+                        <button
+                          onClick={() => void onInstallUpdate()}
+                          disabled={updateState.status === "installing"}
+                          className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#4ade80]/15 px-3 text-xs font-semibold text-[#86efac] transition-colors hover:bg-[#4ade80]/25 disabled:opacity-50"
+                        >
+                          <Download className="h-3.5 w-3.5" />
+                          {updateState.status === "installing"
+                            ? "Installing…"
+                            : `Restart & Update to v${updateState.version}`}
+                        </button>
+                      ) : (
+                        <button
+                          onClick={() => void onCheckForUpdates()}
+                          disabled={
+                            updateState.status === "checking" ||
+                            updateState.status === "downloading"
+                          }
+                          className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/[0.08] bg-[#18181e] px-3 text-xs font-medium text-[#d4d4d8] transition-colors hover:text-white disabled:opacity-50"
+                        >
+                          <RefreshCw
+                            className={`h-3.5 w-3.5 ${
+                              updateState.status === "checking" ||
+                              updateState.status === "downloading"
+                                ? "animate-spin"
+                                : ""
+                            }`}
+                          />
+                          {updateState.status === "checking"
+                            ? "Checking…"
+                            : updateState.status === "downloading"
+                              ? "Downloading…"
+                              : "Check for Updates"}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {updateState.status === "downloading" && updateState.progress != null && (
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.06]">
+                      <div
+                        className="h-full rounded-full bg-[#4ade80] transition-all duration-200"
+                        style={{ width: `${updateState.progress}%` }}
+                      />
+                    </div>
+                  )}
+
+                  {updateState.notes &&
+                    (updateState.status === "ready" || updateState.status === "downloading") && (
+                      <div className="rounded-xl border border-white/[0.05] bg-[#101013] px-3.5 py-2.5 text-[11.5px] leading-relaxed text-[#a1a1aa] whitespace-pre-line">
+                        {updateState.notes}
+                      </div>
+                    )}
+                </section>
+              </>
             )}
 
             {section === "overlay" && (

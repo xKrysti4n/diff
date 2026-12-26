@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { getVersion } from "@tauri-apps/api/app";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { isTauri } from "@tauri-apps/api/core";
 import { check, type Update } from "@tauri-apps/plugin-updater";
@@ -67,6 +68,24 @@ const MOCK_SCENARIOS: Array<{ id: MockScenario; label: string }> = [
   { id: "aramMayhemInGame", label: "ARAM Mayhem In-Game" },
 ];
 
+export interface AppUpdateState {
+  currentVersion: string;
+  status:
+    | "idle"
+    | "checking"
+    | "up-to-date"
+    | "downloading"
+    | "ready"
+    | "installing"
+    | "error";
+  version?: string;
+  progress?: number | null;
+  notes?: string;
+  error?: string;
+}
+
+const UPDATE_CHECK_INTERVAL_MS = 4 * 60 * 60 * 1000;
+
 export function App() {
   const [tab, setTab] = useState<Tab>("tierlist");
   const [rawCatalog, setRawCatalog] = useState<StaticCatalog | null>(null);
@@ -96,10 +115,13 @@ export function App() {
   const [mockMenuOpen, setMockMenuOpen] = useState(false);
   const [hudMenuOpen, setHudMenuOpen] = useState(false);
 
-  const [updateReady, setUpdateReady] = useState<string | null>(null);
-  const [updateInstalling, setUpdateInstalling] = useState(false);
+  const [updateState, setUpdateState] = useState<AppUpdateState>({
+    currentVersion: "0.1.0",
+    status: "idle",
+  });
   const updateRef = useRef<Update | null>(null);
-  const updateCheckedRef = useRef(false);
+  const updateBusyRef = useRef(false);
+  const updateReadyRef = useRef(false);
 
   const catalog = useMemo(() => indexCatalog(rawCatalog), [rawCatalog]);
 
@@ -142,25 +164,85 @@ export function App() {
       });
   }, []);
 
-  // Check for app updates on startup, pre-download in the background and let the user restart when ready.
   useEffect(() => {
-    if (!isTauri() || updateCheckedRef.current) return;
-    updateCheckedRef.current = true;
-    let cancelled = false;
+    if (!isTauri()) return;
+    getVersion()
+      .then((ver) => setUpdateState((prev) => ({ ...prev, currentVersion: ver })))
+      .catch(() => {});
+  }, []);
 
-    (async () => {
+  const checkForUpdates = useCallback(
+    async (manual: boolean) => {
+      if (!isTauri()) {
+        if (manual) showToast("Updates are only available in the desktop app");
+        return;
+      }
+      if (updateBusyRef.current) return;
+      if (updateReadyRef.current && updateRef.current) {
+        if (manual) {
+          showToast(`Update v${updateRef.current.version} is ready — click to restart`);
+        }
+        return;
+      }
+
+      updateBusyRef.current = true;
+      setUpdateState((prev) => ({
+        ...prev,
+        status: "checking",
+        error: undefined,
+      }));
+
       let update: Update | null = null;
       try {
         update = await check();
-        if (!update) return;
-        if (cancelled) {
-          await update.close();
+        if (!update) {
+          setUpdateState((prev) => ({ ...prev, status: "up-to-date" }));
+          if (manual) showToast("You're on the latest version");
           return;
         }
+
+        if (updateRef.current) {
+          void updateRef.current.close().catch(() => {});
+        }
         updateRef.current = update;
-        await update.download();
-        if (cancelled) return;
-        setUpdateReady(update.version);
+
+        let totalBytes = 0;
+        let downloadedBytes = 0;
+        setUpdateState((prev) => ({
+          ...prev,
+          status: "downloading",
+          version: update!.version,
+          progress: null,
+          notes: update!.body ?? undefined,
+        }));
+
+        await update.download((evt) => {
+          if (evt.event === "Started") {
+            totalBytes = evt.data.contentLength ?? 0;
+            downloadedBytes = 0;
+            setUpdateState((prev) => ({
+              ...prev,
+              progress: totalBytes > 0 ? 0 : null,
+            }));
+          } else if (evt.event === "Progress") {
+            downloadedBytes += evt.data.chunkLength;
+            if (totalBytes > 0) {
+              const pct = Math.min(100, Math.round((downloadedBytes / totalBytes) * 100));
+              setUpdateState((prev) => ({ ...prev, progress: pct }));
+            }
+          } else if (evt.event === "Finished") {
+            setUpdateState((prev) => ({ ...prev, progress: 100 }));
+          }
+        });
+
+        updateReadyRef.current = true;
+        setUpdateState((prev) => ({
+          ...prev,
+          status: "ready",
+          version: update!.version,
+          progress: 100,
+          notes: update!.body ?? undefined,
+        }));
         showToast(`Update v${update.version} ready — click to restart`);
       } catch (err) {
         console.warn("Update check failed:", err);
@@ -168,25 +250,45 @@ export function App() {
           void update.close().catch(() => {});
         }
         if (updateRef.current === update) updateRef.current = null;
+        const message = err instanceof Error ? err.message : String(err);
+        setUpdateState((prev) => ({
+          ...prev,
+          status: manual ? "error" : "idle",
+          error: manual ? message : undefined,
+        }));
+        if (manual) showToast(`Update check failed: ${message}`);
+      } finally {
+        updateBusyRef.current = false;
       }
-    })();
+    },
+    [showToast],
+  );
 
-    return () => {
-      cancelled = true;
-    };
-  }, [showToast]);
+  // Check for app updates on startup and periodically in the background.
+  useEffect(() => {
+    if (!isTauri()) return;
+    void checkForUpdates(false);
+    const id = window.setInterval(() => {
+      void checkForUpdates(false);
+    }, UPDATE_CHECK_INTERVAL_MS);
+    return () => window.clearInterval(id);
+  }, [checkForUpdates]);
 
-  const handleInstallUpdate = async () => {
+  const handleInstallUpdate = useCallback(async () => {
     const update = updateRef.current;
-    if (!update || updateInstalling) return;
-    setUpdateInstalling(true);
+    if (!update || updateState.status === "installing") return;
+    setUpdateState((prev) => ({ ...prev, status: "installing", error: undefined }));
     try {
+      // Stop diff-overlay.exe first so Windows releases the file lock before NSIS overwrites it.
+      await commands.stopOverlay().catch(() => {});
+      setOverlayRunning(false);
       await update.install({ restartAfterInstall: true });
     } catch (err) {
-      setUpdateInstalling(false);
-      showToast(`Update failed: ${String(err)}`);
+      const message = err instanceof Error ? err.message : String(err);
+      setUpdateState((prev) => ({ ...prev, status: "ready", error: message }));
+      showToast(`Update failed: ${message}`);
     }
-  };
+  }, [showToast, updateState.status]);
 
   useEffect(() => {
     let unlisten: (() => void) | undefined;
@@ -496,18 +598,23 @@ export function App() {
             </div>
           )}
 
-          {/* Update Ready Button */}
-          {updateReady && (
-            <button
-              onClick={() => void handleInstallUpdate()}
-              disabled={updateInstalling}
-              title={`Restart to install v${updateReady}`}
-              className="flex h-7 items-center gap-1.5 rounded-md bg-[#4ade80]/15 px-2 text-[11px] font-medium text-[#86efac] transition-colors hover:bg-[#4ade80]/25 disabled:opacity-60"
-            >
-              <RefreshCw className={`h-3 w-3 ${updateInstalling ? "animate-spin" : ""}`} />
-              {updateInstalling ? "Installing…" : `Update v${updateReady}`}
-            </button>
-          )}
+          {/* Update Status / Ready Button */}
+          {(updateState.status === "ready" || updateState.status === "installing") &&
+            updateState.version && (
+              <button
+                onClick={() => void handleInstallUpdate()}
+                disabled={updateState.status === "installing"}
+                title={`Restart to install v${updateState.version}`}
+                className="flex h-7 items-center gap-1.5 rounded-md bg-[#4ade80]/15 px-2 text-[11px] font-medium text-[#86efac] transition-colors hover:bg-[#4ade80]/25 disabled:opacity-60"
+              >
+                <RefreshCw
+                  className={`h-3 w-3 ${updateState.status === "installing" ? "animate-spin" : ""}`}
+                />
+                {updateState.status === "installing"
+                  ? "Installing…"
+                  : `Update v${updateState.version}`}
+              </button>
+            )}
 
           {/* Feedback Button */}
           <button
@@ -625,6 +732,9 @@ export function App() {
                 fixtures={fixtures}
                 config={config}
                 overlayRunning={overlayRunning}
+                updateState={updateState}
+                onCheckForUpdates={() => checkForUpdates(true)}
+                onInstallUpdate={handleInstallUpdate}
                 onLaunchOverlay={handleLaunchOverlay}
                 onStopOverlay={handleStopOverlay}
                 onToggleOverlayLock={handleToggleOverlayLock}

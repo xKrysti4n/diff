@@ -234,6 +234,7 @@ async fn stop_overlay(state: State<'_, AppRuntime>) -> Result<String, String> {
     let mut guard = state.overlay_child.lock().await;
     if let Some(mut child) = guard.take() {
         let _ = child.kill();
+        let _ = child.wait();
     }
     Ok("Stopped diff-overlay".into())
 }
@@ -551,8 +552,23 @@ pub fn run() {
 
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("error while running diff application");
+        .build(tauri::generate_context!())
+        .expect("error while building diff application")
+        .run(|app_handle, event| {
+            if matches!(
+                event,
+                tauri::RunEvent::Exit | tauri::RunEvent::ExitRequested { .. }
+            ) {
+                let runtime = app_handle.state::<AppRuntime>();
+                let _ = runtime.overlay_tx.send(OverlayCommand::Shutdown);
+                if let Ok(mut guard) = runtime.overlay_child.try_lock() {
+                    if let Some(mut child) = guard.take() {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                    }
+                }
+            }
+        });
 }
 
 #[cfg(test)]
