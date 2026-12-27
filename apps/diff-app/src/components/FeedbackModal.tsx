@@ -1,12 +1,10 @@
 import { useEffect, useState } from "react";
-import { AlertCircle, CheckCircle2, Send, Settings, X } from "lucide-react";
+import { CheckCircle2, Send, X } from "lucide-react";
 import { commands, type FeedbackCategory } from "../bindings";
 
 interface FeedbackModalProps {
   open: boolean;
-  webhookConfigured: boolean;
   onClose: () => void;
-  onOpenSettings: () => void;
   onToast: (msg: string) => void;
 }
 
@@ -20,9 +18,7 @@ const CATEGORIES: Array<{ id: FeedbackCategory; label: string }> = [
 
 export function FeedbackModal({
   open,
-  webhookConfigured,
   onClose,
-  onOpenSettings,
   onToast,
 }: FeedbackModalProps) {
   const [category, setCategory] = useState<FeedbackCategory>("bug");
@@ -105,27 +101,6 @@ export function FeedbackModal({
         </div>
 
         <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4 p-5">
-          {!webhookConfigured && (
-            <div className="flex items-start gap-2.5 rounded-lg border border-[#e6b968]/30 bg-[#e6b968]/10 px-3 py-2.5 text-[11.5px] text-[#f3d49b]">
-              <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-              <div className="space-y-1">
-                <div>
-                  No custom Discord webhook configured in Settings yet. If this build has no built-in webhook, add it first.
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    onClose();
-                    onOpenSettings();
-                  }}
-                  className="inline-flex items-center gap-1 font-medium text-white underline underline-offset-2"
-                >
-                  <Settings className="h-3 w-3" /> Open Settings
-                </button>
-              </div>
-            </div>
-          )}
-
           <div>
             <div className="mb-1.5 text-[11.5px] font-medium text-[#a1a1aa]">Category</div>
             <div className="flex flex-wrap gap-1.5">

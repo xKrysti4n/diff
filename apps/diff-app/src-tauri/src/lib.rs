@@ -268,11 +268,24 @@ async fn preview_augment_roll(
     Ok(())
 }
 
+const DEFAULT_FEEDBACK_ENDPOINT: &str = "https://getdiff.pages.dev/get";
+
 fn is_valid_discord_webhook(url: &str) -> bool {
     url.starts_with("https://discord.com/api/webhooks/")
         || url.starts_with("https://discordapp.com/api/webhooks/")
         || url.starts_with("https://ptb.discord.com/api/webhooks/")
         || url.starts_with("https://canary.discord.com/api/webhooks/")
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FeedbackDiagnostics {
+    app_version: String,
+    patch: String,
+    phase: String,
+    mode: &'static str,
+    lcu: String,
+    os: String,
 }
 
 #[tauri::command]
@@ -285,29 +298,12 @@ async fn submit_feedback(
         return Err("Feedback message cannot be empty.".into());
     }
 
-    let cfg = state.core.get_config().await;
-    let configured_url = cfg
-        .feedback_webhook_url
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
-    let baked_in_url = option_env!("DIFF_FEEDBACK_WEBHOOK_URL")
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
-    let webhook_url = configured_url.or(baked_in_url).ok_or_else(|| {
-        "Discord webhook URL is not configured yet. Add it in Settings → Data & LCU.".to_string()
-    })?;
-
-    if !is_valid_discord_webhook(webhook_url) {
-        return Err("Invalid Discord webhook URL (must start with https://discord.com/api/webhooks/).".into());
-    }
-
-    let (label, color) = match submission.category {
-        FeedbackCategory::Bug => ("Bug Report", 0xe57373u32),
-        FeedbackCategory::Feature => ("Feature Request", 0x4ade80u32),
-        FeedbackCategory::Ui => ("UI / UX", 0x60a5fau32),
-        FeedbackCategory::Data => ("Data / Builds", 0xe6b968u32),
-        FeedbackCategory::Other => ("Feedback", 0xa1a1aau32),
+    let (category_key, label, color) = match submission.category {
+        FeedbackCategory::Bug => ("bug", "Bug Report", 0xe57373u32),
+        FeedbackCategory::Feature => ("feature", "Feature Request", 0x4ade80u32),
+        FeedbackCategory::Ui => ("ui", "UI / UX", 0x60a5fau32),
+        FeedbackCategory::Data => ("data", "Data / Builds", 0xe6b968u32),
+        FeedbackCategory::Other => ("other", "Feedback", 0xa1a1aau32),
     };
 
     let author_name = submission
@@ -320,79 +316,142 @@ async fn submit_feedback(
 
     let description: String = message.chars().take(4000).collect();
 
-    let mut fields = vec![serde_json::json!({
-        "name": "From",
-        "value": author_name,
-        "inline": true
-    })];
-
-    if submission.include_diagnostics {
+    let diagnostics = if submission.include_diagnostics {
         let snap = state.core.snapshot();
         let lcu = state.lcu.status().await;
-        fields.push(serde_json::json!({
-            "name": "App Version",
-            "value": env!("CARGO_PKG_VERSION"),
-            "inline": true
-        }));
-        fields.push(serde_json::json!({
-            "name": "Patch",
-            "value": snap.patch,
-            "inline": true
-        }));
-        fields.push(serde_json::json!({
-            "name": "Phase",
-            "value": format!("{:?}", snap.phase),
-            "inline": true
-        }));
-        fields.push(serde_json::json!({
-            "name": "Mode",
-            "value": if snap.mock_mode { "Mock" } else { "Live" },
-            "inline": true
-        }));
-        fields.push(serde_json::json!({
-            "name": "LCU",
-            "value": if lcu.connected {
+        Some(FeedbackDiagnostics {
+            app_version: env!("CARGO_PKG_VERSION").to_string(),
+            patch: snap.patch,
+            phase: format!("{:?}", snap.phase),
+            mode: if snap.mock_mode { "Mock" } else { "Live" },
+            lcu: if lcu.connected {
                 format!("Connected (:{})", lcu.port.unwrap_or_default())
             } else {
                 "Disconnected".into()
             },
+            os: format!("{} ({})", std::env::consts::OS, std::env::consts::ARCH),
+        })
+    } else {
+        None
+    };
+
+    let cfg = state.core.get_config().await;
+    let configured_url = cfg
+        .feedback_webhook_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(15))
+        .build()
+        .map_err(|_| "Failed to prepare feedback request.".to_string())?;
+
+    // Optional custom webhook configured locally by the user.
+    if let Some(webhook_url) = configured_url {
+        if !is_valid_discord_webhook(webhook_url) {
+            return Err("Invalid Discord webhook URL (must start with https://discord.com/api/webhooks/).".into());
+        }
+
+        let mut fields = vec![serde_json::json!({
+            "name": "From",
+            "value": author_name,
             "inline": true
-        }));
-        fields.push(serde_json::json!({
-            "name": "OS",
-            "value": format!("{} ({})", std::env::consts::OS, std::env::consts::ARCH),
-            "inline": true
-        }));
+        })];
+
+        if let Some(d) = &diagnostics {
+            fields.push(serde_json::json!({
+                "name": "App Version",
+                "value": d.app_version,
+                "inline": true
+            }));
+            fields.push(serde_json::json!({
+                "name": "Patch",
+                "value": d.patch,
+                "inline": true
+            }));
+            fields.push(serde_json::json!({
+                "name": "Phase",
+                "value": d.phase,
+                "inline": true
+            }));
+            fields.push(serde_json::json!({
+                "name": "Mode",
+                "value": d.mode,
+                "inline": true
+            }));
+            fields.push(serde_json::json!({
+                "name": "LCU",
+                "value": d.lcu,
+                "inline": true
+            }));
+            fields.push(serde_json::json!({
+                "name": "OS",
+                "value": d.os,
+                "inline": true
+            }));
+        }
+
+        let payload = serde_json::json!({
+            "username": "diff Feedback",
+            "allowed_mentions": { "parse": [] },
+            "embeds": [{
+                "title": label,
+                "description": description,
+                "color": color,
+                "fields": fields,
+                "footer": {
+                    "text": "diff League Companion"
+                }
+            }]
+        });
+
+        let resp = client
+            .post(webhook_url)
+            .json(&payload)
+            .send()
+            .await
+            .map_err(|_| "Failed to reach Discord. Check your connection and try again.".to_string())?;
+
+        if !resp.status().is_success() {
+            return Err(format!(
+                "Discord rejected the feedback (HTTP {}).",
+                resp.status().as_u16()
+            ));
+        }
+
+        info!(category = label, "Submitted feedback to Discord webhook");
+        return Ok(());
     }
 
+    // Default path: the webhook URL stays on the server, never in the client binary.
+    let endpoint = option_env!("DIFF_FEEDBACK_ENDPOINT")
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(DEFAULT_FEEDBACK_ENDPOINT);
+
     let payload = serde_json::json!({
-        "username": "diff Feedback",
-        "embeds": [{
-            "title": label,
-            "description": description,
-            "color": color,
-            "fields": fields,
-            "footer": {
-                "text": "diff League Companion"
-            }
-        }]
+        "category": category_key,
+        "message": description,
+        "author": author_name,
+        "diagnostics": diagnostics,
     });
 
-    let client = reqwest::Client::new();
     let resp = client
-        .post(webhook_url)
+        .post(endpoint)
         .json(&payload)
         .send()
         .await
-        .map_err(|e| format!("Failed to reach Discord: {e}"))?;
+        .map_err(|_| "Failed to reach the feedback service. Check your connection and try again.".to_string())?;
 
     if !resp.status().is_success() {
-        let status = resp.status();
-        let body = resp.text().await.unwrap_or_default();
-        return Err(format!("Discord rejected webhook ({status}): {body}"));
+        return Err(match resp.status().as_u16() {
+            429 => "Too many feedback submissions. Please wait a few minutes and try again.".to_string(),
+            _ => "Feedback could not be delivered right now. Please try again later.".to_string(),
+        });
     }
 
-    info!(category = label, "Submitted feedback to Discord webhook");
+    info!(category = label, "Submitted feedback via feedback service");
     Ok(())
 }
 

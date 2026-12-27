@@ -3,10 +3,10 @@
     Installs or updates the diff League of Legends companion on Windows.
 
 .EXAMPLE
-    irm https://raw.githubusercontent.com/xKrysti4n/diff/main/install.ps1 | iex
+    irm https://getdiff.pages.dev/install | iex
 
 .EXAMPLE
-    $env:DIFF_NO_LAUNCH = "1"; irm https://raw.githubusercontent.com/xKrysti4n/diff/main/install.ps1 | iex
+    $env:DIFF_NO_LAUNCH = "1"; irm https://getdiff.pages.dev/install | iex
 #>
 [CmdletBinding()]
 param(

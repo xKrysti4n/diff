@@ -1,18 +1,35 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type CSSProperties,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { isTauri } from "@tauri-apps/api/core";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import {
-  FlaskConical,
+  Anvil,
+  ArrowUpRight,
+  ChartNoAxesColumn,
+  Check,
+  ChevronDown,
+  ChevronsUpDown,
+  DiamondPlus,
+  Keyboard,
   Layers,
   Lock,
+  LockOpen,
   MessageSquarePlus,
   Minus,
+  Plus,
   RefreshCw,
   Search,
   Settings,
   Square,
+  Swords,
   X,
 } from "lucide-react";
 import {
@@ -32,16 +49,24 @@ import {
 } from "./bindings";
 import { CommandPalette } from "./components/CommandPalette";
 import { FeedbackModal } from "./components/FeedbackModal";
-import { FooterTicks } from "./components/SignalMatrix";
+import { ToggleSwitch } from "./components/ToggleSwitch";
 import { indexCatalog } from "./lib/catalog";
 import { TierListView } from "./features/tierlist/TierListView";
 import { ChampionView } from "./features/champion/ChampionView";
+import { getChampionRegionProfile } from "./features/champion/championRegions";
 import { AugmentsView } from "./features/augments/AugmentsView";
 import { DraftBanner } from "./features/draft/DraftBanner";
 import { DraftView } from "./features/draft/DraftView";
 import { SettingsView } from "./features/settings/SettingsView";
+import "./shell.css";
 
-type Tab = "tierlist" | "champion" | "draft" | "augments" | "settings";
+export type AppTab = "tierlist" | "champion" | "draft" | "augments" | "settings";
+
+interface NavHistoryEntry {
+  tab: AppTab;
+  championId: ChampionId;
+  role: Role | null;
+}
 
 const DEFAULT_CONFIG: UserConfig = {
   schemaVersion: 1,
@@ -54,18 +79,23 @@ const DEFAULT_CONFIG: UserConfig = {
   feedbackWebhookUrl: null,
 };
 
-const NAV_TABS: Array<{ id: Exclude<Tab, "settings">; label: string }> = [
-  { id: "tierlist", label: "Tier List" },
-  { id: "champion", label: "Builds" },
-  { id: "draft", label: "Draft" },
-  { id: "augments", label: "Augments" },
+const NAV_TABS: Array<{
+  id: Exclude<AppTab, "settings">;
+  label: string;
+  shortcut: string;
+  Icon: typeof ChartNoAxesColumn;
+}> = [
+  { id: "tierlist", label: "Tier List", shortcut: "Alt+1", Icon: ChartNoAxesColumn },
+  { id: "champion", label: "Builds", shortcut: "Alt+2", Icon: Anvil },
+  { id: "draft", label: "Draft", shortcut: "Alt+3", Icon: Swords },
+  { id: "augments", label: "Augments", shortcut: "Alt+4", Icon: DiamondPlus },
 ];
 
-const MOCK_SCENARIOS: Array<{ id: MockScenario; label: string }> = [
-  { id: "disconnected", label: "Mock Off" },
-  { id: "rankedChampSelect", label: "Ranked Draft" },
-  { id: "aramMayhemChampSelect", label: "ARAM Mayhem Draft" },
-  { id: "aramMayhemInGame", label: "ARAM Mayhem In-Game" },
+const MOCK_SCENARIOS: Array<{ id: MockScenario; label: string; subtitle: string }> = [
+  { id: "disconnected", label: "Mock Off", subtitle: "Live LCU" },
+  { id: "rankedChampSelect", label: "Ranked Draft", subtitle: "Ranked Solo" },
+  { id: "aramMayhemChampSelect", label: "ARAM Mayhem Draft", subtitle: "ARAM Mayhem" },
+  { id: "aramMayhemInGame", label: "ARAM Mayhem In-Game", subtitle: "ARAM Mayhem" },
 ];
 
 export interface AppUpdateState {
@@ -86,8 +116,28 @@ export interface AppUpdateState {
 
 const UPDATE_CHECK_INTERVAL_MS = 4 * 60 * 60 * 1000;
 
+type ActiveDialog = null | "hud" | "client" | "keys";
+
+function DiffMark() {
+  return (
+    <svg className="ds-mark" viewBox="0 0 30 26" fill="currentColor" aria-hidden="true">
+      <path d="M1 22 8 4h6L7 22zm9 0 7-18h6l-7 18z" />
+      <path d="M19 22l4-10h6l-4 10z" fill="var(--ink)" />
+      <path fill="var(--ink)" d="M24.5 8h3v3h-3zM28 4h2v2h-2z" />
+    </svg>
+  );
+}
+
 export function App() {
-  const [tab, setTab] = useState<Tab>("tierlist");
+  const [history, setHistory] = useState<NavHistoryEntry[]>([
+    { tab: "tierlist", championId: 103, role: "mid" },
+  ]);
+  const [historyPos, setHistoryPos] = useState(0);
+  const currentEntry = history[historyPos] ?? history[0];
+  const tab = currentEntry.tab;
+  const selectedChampion = currentEntry.championId;
+  const selectedRole = currentEntry.role;
+
   const [rawCatalog, setRawCatalog] = useState<StaticCatalog | null>(null);
   const [cacheStatus, setCacheStatus] = useState<CacheStatus | null>(null);
   const [lcuStatus, setLcuStatus] = useState<LcuStatus | null>(null);
@@ -102,18 +152,17 @@ export function App() {
   });
 
   const [mode, setMode] = useState<GameMode>("rankedSolo");
-  const [selectedChampion, setSelectedChampion] = useState<ChampionId>(103);
-  const [selectedRole, setSelectedRole] = useState<Role | null>("mid");
   const [augmentChampionFilter, setAugmentChampionFilter] = useState<ChampionId | null>(null);
   const [detectedAugments, setDetectedAugments] = useState<AugmentId[]>([]);
   const [mockScenario, setMockScenario] = useState<MockScenario>("disconnected");
   const [overlayRunning, setOverlayRunning] = useState(false);
+  const [overlayClickThrough, setOverlayClickThrough] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const toastTimerRef = useRef<number | undefined>(undefined);
 
-  const [cmdOpen, setCmdOpen] = useState(false);
+  const [cmdMode, setCmdMode] = useState<null | "find" | "pin">(null);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
-  const [mockMenuOpen, setMockMenuOpen] = useState(false);
-  const [hudMenuOpen, setHudMenuOpen] = useState(false);
+  const [activeDialog, setActiveDialog] = useState<ActiveDialog>(null);
 
   const [updateState, setUpdateState] = useState<AppUpdateState>({
     currentVersion: "0.1.0",
@@ -125,21 +174,133 @@ export function App() {
 
   const catalog = useMemo(() => indexCatalog(rawCatalog), [rawCatalog]);
 
-  const showToast = useCallback((msg: string) => {
-    setToast(msg);
-    setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 2800);
+  const navigate = useCallback(
+    (nextTab: AppTab, nextChamp?: ChampionId, nextRole?: Role | null) => {
+      setActiveDialog(null);
+      setCmdMode(null);
+      setHistory((prev) => {
+        const cur = prev[historyPos] ?? prev[0];
+        const targetChamp = nextChamp !== undefined ? nextChamp : cur.championId;
+        const targetRole = nextRole !== undefined ? nextRole : cur.role;
+        if (
+          cur.tab === nextTab &&
+          cur.championId === targetChamp &&
+          cur.role === targetRole
+        ) {
+          return prev;
+        }
+        const trimmed = prev.slice(0, historyPos + 1);
+        const updated = [
+          ...trimmed,
+          { tab: nextTab, championId: targetChamp, role: targetRole },
+        ];
+        setHistoryPos(updated.length - 1);
+        return updated;
+      });
+    },
+    [historyPos],
+  );
+
+  const moveHistory = useCallback((step: number) => {
+    setActiveDialog(null);
+    setCmdMode(null);
+    setHistoryPos((pos) => {
+      const next = pos + step;
+      if (next < 0) return 0;
+      return next;
+    });
   }, []);
 
+  // Clamp historyPos safely if history length shrinks
+  useEffect(() => {
+    if (historyPos >= history.length) {
+      setHistoryPos(Math.max(0, history.length - 1));
+    }
+  }, [history.length, historyPos]);
+
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+    window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast((cur) => (cur === msg ? null : cur));
+    }, 2600);
+  }, []);
+
+  // Dynamic accent color (--ink): Champion region color on Builds, Variant B warm gold elsewhere
+  const accentInk = useMemo(() => {
+    if (tab === "champion") {
+      const champ = catalog.champions.get(selectedChampion);
+      if (champ) {
+        return getChampionRegionProfile(champ.key, champ.tags).accent;
+      }
+    }
+    return "#e6b968";
+  }, [tab, catalog.champions, selectedChampion]);
+
+  // Global keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isEditing =
+        target != null &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable);
+
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
-        setCmdOpen((v) => !v);
+        setActiveDialog(null);
+        setFeedbackOpen(false);
+        setCmdMode((cur) => (cur === "find" ? null : "find"));
+        return;
+      }
+
+      if (e.key === "Escape") {
+        if (activeDialog) {
+          e.preventDefault();
+          setActiveDialog(null);
+          return;
+        }
+        if (cmdMode) {
+          e.preventDefault();
+          setCmdMode(null);
+          return;
+        }
+        return;
+      }
+
+      if (isEditing || cmdMode || feedbackOpen || activeDialog) return;
+
+      if (e.key === "?") {
+        e.preventDefault();
+        setActiveDialog("keys");
+        return;
+      }
+
+      if (e.altKey && e.key === "ArrowLeft") {
+        e.preventDefault();
+        if (historyPos > 0) moveHistory(-1);
+        return;
+      }
+
+      if (e.altKey && e.key === "ArrowRight") {
+        e.preventDefault();
+        if (historyPos < history.length - 1) moveHistory(1);
+        return;
+      }
+
+      if (e.altKey && /^[1-4]$/.test(e.key)) {
+        e.preventDefault();
+        const idx = Number(e.key) - 1;
+        const targetTab = NAV_TABS[idx]?.id;
+        if (targetTab) navigate(targetTab);
       }
     };
+
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+  }, [activeDialog, cmdMode, feedbackOpen, historyPos, history.length, moveHistory, navigate]);
 
   useEffect(() => {
     Promise.all([
@@ -264,7 +425,6 @@ export function App() {
     [showToast],
   );
 
-  // Check for app updates on startup and periodically in the background.
   useEffect(() => {
     if (!isTauri()) return;
     void checkForUpdates(false);
@@ -279,7 +439,6 @@ export function App() {
     if (!update || updateState.status === "installing") return;
     setUpdateState((prev) => ({ ...prev, status: "installing", error: undefined }));
     try {
-      // Stop diff-overlay.exe first so Windows releases the file lock before NSIS overwrites it.
       await commands.stopOverlay().catch(() => {});
       setOverlayRunning(false);
       await update.install({ restartAfterInstall: true });
@@ -339,8 +498,22 @@ export function App() {
   };
 
   const handleUpdateConfig = async (next: UserConfig) => {
-    const saved = await commands.updateUserConfig(next);
-    setConfig(saved);
+    try {
+      const saved = await commands.updateUserConfig(next);
+      setConfig(saved);
+    } catch {
+      setConfig(next);
+    }
+  };
+
+  const handleTogglePin = async (championId: ChampionId) => {
+    const exists = config.favoriteChampions.includes(championId);
+    const nextPins = exists
+      ? config.favoriteChampions.filter((id) => id !== championId)
+      : [championId, ...config.favoriteChampions];
+    const champName = catalog.champions.get(championId)?.name ?? `#${championId}`;
+    await handleUpdateConfig({ ...config, favoriteChampions: nextPins });
+    showToast(exists ? `${champName} unpinned` : `${champName} pinned`);
   };
 
   const handleRefreshCache = async () => {
@@ -385,7 +558,6 @@ export function App() {
     try {
       const msg = await commands.launchOverlay();
       setOverlayRunning(true);
-      setHudMenuOpen(false);
       showToast(msg);
     } catch (err) {
       showToast(String(err));
@@ -396,7 +568,6 @@ export function App() {
     try {
       const msg = await commands.stopOverlay();
       setOverlayRunning(false);
-      setHudMenuOpen(false);
       showToast(msg);
     } catch (err) {
       showToast(String(err));
@@ -404,14 +575,18 @@ export function App() {
   };
 
   const handleToggleOverlayLock = async () => {
-    await commands.sendOverlayCommand({ type: "toggleClickThrough" });
-    setHudMenuOpen(false);
-    showToast("Toggled overlay click-through");
+    try {
+      await commands.sendOverlayCommand({ type: "toggleClickThrough" });
+      setOverlayClickThrough((v) => !v);
+      showToast("Toggled overlay click-through");
+    } catch (err) {
+      showToast(String(err));
+    }
   };
 
   const handleApplyMockScenario = async (scenario: MockScenario) => {
     setMockScenario(scenario);
-    setMockMenuOpen(false);
+    setActiveDialog(null);
     if (scenario !== "aramMayhemInGame") {
       setDetectedAugments([]);
     }
@@ -420,11 +595,13 @@ export function App() {
     if (scenario === "aramMayhemInGame") {
       setMode("aramMayhem");
       setAugmentChampionFilter(222);
-      setTab("augments");
+      navigate("augments");
       showToast("Simulated ARAM Mayhem in-game roll");
     } else if (scenario === "rankedChampSelect") {
+      setMode("rankedSolo");
       showToast("Simulated Ranked Champ Select");
     } else if (scenario === "aramMayhemChampSelect") {
+      setMode("aramMayhem");
       showToast("Simulated ARAM Mayhem Draft");
     } else {
       showToast("Mock off");
@@ -432,20 +609,16 @@ export function App() {
   };
 
   const openChampion = (id: ChampionId, role: Role | null, targetMode?: GameMode) => {
-    setSelectedChampion(id);
-    setSelectedRole(role);
     if (targetMode) setMode(targetMode);
-    setTab("champion");
+    navigate("champion", id, role);
   };
 
-  const phaseDot =
+  const ledClass =
     snapshot.phase === "inGame"
-      ? "bg-[#60a5fa]"
-      : snapshot.phase === "champSelect"
-      ? "bg-[#4ade80]"
-      : lcuStatus?.connected
-      ? "bg-[#4ade80]"
-      : "bg-[#52525b]";
+      ? "ds-led is-ingame"
+      : snapshot.phase === "champSelect" || lcuStatus?.connected
+      ? "ds-led"
+      : "ds-led is-offline";
 
   const phaseLabel =
     snapshot.phase === "inGame"
@@ -457,225 +630,139 @@ export function App() {
       : "Offline";
 
   return (
-    <div
-      className="flex h-screen w-screen flex-col overflow-hidden bg-[#0e0e10] text-[#f2f2f3]"
-      onClick={() => {
-        if (mockMenuOpen) setMockMenuOpen(false);
-        if (hudMenuOpen) setHudMenuOpen(false);
-      }}
-    >
-      {/* Clean Top Navigation Bar (integrated frameless desktop chrome) */}
-      <header
-        data-tauri-drag-region
-        className="relative z-30 flex h-12 shrink-0 items-center justify-between gap-4 border-b border-white/[0.07] bg-[#111114] px-5"
-      >
-        {/* Left: Wordmark + Primary Navigation */}
-        <div className="flex items-center gap-7" data-tauri-drag-region>
-          <button
-            onClick={() => setTab("tierlist")}
-            className="flex items-baseline gap-2 focus:outline-none"
-          >
-            <span className="text-[15px] font-semibold tracking-tight text-white">diff</span>
-            <span className="font-mono text-[11px] text-[#71717a]">{catalog.patch}</span>
-          </button>
-
-          <nav className="flex items-center gap-1">
-            {NAV_TABS.map((t) => {
-              const active = tab === t.id;
-              return (
-                <button
-                  key={t.id}
-                  onClick={() => setTab(t.id)}
-                  className={`relative px-3 py-1.5 text-[13px] font-medium transition-colors ${
-                    active ? "text-white" : "text-[#8e8e98] hover:text-[#d4d4d8]"
-                  }`}
-                >
-                  {t.label}
-                  {active && (
-                    <span className="absolute -bottom-[9px] left-2 right-2 h-[2px] rounded-full bg-[#f2f2f3]" />
-                  )}
-                </button>
-              );
-            })}
-          </nav>
-        </div>
-
-        {/* Center: Search Trigger */}
+    <div className="ds-app" style={{ "--ink": accentInk } as CSSProperties}>
+      {/* Variant B Top Bar ("Górna Belka") */}
+      <header data-tauri-drag-region className="ds-chrome">
         <button
-          onClick={() => setCmdOpen(true)}
-          className="hidden h-8 w-full max-w-[300px] items-center justify-between rounded-lg border border-white/[0.07] bg-[#16161a] px-3 text-xs text-[#71717a] transition-colors hover:border-white/[0.14] hover:text-[#a1a1aa] md:flex"
+          type="button"
+          className="ds-brand"
+          title="diff · Tier List"
+          onClick={() => navigate("tierlist")}
         >
-          <span className="inline-flex items-center gap-2">
-            <Search className="h-3.5 w-3.5" />
-            Search champion...
-          </span>
-          <kbd className="font-mono text-[10px] text-[#52525b]">Ctrl K</kbd>
+          <DiffMark />
+          <strong>diff</strong>
+          <span className="ds-brand-patch">{catalog.patch}</span>
         </button>
 
-        {/* Right: Quiet LCU status + HUD + Mock (if enabled) + Settings + Window Controls */}
-        <div className="flex items-center gap-2">
-          <div className="hidden items-center gap-1.5 px-2 text-[11.5px] text-[#a1a1aa] lg:flex">
-            <span className={`h-1.5 w-1.5 rounded-full ${phaseDot}`} />
-            <span>{phaseLabel}</span>
-          </div>
-
-          {/* Overlay HUD Button */}
-          <div className="relative" onClick={(e) => e.stopPropagation()}>
-            <button
-              onClick={() => {
-                if (!overlayRunning) {
-                  void handleLaunchOverlay();
-                } else {
-                  setHudMenuOpen((v) => !v);
-                  setMockMenuOpen(false);
-                }
-              }}
-              className={`inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors ${
-                overlayRunning
-                  ? "border-white/25 bg-white/[0.09] text-white"
-                  : "border-white/[0.08] bg-[#16161a] text-[#a1a1aa] hover:border-white/[0.16] hover:text-white"
-              }`}
-            >
-              <Layers className="h-3.5 w-3.5" />
-              {overlayRunning ? "HUD On" : "HUD"}
-            </button>
-
-            {hudMenuOpen && overlayRunning && (
-              <div className="absolute right-0 top-full mt-1.5 w-44 rounded-lg border border-white/[0.1] bg-[#16161a] p-1 shadow-xl">
-                <button
-                  onClick={() => void handleToggleOverlayLock()}
-                  className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-[#e4e4e7] hover:bg-white/[0.06]"
-                >
-                  <Lock className="h-3.5 w-3.5 text-[#a1a1aa]" />
-                  Toggle Lock
-                </button>
-                <button
-                  onClick={() => void handleStopOverlay()}
-                  className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-[#e57373] hover:bg-white/[0.06]"
-                >
-                  <Square className="h-3.5 w-3.5" />
-                  Stop Overlay
-                </button>
-              </div>
-            )}
-          </div>
-
-          {/* Mock Scenarios (small icon, only when mockMode is enabled) */}
-          {config.mockMode && (
-            <div className="relative" onClick={(e) => e.stopPropagation()}>
+        <nav className="ds-nav" aria-label="Workspace">
+          {NAV_TABS.map(({ id, label, shortcut, Icon }) => {
+            const active = tab === id;
+            const hasLiveLed =
+              (id === "draft" && snapshot.phase === "champSelect") ||
+              (id === "augments" && snapshot.phase === "inGame");
+            return (
               <button
-                onClick={() => {
-                  setMockMenuOpen((v) => !v);
-                  setHudMenuOpen(false);
-                }}
-                title="Mock Scenarios"
-                className={`flex h-7 w-7 items-center justify-center rounded-md border transition-colors ${
-                  mockScenario !== "disconnected"
-                    ? "border-[#e6b968]/40 bg-[#e6b968]/10 text-[#e6b968]"
-                    : "border-transparent text-[#71717a] hover:bg-white/[0.06] hover:text-[#d4d4d8]"
-                }`}
+                key={id}
+                type="button"
+                className="ds-nav-btn"
+                title={`${label} · ${shortcut}`}
+                aria-current={active ? "page" : undefined}
+                onClick={() => navigate(id)}
               >
-                <FlaskConical className="h-3.5 w-3.5" />
+                <Icon className="h-4 w-4" />
+                <span>{label}</span>
+                {hasLiveLed && (
+                  <i
+                    className={`ds-led is-mini ${
+                      snapshot.phase === "inGame" ? "is-ingame" : ""
+                    }`}
+                  />
+                )}
               </button>
+            );
+          })}
+        </nav>
 
-              {mockMenuOpen && (
-                <div className="absolute right-0 top-full mt-1.5 w-48 rounded-lg border border-white/[0.1] bg-[#16161a] p-1 shadow-xl">
-                  {MOCK_SCENARIOS.map((sc) => (
-                    <button
-                      key={sc.id}
-                      onClick={() => void handleApplyMockScenario(sc.id)}
-                      className={`flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left text-xs transition-colors ${
-                        mockScenario === sc.id
-                          ? "bg-white/[0.08] font-medium text-white"
-                          : "text-[#a1a1aa] hover:bg-white/[0.05] hover:text-white"
-                      }`}
-                    >
-                      {sc.label}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
+        <div className="ds-space" data-tauri-drag-region />
+
+        {/* Search Trigger */}
+        <button
+          type="button"
+          className="ds-quick"
+          title="Search champions and pages · Ctrl K"
+          onClick={() => {
+            setActiveDialog(null);
+            setCmdMode("find");
+          }}
+        >
+          <Search className="h-3.5 w-3.5 shrink-0" />
+          <span>Search champions</span>
+          <kbd>Ctrl K</kbd>
+        </button>
+
+        {/* Update Ready Pill */}
+        {(updateState.status === "ready" || updateState.status === "installing") &&
+          updateState.version && (
+            <button
+              type="button"
+              onClick={() => void handleInstallUpdate()}
+              disabled={updateState.status === "installing"}
+              title={`Restart to install v${updateState.version}`}
+              className="inline-flex h-[30px] items-center gap-1.5 rounded-md bg-[#4ade80]/15 px-2.5 text-[11.5px] font-semibold text-[#86efac] transition-colors hover:bg-[#4ade80]/25 disabled:opacity-60"
+            >
+              <RefreshCw
+                className={`h-3 w-3 ${updateState.status === "installing" ? "animate-spin" : ""}`}
+              />
+              {updateState.status === "installing"
+                ? "Installing…"
+                : `v${updateState.version}`}
+            </button>
           )}
 
-          {/* Update Status / Ready Button */}
-          {(updateState.status === "ready" || updateState.status === "installing") &&
-            updateState.version && (
-              <button
-                onClick={() => void handleInstallUpdate()}
-                disabled={updateState.status === "installing"}
-                title={`Restart to install v${updateState.version}`}
-                className="flex h-7 items-center gap-1.5 rounded-md bg-[#4ade80]/15 px-2 text-[11px] font-medium text-[#86efac] transition-colors hover:bg-[#4ade80]/25 disabled:opacity-60"
-              >
-                <RefreshCw
-                  className={`h-3 w-3 ${updateState.status === "installing" ? "animate-spin" : ""}`}
-                />
-                {updateState.status === "installing"
-                  ? "Installing…"
-                  : `Update v${updateState.version}`}
-              </button>
-            )}
+        {/* Overlay HUD Trigger */}
+        <button
+          type="button"
+          title="Overlay HUD controls"
+          className={`ds-overlay-btn ${overlayRunning ? "is-on" : ""}`}
+          onClick={() => setActiveDialog((cur) => (cur === "hud" ? null : "hud"))}
+        >
+          <Layers className="h-4 w-4" />
+          <span>HUD</span>
+          {overlayRunning && <i className="ds-led is-mini" />}
+          <ChevronDown className="h-3 w-3 text-[#a1a1aa]" />
+        </button>
 
-          {/* Feedback Button */}
+        {/* Native Window Controls */}
+        <div className="ds-window-btns">
           <button
-            onClick={() => setFeedbackOpen(true)}
-            title="Send Feedback"
-            className="flex h-7 w-7 items-center justify-center rounded-md text-[#71717a] transition-colors hover:bg-white/[0.06] hover:text-[#d4d4d8]"
+            type="button"
+            className="ds-win-btn"
+            title="Minimize"
+            onClick={() => void handleWindowAction("min")}
           >
-            <MessageSquarePlus className="h-3.5 w-3.5" />
+            <Minus className="h-3.5 w-3.5" />
           </button>
-
-          {/* Settings Gear */}
           <button
-            onClick={() => setTab("settings")}
-            title="Settings"
-            className={`flex h-7 w-7 items-center justify-center rounded-md transition-colors ${
-              tab === "settings"
-                ? "bg-white/[0.09] text-white"
-                : "text-[#71717a] hover:bg-white/[0.06] hover:text-[#d4d4d8]"
-            }`}
+            type="button"
+            className="ds-win-btn"
+            title="Maximize"
+            onClick={() => void handleWindowAction("max")}
           >
-            <Settings className="h-3.5 w-3.5" />
+            <Square className="h-3 w-3" />
           </button>
-
-          {/* Subtle divider + Native Window Controls */}
-          <div className="ml-1 flex items-center gap-0.5 border-l border-white/[0.07] pl-2">
-            <button
-              onClick={() => void handleWindowAction("min")}
-              title="Minimize"
-              className="flex h-7 w-7 items-center justify-center rounded text-[#71717a] hover:bg-white/[0.06] hover:text-white"
-            >
-              <Minus className="h-3.5 w-3.5" />
-            </button>
-            <button
-              onClick={() => void handleWindowAction("max")}
-              title="Maximize"
-              className="flex h-7 w-7 items-center justify-center rounded text-[#71717a] hover:bg-white/[0.06] hover:text-white"
-            >
-              <Square className="h-3 w-3" />
-            </button>
-            <button
-              onClick={() => void handleWindowAction("close")}
-              title="Close"
-              className="flex h-7 w-7 items-center justify-center rounded text-[#71717a] hover:bg-[#dc2626] hover:text-white"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          </div>
+          <button
+            type="button"
+            className="ds-win-btn is-close"
+            title="Close"
+            onClick={() => void handleWindowAction("close")}
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
         </div>
       </header>
 
-      {/* Live Match Context Bar */}
+      {/* Live Match Context Strip */}
       <DraftBanner
         snapshot={snapshot}
         catalog={catalog}
         onJumpToChampion={(cid, m) => openChampion(cid, null, m)}
-        onJumpToDraft={() => setTab("draft")}
+        onJumpToDraft={() => navigate("draft")}
+        onJumpToAugments={() => navigate("augments")}
       />
 
       {/* Main Content */}
-      <main className="relative flex flex-1 flex-col overflow-hidden">
-        <div className="relative z-10 flex-1 overflow-hidden">
+      <main className="relative flex flex-1 flex-col overflow-hidden min-h-0">
+        <div className="relative z-10 flex-1 overflow-hidden min-h-0">
           {tab === "tierlist" && (
             <div className="h-full animate-fade">
               <TierListView
@@ -694,9 +781,11 @@ export function App() {
                 championId={selectedChampion}
                 mode={mode}
                 role={selectedRole}
+                isPinned={config.favoriteChampions.includes(selectedChampion)}
+                onTogglePin={() => void handleTogglePin(selectedChampion)}
                 onModeChange={setMode}
                 onSelectChampion={(cid, r) => openChampion(cid, r)}
-                onBack={() => setTab("tierlist")}
+                onBack={() => navigate("tierlist")}
                 onToast={showToast}
               />
             </div>
@@ -733,6 +822,7 @@ export function App() {
                 config={config}
                 overlayRunning={overlayRunning}
                 updateState={updateState}
+                onOpenShortcuts={() => setActiveDialog("keys")}
                 onCheckForUpdates={() => checkForUpdates(true)}
                 onInstallUpdate={handleInstallUpdate}
                 onLaunchOverlay={handleLaunchOverlay}
@@ -747,32 +837,284 @@ export function App() {
             </div>
           )}
         </div>
-
-        {/* Single quiet Totalis-inspired micro-tick horizon at the bottom edge */}
-        <div className="pointer-events-none shrink-0 border-t border-white/[0.04] bg-[#0e0e10]">
-          <FooterTicks />
-        </div>
-
-        {/* Quiet Toast */}
-        {toast && (
-          <div className="pointer-events-none fixed bottom-6 right-6 z-50 rounded-lg border border-white/[0.12] bg-[#18181d] px-3.5 py-2 text-xs font-medium text-[#f2f2f3] shadow-2xl animate-fade">
-            {toast}
-          </div>
-        )}
       </main>
 
+      {/* Variant B Persistent Bottom Utility Bar */}
+      <footer className="ds-bottom-bar">
+        <button
+          type="button"
+          className="ds-client-btn"
+          title={`League Client · ${phaseLabel}`}
+          onClick={() => setActiveDialog((cur) => (cur === "client" ? null : "client"))}
+        >
+          <i className={ledClass} />
+          <span>{phaseLabel}</span>
+          <ChevronsUpDown className="h-3.5 w-3.5 text-[#71717a]" />
+        </button>
+
+        {/* Pinned Champions Strip */}
+        <div className="ds-pins">
+          <div className="ds-pin-head">
+            <span>Pinned</span>
+            <button
+              type="button"
+              className="ds-pin-add"
+              title="Pin or unpin champions"
+              onClick={() => {
+                setActiveDialog(null);
+                setCmdMode("pin");
+              }}
+            >
+              <Plus className="h-3.5 w-3.5" />
+            </button>
+          </div>
+          <div className="ds-pin-list">
+            {config.favoriteChampions.map((cid) => {
+              const champ = catalog.champions.get(cid);
+              if (!champ) return null;
+              const isPicked = tab === "champion" && selectedChampion === cid;
+              return (
+                <button
+                  key={cid}
+                  type="button"
+                  className={`ds-pin-item ${isPicked ? "is-picked" : ""}`}
+                  title={`${champ.name} · Open build`}
+                  onClick={() => openChampion(cid, null)}
+                >
+                  <img src={champ.iconUrl} alt={champ.name} draggable={false} />
+                </button>
+              );
+            })}
+            {config.favoriteChampions.length === 0 && (
+              <span className="text-[11px] text-[#71717a]">Pin favorites with +</span>
+            )}
+          </div>
+        </div>
+
+        <div className="ds-space" />
+
+        {/* Right Utility Tools */}
+        <div className="ds-bottom-tools">
+          <button
+            type="button"
+            className="ds-tool-btn"
+            title="Keyboard shortcuts · ?"
+            onClick={() => setActiveDialog((cur) => (cur === "keys" ? null : "keys"))}
+          >
+            <Keyboard className="h-3.5 w-3.5" />
+            <span>Shortcuts</span>
+          </button>
+
+          <button
+            type="button"
+            className="ds-tool-btn"
+            title="Send Feedback"
+            onClick={() => {
+              setActiveDialog(null);
+              setFeedbackOpen(true);
+            }}
+          >
+            <MessageSquarePlus className="h-3.5 w-3.5" />
+            <span>Feedback</span>
+          </button>
+
+          <button
+            type="button"
+            className="ds-tool-btn"
+            title="Settings"
+            aria-current={tab === "settings" ? "page" : undefined}
+            onClick={() => navigate("settings")}
+          >
+            <Settings className="h-3.5 w-3.5" />
+            <span>Settings</span>
+          </button>
+        </div>
+      </footer>
+
+      {/* Utility Dialogs (HUD / League Client / Keyboard Shortcuts) */}
+      {activeDialog && (
+        <div
+          className="ds-shade"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setActiveDialog(null);
+          }}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            className="ds-dialog"
+          >
+            <div className="ds-dialog-head">
+              <strong>
+                {activeDialog === "hud"
+                  ? "In-game overlay"
+                  : activeDialog === "client"
+                  ? "League Client"
+                  : "Keyboard shortcuts"}
+              </strong>
+              <button
+                type="button"
+                className="ds-win-btn"
+                title="Close"
+                onClick={() => setActiveDialog(null)}
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {activeDialog === "hud" && (
+              <div className="space-y-1">
+                <div className="ds-dialog-row">
+                  <Layers className="h-4 w-4 text-[#a1a1aa]" />
+                  <span>Overlay HUD</span>
+                  <ToggleSwitch
+                    checked={overlayRunning}
+                    onChange={(next) => {
+                      if (next) void handleLaunchOverlay();
+                      else void handleStopOverlay();
+                    }}
+                  />
+                </div>
+                <div className="ds-dialog-row">
+                  {overlayClickThrough ? (
+                    <Lock className="h-4 w-4 text-[#a1a1aa]" />
+                  ) : (
+                    <LockOpen className="h-4 w-4 text-[#a1a1aa]" />
+                  )}
+                  <span>Click-through</span>
+                  <ToggleSwitch
+                    checked={overlayClickThrough}
+                    onChange={() => void handleToggleOverlayLock()}
+                  />
+                </div>
+                <button
+                  type="button"
+                  className="ds-dialog-row"
+                  onClick={() => navigate("settings")}
+                >
+                  <Settings className="h-4 w-4 text-[#a1a1aa]" />
+                  <span>Overlay settings</span>
+                  <ArrowUpRight className="h-4 w-4 text-[#85858f]" />
+                </button>
+              </div>
+            )}
+
+            {activeDialog === "client" && (
+              <div className="space-y-1">
+                <div className="ds-dialog-row">
+                  <i className={ledClass} />
+                  <span>
+                    {lcuStatus?.connected
+                      ? `LCU Connected (:${lcuStatus.port})`
+                      : "League Client not detected"}
+                  </span>
+                  <button
+                    type="button"
+                    className="ds-mini !h-7 !px-2.5 text-[11px]"
+                    onClick={() => void handleRefreshLcu()}
+                  >
+                    <RefreshCw className="h-3 w-3" />
+                    Check
+                  </button>
+                </div>
+
+                {config.mockMode && (
+                  <>
+                    <div className="ds-eyebrow mt-2">Mock scenario</div>
+                    {MOCK_SCENARIOS.map((sc) => {
+                      const active = mockScenario === sc.id;
+                      return (
+                        <button
+                          key={sc.id}
+                          type="button"
+                          className="ds-dialog-row"
+                          onClick={() => void handleApplyMockScenario(sc.id)}
+                        >
+                          <i
+                            className={`ds-led ${
+                              sc.id === "aramMayhemInGame"
+                                ? "is-ingame"
+                                : sc.id === "disconnected"
+                                ? "is-offline"
+                                : ""
+                            }`}
+                          />
+                          <span>{sc.label}</span>
+                          <span className="text-[11px] text-[#85858f]">{sc.subtitle}</span>
+                          {active && <Check className="h-3.5 w-3.5 text-[var(--ink)]" />}
+                        </button>
+                      );
+                    })}
+                  </>
+                )}
+
+                <button
+                  type="button"
+                  className="ds-dialog-row mt-1"
+                  onClick={() => navigate("settings")}
+                >
+                  <Settings className="h-4 w-4 text-[#a1a1aa]" />
+                  <span>LCU &amp; Fixtures settings</span>
+                  <ArrowUpRight className="h-4 w-4 text-[#85858f]" />
+                </button>
+              </div>
+            )}
+
+            {activeDialog === "keys" && (
+              <div className="space-y-0.5">
+                {[
+                  ["Search champions & pages", "Ctrl K"],
+                  ["Switch workspace tabs", "Alt 1–4"],
+                  ["Browse history", "Alt ← / →"],
+                  ["Focus table search", "/"],
+                  ["Close dialog", "Esc"],
+                  ["Keyboard shortcuts", "?"],
+                ].map(([label, shortcut]) => (
+                  <div key={shortcut} className="ds-dialog-row !min-h-[36px]">
+                    <span className="text-[#d4d4d8]">{label}</span>
+                    <kbd className="ds-kbd">{shortcut}</kbd>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        </div>
+      )}
+
+      {/* Quiet Toast */}
+      {toast && (
+        <div role="status" className="ds-toast">
+          <Check className="h-3.5 w-3.5 text-[#4ade80]" />
+          <span>{toast}</span>
+        </div>
+      )}
+
+      {/* Command Palette (Global Finder & Pin Manager) */}
       <CommandPalette
-        open={cmdOpen}
+        open={cmdMode !== null}
         catalog={catalog}
-        onClose={() => setCmdOpen(false)}
-        onSelectChampion={(cid) => openChampion(cid, null)}
+        mode={cmdMode ?? "find"}
+        pinnedChampions={config.favoriteChampions}
+        title={cmdMode === "pin" ? "Pinned champions" : undefined}
+        placeholder={
+          cmdMode === "pin"
+            ? "Pin or unpin a champion..."
+            : "Search champions or pages..."
+        }
+        onClose={() => setCmdMode(null)}
+        onSelectChampion={(cid) => {
+          if (cmdMode === "pin") {
+            void handleTogglePin(cid);
+          } else {
+            openChampion(cid, null);
+          }
+        }}
+        onSelectPage={(pageId) => navigate(pageId)}
       />
 
       <FeedbackModal
         open={feedbackOpen}
-        webhookConfigured={Boolean(config.feedbackWebhookUrl?.trim())}
         onClose={() => setFeedbackOpen(false)}
-        onOpenSettings={() => setTab("settings")}
         onToast={showToast}
       />
     </div>

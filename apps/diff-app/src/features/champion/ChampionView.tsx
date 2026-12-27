@@ -17,6 +17,8 @@ import {
   Flame,
   Hexagon,
   Layers,
+  Pin,
+  PinOff,
   RotateCcw,
   Search,
   Snowflake,
@@ -66,6 +68,8 @@ interface ChampionViewProps {
   championId: ChampionId;
   mode: GameMode;
   role: Role | null;
+  isPinned?: boolean;
+  onTogglePin?: () => void;
   onModeChange: (mode: GameMode) => void;
   onSelectChampion: (id: ChampionId, role: Role | null) => void;
   onBack: () => void;
@@ -227,6 +231,8 @@ export function ChampionView({
   championId,
   mode,
   role,
+  isPinned = false,
+  onTogglePin,
   onModeChange,
   onSelectChampion,
   onBack,
@@ -772,7 +778,7 @@ export function ChampionView({
               <span className="bv-region-pill">{regionProfile.region}</span>
             </div>
 
-            <div>
+            <div className="flex items-center gap-3">
               <button
                 type="button"
                 className="bv-identity"
@@ -816,6 +822,25 @@ export function ChampionView({
                   </span>
                 </span>
               </button>
+
+              {onTogglePin && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    playUiTick();
+                    onTogglePin();
+                  }}
+                  aria-pressed={isPinned}
+                  title={isPinned ? "Unpin champion" : "Pin champion to bottom bar"}
+                  className={`flex h-8 w-8 items-center justify-center rounded-lg border transition-colors ${
+                    isPinned
+                      ? "border-[var(--bv-tint)] bg-[var(--bv-haze)] text-[var(--bv-ink)]"
+                      : "border-white/[0.1] bg-[#14151c]/80 text-[#a1a1aa] hover:border-white/25 hover:text-white"
+                  }`}
+                >
+                  {isPinned ? <PinOff className="h-4 w-4" /> : <Pin className="h-4 w-4" />}
+                </button>
+              )}
             </div>
 
             <div className="bv-stats">

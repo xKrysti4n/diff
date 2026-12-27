@@ -86,7 +86,7 @@
 **Windows 10 / 11 (64-bit) — PowerShell (no Administrator required)**
 
 ```powershell
-irm https://raw.githubusercontent.com/xKrysti4n/diff/main/install.ps1 | iex
+irm https://getdiff.pages.dev/install | iex
 ```
 
 Downloads the latest signed NSIS installer from [GitHub Releases](https://github.com/xKrysti4n/diff/releases/latest), cleanly closes any running instance, and installs `diff` (alongside the bundled `diff-overlay.exe`) for the current user under `%LOCALAPPDATA%\diff`.
@@ -95,10 +95,10 @@ Downloads the latest signed NSIS installer from [GitHub Releases](https://github
 
 ```powershell
 # Install without launching immediately
-$env:DIFF_NO_LAUNCH = "1"; irm https://raw.githubusercontent.com/xKrysti4n/diff/main/install.ps1 | iex
+$env:DIFF_NO_LAUNCH = "1"; irm https://getdiff.pages.dev/install | iex
 
 # Install a specific release tag
-$env:DIFF_VERSION = "v0.1.0"; irm https://raw.githubusercontent.com/xKrysti4n/diff/main/install.ps1 | iex
+$env:DIFF_VERSION = "v0.1.0"; irm https://getdiff.pages.dev/install | iex
 ```
 
 Or download the `*-setup.exe` installer manually from [GitHub Releases](https://github.com/xKrysti4n/diff/releases/latest).

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ArrowUpRight, Plus, RotateCcw } from "lucide-react";
+import { ChevronRight, Plus, RotateCcw } from "lucide-react";
 import {
   commands,
   type ChampionId,
@@ -10,8 +10,9 @@ import {
 } from "../../bindings";
 import { CommandPalette } from "../../components/CommandPalette";
 import { RoleIcon } from "../../components/RoleIcon";
+import { ViewMasthead } from "../../components/ViewMasthead";
 import type { CatalogIndex } from "../../lib/catalog";
-import { fmtPct, roleLabel, roleShort } from "../../lib/format";
+import { fmtPct, roleLabel } from "../../lib/format";
 
 interface DraftViewProps {
   catalog: CatalogIndex;
@@ -87,7 +88,17 @@ export function DraftView({ catalog, liveDraft, onSelectChampion }: DraftViewPro
     });
   };
 
-  /** Clicking a recommended champion in the center assigns it to YOUR draft slot. */
+  const selectLane = (r: Role) => {
+    setTargetRole(r);
+    setDraft((prev) => ({
+      ...prev,
+      allies: prev.allies.map((s) => ({
+        ...s,
+        isLocalPlayer: s.assignedRole === r,
+      })),
+    }));
+  };
+
   const pickRecommendedChampion = (championId: ChampionId) => {
     setDraft((prev) => {
       let targetIdx = prev.allies.findIndex((s) => s.assignedRole === targetRole);
@@ -109,273 +120,288 @@ export function DraftView({ catalog, liveDraft, onSelectChampion }: DraftViewPro
   const recs = view.recommendations;
 
   return (
-    <div className="h-full overflow-y-auto">
-      <div className="mx-auto flex min-h-full max-w-[1220px] flex-col gap-5 px-6 py-6">
-        {/* Header Row */}
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-baseline gap-3">
-            <h1 className="text-xl font-semibold tracking-tight text-white">Draft</h1>
-            <span className="text-xs text-[#71717a]">
-              {liveDraft ? "Synced with League Client" : "Click a slot or recommendation to assign"}
+    <div className="flex h-full flex-col overflow-y-auto">
+      <ViewMasthead title="Draft" patch={catalog.patch}>
+        <button
+          type="button"
+          className="ds-mini"
+          onClick={() => setDraft(emptyDraft())}
+        >
+          <RotateCcw className="h-3.5 w-3.5" />
+          Reset
+        </button>
+        <span className="text-xs font-medium text-[#a1a1aa]">
+          {liveDraft ? "Synced with League Client" : "Practice draft · Click a lane or slot"}
+        </span>
+      </ViewMasthead>
+
+      <div className="ds-sheet">
+        {/* Blue vs Red Win Odds Bar */}
+        <div className="mb-4 flex items-center gap-3 font-mono text-xs font-semibold tabular-nums">
+          <span className="font-sans text-[13px] font-bold text-[#93c5fd]">Blue team</span>
+          <span className="text-[#93c5fd]">{fmtPct(winProb)}</span>
+          <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-[#fb7185]/80">
+            <div
+              className="h-full border-r-2 border-[#09090b] bg-[#60a5fa] transition-all duration-200"
+              style={{ width: `${Math.min(100, Math.max(0, winProb))}%` }}
+            />
+          </div>
+          <span className="text-[#fda4af]">{fmtPct(redProb)}</span>
+          <span className="font-sans text-[13px] font-bold text-[#fda4af]">Red team</span>
+        </div>
+
+        {/* Ally Damage Profile + Bans Strip */}
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-4 rounded-xl border border-white/[0.08] bg-[#0e0f14] px-4 py-2.5 text-xs">
+          <div className="flex items-center gap-3">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-[#85858f]">
+              Ally Damage
+            </span>
+            <div className="flex h-1.5 w-36 overflow-hidden rounded-full bg-white/[0.07]">
+              <div
+                className="bg-[#e6b968] transition-all duration-200"
+                style={{ width: `${dmg.physicalPct ?? 50}%` }}
+              />
+              <div
+                className="bg-[#60a5fa] transition-all duration-200"
+                style={{ width: `${dmg.magicPct ?? 45}%` }}
+              />
+              <div
+                className="bg-[#e4e4e7] transition-all duration-200"
+                style={{ width: `${dmg.truePct ?? 5}%` }}
+              />
+            </div>
+            <span className="font-mono text-[11px] text-[#a1a1aa] tabular-nums">
+              <span className="text-[#e6b968]">{fmtPct(dmg.physicalPct, 0)} AD</span>
+              {" · "}
+              <span className="text-[#60a5fa]">{fmtPct(dmg.magicPct, 0)} AP</span>
             </span>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
-            <div className="inline-flex items-center rounded-lg border border-white/[0.06] bg-[#141418] p-1">
-              {ROLES.map((r) => (
-                <button
-                  key={r}
-                  onClick={() => {
-                    setTargetRole(r);
-                    setDraft((prev) => ({
-                      ...prev,
-                      allies: prev.allies.map((s) => ({
-                        ...s,
-                        isLocalPlayer: s.assignedRole === r,
-                      })),
-                    }));
-                  }}
-                  className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-all ${
-                    targetRole === r
-                      ? "bg-[#23232a] text-white"
-                      : "text-[#71717a] hover:text-[#d4d4d8]"
-                  }`}
-                >
-                  <RoleIcon role={r} className="h-3 w-3" />
-                  {roleShort(r)}
-                </button>
-              ))}
-            </div>
-
-            <button
-              onClick={() => setDraft(emptyDraft())}
-              className="inline-flex h-[34px] items-center gap-1.5 rounded-lg border border-white/[0.07] bg-[#141418] px-3 text-xs font-medium text-[#a1a1aa] transition-colors hover:border-white/[0.15] hover:text-white"
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-              Reset
-            </button>
-          </div>
-        </div>
-
-        {/* Bans Strip (shown when bans are present) */}
-        {(draft.allyBans.length > 0 || draft.enemyBans.length > 0) && (
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/[0.06] bg-[#131317] px-4 py-2.5">
-            <div className="flex items-center gap-2.5">
-              <span className="text-[11px] font-medium text-[#60a5fa]">Blue Bans</span>
-              <div className="flex items-center gap-1.5">
-                {draft.allyBans.slice(0, 5).map((cid, idx) => {
-                  const c = catalog.champions.get(cid);
-                  return (
-                    <div
-                      key={`${cid}-${idx}`}
-                      title={c?.name ?? `#${cid}`}
-                      className="h-7 w-7 overflow-hidden rounded-md border border-white/[0.1] opacity-70 grayscale"
-                    >
-                      {c?.iconUrl && <img src={c.iconUrl} alt={c.name} className="h-full w-full object-cover" />}
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-            <div className="flex items-center gap-2.5">
-              <div className="flex items-center gap-1.5">
-                {draft.enemyBans.slice(0, 5).map((cid, idx) => {
-                  const c = catalog.champions.get(cid);
-                  return (
-                    <div
-                      key={`${cid}-${idx}`}
-                      title={c?.name ?? `#${cid}`}
-                      className="h-7 w-7 overflow-hidden rounded-md border border-white/[0.1] opacity-70 grayscale"
-                    >
-                      {c?.iconUrl && <img src={c.iconUrl} alt={c.name} className="h-full w-full object-cover" />}
-                    </div>
-                  );
-                })}
-              </div>
-              <span className="text-[11px] font-medium text-[#e57373]">Red Bans</span>
-            </div>
-          </div>
-        )}
-
-        {/* 3-Column 5v5 Board */}
-        <div className="grid flex-1 grid-cols-1 gap-5 lg:grid-cols-[260px_1fr_260px]">
-          <TeamColumn
-            title="Blue Team"
-            accent="text-[#60a5fa]"
-            slots={draft.allies}
-            catalog={catalog}
-            onPickSlot={(idx, slot) =>
-              setPickerTarget({
-                side: "allies",
-                idx,
-                label: `Blue · ${slot.assignedRole ? roleLabel(slot.assignedRole) : `Slot ${idx + 1}`}`,
-                hasChampion: slot.championId != null,
-              })
-            }
-          />
-
-          {/* Center: Win Prob + Damage + Click-to-Pick Recommendations */}
-          <div className="flex flex-col gap-4">
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <div className="rounded-2xl border border-white/[0.06] bg-[#131317] p-4">
-                <div className="flex items-baseline justify-between">
-                  <span className="text-xs font-medium text-[#a1a1aa]">Win Probability</span>
-                  <span
-                    className={`font-mono text-lg font-semibold tabular-nums ${
-                      winProb >= 50 ? "text-[#4ade80]" : "text-[#e57373]"
-                    }`}
-                  >
-                    {fmtPct(winProb)}
-                  </span>
-                </div>
-                <div className="mt-3 flex h-2 w-full overflow-hidden rounded-full bg-[#e57373]/40">
-                  <div
-                    className="bg-[#60a5fa] transition-all duration-300"
-                    style={{ width: `${Math.min(100, Math.max(0, winProb))}%` }}
-                  />
-                </div>
-                <div className="mt-2 flex justify-between font-mono text-[11px] text-[#71717a] tabular-nums">
-                  <span>Blue {fmtPct(winProb)}</span>
-                  <span>Red {fmtPct(redProb)}</span>
-                </div>
-              </div>
-
-              <div className="rounded-2xl border border-white/[0.06] bg-[#131317] p-4">
-                <div className="flex items-baseline justify-between">
-                  <span className="text-xs font-medium text-[#a1a1aa]">Ally Damage</span>
-                  <span className="font-mono text-xs text-[#d4d4d8] tabular-nums">
-                    {fmtPct(dmg.physicalPct, 0)} AD · {fmtPct(dmg.magicPct, 0)} AP
-                  </span>
-                </div>
-                <div className="mt-3 flex h-2 w-full overflow-hidden rounded-full bg-white/[0.06]">
-                  <div
-                    className="bg-[#e6b968] transition-all duration-300"
-                    style={{ width: `${dmg.physicalPct ?? 50}%` }}
-                  />
-                  <div
-                    className="bg-[#60a5fa] transition-all duration-300"
-                    style={{ width: `${dmg.magicPct ?? 45}%` }}
-                  />
-                  <div
-                    className="bg-[#e4e4e7] transition-all duration-300"
-                    style={{ width: `${dmg.truePct ?? 5}%` }}
-                  />
-                </div>
-                <div className="mt-2 flex items-center gap-3 font-mono text-[11px] text-[#71717a]">
-                  <span className="text-[#e6b968]">Physical</span>
-                  <span className="text-[#60a5fa]">Magic</span>
-                  <span className="text-[#d4d4d8]">True</span>
-                </div>
-              </div>
-            </div>
-
-            {/* Recommended Picks: Clicking picks into your slot; explicit button opens Build */}
-            <div className="flex flex-1 flex-col rounded-2xl border border-white/[0.06] bg-[#131317] p-4">
-              <div className="mb-3 flex items-center justify-between">
-                <h2 className="text-xs font-semibold text-[#e4e4e7]">
-                  Suggested {roleLabel(targetRole)} Picks
-                </h2>
-                <span className="text-[11px] text-[#71717a]">Click row to pick</span>
-              </div>
-
-              <div className="divide-y divide-white/[0.045]">
-                {recs.length === 0 ? (
-                  <div className="py-10 text-center text-xs text-[#71717a]">
-                    Pick ally or enemy champions to see tailored suggestions.
-                  </div>
-                ) : (
-                  recs.map((rec, idx) => {
-                    const c = catalog.champions.get(rec.championId);
-                    const isPicked = draft.allies.some(
-                      (s) => s.assignedRole === targetRole && s.championId === rec.championId
-                    );
+          {(draft.allyBans.length > 0 || draft.enemyBans.length > 0) && (
+            <div className="flex items-center gap-4">
+              {draft.allyBans.length > 0 && (
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[10.5px] font-semibold text-[#93c5fd]">Bans</span>
+                  {draft.allyBans.slice(0, 5).map((cid, idx) => {
+                    const c = catalog.champions.get(cid);
                     return (
                       <div
-                        key={rec.championId}
-                        onClick={() => pickRecommendedChampion(rec.championId)}
-                        className={`group flex cursor-pointer items-center justify-between gap-3 rounded-lg px-2.5 py-2.5 transition-colors ${
-                          isPicked ? "bg-white/[0.07]" : "hover:bg-white/[0.035]"
-                        }`}
+                        key={`ab-${cid}-${idx}`}
+                        title={c?.name ?? `#${cid}`}
+                        className="h-6 w-6 overflow-hidden rounded border border-white/10 opacity-70 grayscale"
                       >
-                        <div className="flex min-w-0 items-center gap-3">
-                          <span className="w-5 font-mono text-xs text-[#71717a] tabular-nums">
-                            {idx + 1}
-                          </span>
-                          {c?.iconUrl && (
-                            <img
-                              src={c.iconUrl}
-                              alt={c.name}
-                              className="h-9 w-9 shrink-0 rounded-lg border border-white/[0.1] object-cover"
-                            />
-                          )}
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-2">
-                              <span className="text-[13px] font-medium text-[#f2f2f3]">
-                                {c?.name ?? `#${rec.championId}`}
-                              </span>
-                              {isPicked && (
-                                <span className="text-[10.5px] font-medium text-[#4ade80]">
-                                  Picked
-                                </span>
-                              )}
-                            </div>
-                            <div className="mt-0.5 truncate text-[11.5px] text-[#8e8e98]">
-                              {rec.reasons.join(" · ")}
-                            </div>
-                          </div>
-                        </div>
-
-                        <div className="flex shrink-0 items-center gap-3">
-                          <div className="text-right font-mono tabular-nums">
-                            <div className="text-xs font-medium text-[#4ade80]">
-                              {fmtPct(rec.predictedWinRate)}
-                            </div>
-                            <div className="text-[10px] text-[#71717a]">
-                              {(rec.score ?? 0).toFixed(1)}
-                            </div>
-                          </div>
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onSelectChampion(rec.championId, targetRole, draft.mode);
-                            }}
-                            title={`Open ${c?.name ?? "champion"} build`}
-                            className="inline-flex items-center gap-0.5 rounded-md border border-white/[0.08] bg-[#1a1a20] px-2 py-1 text-[11px] text-[#a1a1aa] opacity-0 transition-all hover:border-white/20 hover:text-white group-hover:opacity-100"
-                          >
-                            Build
-                            <ArrowUpRight className="h-3 w-3" />
-                          </button>
-                        </div>
+                        {c?.iconUrl && (
+                          <img src={c.iconUrl} alt={c.name} className="h-full w-full object-cover" />
+                        )}
                       </div>
                     );
-                  })
-                )}
-              </div>
+                  })}
+                </div>
+              )}
+              {draft.enemyBans.length > 0 && (
+                <div className="flex items-center gap-1.5">
+                  {draft.enemyBans.slice(0, 5).map((cid, idx) => {
+                    const c = catalog.champions.get(cid);
+                    return (
+                      <div
+                        key={`eb-${cid}-${idx}`}
+                        title={c?.name ?? `#${cid}`}
+                        className="h-6 w-6 overflow-hidden rounded border border-white/10 opacity-70 grayscale"
+                      >
+                        {c?.iconUrl && (
+                          <img src={c.iconUrl} alt={c.name} className="h-full w-full object-cover" />
+                        )}
+                      </div>
+                    );
+                  })}
+                  <span className="text-[10.5px] font-semibold text-[#fda4af]">Bans</span>
+                </div>
+              )}
             </div>
-          </div>
-
-          <TeamColumn
-            title="Red Team"
-            accent="text-[#e57373]"
-            slots={draft.enemies}
-            catalog={catalog}
-            onPickSlot={(idx, slot) =>
-              setPickerTarget({
-                side: "enemies",
-                idx,
-                label: `Red · ${slot.assignedRole ? roleLabel(slot.assignedRole) : `Slot ${idx + 1}`}`,
-                hasChampion: slot.championId != null,
-              })
-            }
-          />
+          )}
         </div>
+
+        {/* Paired 5-Lane Draft Rows */}
+        <div className="space-y-1.5">
+          {ROLES.map((r, idx) => {
+            const allySlot = draft.allies[idx];
+            const enemySlot = draft.enemies[idx];
+            const allyChamp = allySlot?.championId
+              ? catalog.champions.get(allySlot.championId)
+              : null;
+            const enemyChamp = enemySlot?.championId
+              ? catalog.champions.get(enemySlot.championId)
+              : null;
+            const isMyLane = targetRole === r;
+
+            return (
+              <div
+                key={r}
+                className="grid grid-cols-[minmax(0,1fr)_clamp(96px,14vw,150px)_minmax(0,1fr)] items-stretch gap-2"
+              >
+                {/* Blue Slot */}
+                <button
+                  type="button"
+                  title={`Edit Blue · ${roleLabel(r)}`}
+                  onClick={() =>
+                    setPickerTarget({
+                      side: "allies",
+                      idx,
+                      label: `Blue · ${roleLabel(r)}`,
+                      hasChampion: allySlot?.championId != null,
+                    })
+                  }
+                  className={`flex items-center gap-3 rounded-[9px] border px-3 py-2 text-left transition-colors ${
+                    isMyLane
+                      ? "border-[var(--tint)] bg-[var(--glow)] text-[var(--ink)]"
+                      : "border-white/[0.085] bg-[#0e0f14] text-[#f4f4f6] hover:border-white/20 hover:bg-[#14151c]"
+                  }`}
+                >
+                  {allyChamp?.iconUrl ? (
+                    <img
+                      src={allyChamp.iconUrl}
+                      alt={allyChamp.name}
+                      className="h-9 w-9 shrink-0 rounded-lg border border-white/15 object-cover"
+                    />
+                  ) : (
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-dashed border-white/15 text-[#85858f]">
+                      <Plus className="h-4 w-4" />
+                    </span>
+                  )}
+                  <strong className="truncate text-[13px] font-semibold">
+                    {allyChamp ? allyChamp.name : "Add pick"}
+                  </strong>
+                  {isMyLane && (
+                    <span className="ml-auto rounded bg-white/[0.08] px-1.5 py-0.5 text-[10.5px] font-semibold text-[var(--ink)]">
+                      You
+                    </span>
+                  )}
+                </button>
+
+                {/* Center Lane Selector */}
+                <button
+                  type="button"
+                  aria-pressed={isMyLane}
+                  title={`Play ${roleLabel(r)}`}
+                  onClick={() => selectLane(r)}
+                  className={`flex items-center justify-center gap-2 rounded-lg text-xs font-semibold transition-colors ${
+                    isMyLane
+                      ? "text-[var(--ink)]"
+                      : "text-[#a1a1aa] hover:bg-white/[0.04] hover:text-white"
+                  }`}
+                >
+                  <RoleIcon role={r} className="h-4 w-4" />
+                  <span>{roleLabel(r)}</span>
+                </button>
+
+                {/* Red Slot */}
+                <button
+                  type="button"
+                  title={`Edit Red · ${roleLabel(r)}`}
+                  onClick={() =>
+                    setPickerTarget({
+                      side: "enemies",
+                      idx,
+                      label: `Red · ${roleLabel(r)}`,
+                      hasChampion: enemySlot?.championId != null,
+                    })
+                  }
+                  className="flex flex-row-reverse items-center gap-3 rounded-[9px] border border-white/[0.085] bg-[#0e0f14] px-3 py-2 text-right text-[#f4f4f6] transition-colors hover:border-white/20 hover:bg-[#14151c]"
+                >
+                  {enemyChamp?.iconUrl ? (
+                    <img
+                      src={enemyChamp.iconUrl}
+                      alt={enemyChamp.name}
+                      className="h-9 w-9 shrink-0 rounded-lg border border-white/15 object-cover"
+                    />
+                  ) : (
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-dashed border-white/15 text-[#85858f]">
+                      <Plus className="h-4 w-4" />
+                    </span>
+                  )}
+                  <strong className="truncate text-[13px] font-semibold">
+                    {enemyChamp ? enemyChamp.name : "Add pick"}
+                  </strong>
+                </button>
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Suggested Picks */}
+        <h2 className="ds-section-h2">
+          Suggested picks <small>{roleLabel(targetRole)}</small>
+        </h2>
+
+        {recs.length === 0 ? (
+          <div className="rounded-xl border border-white/[0.07] bg-[#0e0f14] py-10 text-center text-xs text-[#85858f]">
+            Pick ally or enemy champions to see tailored suggestions.
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+            {recs.slice(0, 8).map((rec) => {
+              const c = catalog.champions.get(rec.championId);
+              const isPicked = draft.allies.some(
+                (s) => s.assignedRole === targetRole && s.championId === rec.championId
+              );
+              return (
+                <div
+                  key={rec.championId}
+                  className={`flex items-center justify-between rounded-lg border transition-colors ${
+                    isPicked
+                      ? "border-[var(--tint)] bg-[var(--glow)]"
+                      : "border-white/[0.08] bg-[#0e0f14] hover:border-white/20"
+                  }`}
+                >
+                  <button
+                    type="button"
+                    title={`Pick ${c?.name ?? "champion"}`}
+                    onClick={() => pickRecommendedChampion(rec.championId)}
+                    className="flex min-w-0 flex-1 items-center gap-2.5 p-2 text-left"
+                  >
+                    {c?.iconUrl && (
+                      <img
+                        src={c.iconUrl}
+                        alt={c.name}
+                        className="h-8 w-8 shrink-0 rounded-md border border-white/15 object-cover"
+                      />
+                    )}
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <strong className="truncate text-xs font-semibold text-[#f4f4f6]">
+                          {c?.name ?? `#${rec.championId}`}
+                        </strong>
+                        <span className="font-mono text-[11px] font-semibold text-[#73b5ff] tabular-nums">
+                          {fmtPct(rec.predictedWinRate)}
+                        </span>
+                      </div>
+                      {rec.reasons[0] && (
+                        <div className="truncate text-[10.5px] text-[#85858f]">
+                          {rec.reasons[0]}
+                        </div>
+                      )}
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    title={`Open ${c?.name ?? "champion"} build`}
+                    onClick={() => onSelectChampion(rec.championId, targetRole, draft.mode)}
+                    className="flex h-full items-center px-2 text-[#85858f] hover:text-white"
+                  >
+                    <ChevronRight className="h-4 w-4" />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       <CommandPalette
         open={pickerTarget != null}
         catalog={catalog}
         title={pickerTarget?.label}
-        placeholder="Search champion..."
+        placeholder="Choose a champion..."
         allowClear={pickerTarget?.hasChampion ?? false}
         onClose={() => setPickerTarget(null)}
         onSelectChampion={(cid) => {
@@ -385,75 +411,6 @@ export function DraftView({ catalog, liveDraft, onSelectChampion }: DraftViewPro
           if (pickerTarget) updateSlot(pickerTarget.side, pickerTarget.idx, null);
         }}
       />
-    </div>
-  );
-}
-
-function TeamColumn({
-  title,
-  accent,
-  slots,
-  catalog,
-  onPickSlot,
-}: {
-  title: string;
-  accent: string;
-  slots: DraftSlot_Serialize[];
-  catalog: CatalogIndex;
-  onPickSlot: (idx: number, slot: DraftSlot_Serialize) => void;
-}) {
-  return (
-    <div className="flex flex-col gap-2">
-      <div className={`px-1 text-xs font-semibold ${accent}`}>{title}</div>
-      <div className="space-y-2">
-        {slots.map((slot, idx) => {
-          const champ = slot.championId ? catalog.champions.get(slot.championId) : null;
-          return (
-            <button
-              key={slot.cellId}
-              onClick={() => onPickSlot(idx, slot)}
-              className={`group flex w-full items-center gap-3 rounded-xl border p-2.5 text-left transition-all duration-150 ${
-                slot.isLocalPlayer
-                  ? "border-white/25 bg-[#19191f]"
-                  : "border-white/[0.06] bg-[#131317] hover:border-white/[0.14] hover:bg-[#18181e]"
-              }`}
-            >
-              <div
-                className={`flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-lg border ${
-                  champ
-                    ? "border-white/[0.12] bg-[#1c1c22]"
-                    : "border-dashed border-white/[0.14] bg-[#101014] text-[#52525b] group-hover:text-[#a1a1aa]"
-                }`}
-              >
-                {champ?.iconUrl ? (
-                  <img src={champ.iconUrl} alt={champ.name} className="h-full w-full object-cover" />
-                ) : (
-                  <Plus className="h-4 w-4" />
-                )}
-              </div>
-
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center justify-between">
-                  <span className="inline-flex items-center gap-1 text-[11px] text-[#71717a]">
-                    {slot.assignedRole && <RoleIcon role={slot.assignedRole} className="h-3 w-3" />}
-                    {slot.assignedRole ? roleLabel(slot.assignedRole) : `Slot ${idx + 1}`}
-                  </span>
-                  {slot.isLocalPlayer && (
-                    <span className="text-[10px] font-medium text-[#e4e4e7]">You</span>
-                  )}
-                </div>
-                <div
-                  className={`mt-0.5 truncate text-[13px] font-medium ${
-                    champ ? "text-[#f2f2f3]" : "text-[#52525b] group-hover:text-[#a1a1aa]"
-                  }`}
-                >
-                  {champ ? champ.name : "Select champion"}
-                </div>
-              </div>
-            </button>
-          );
-        })}
-      </div>
     </div>
   );
 }
