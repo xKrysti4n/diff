@@ -5,6 +5,7 @@ import type {
   ChampionSummary,
   ItemId,
   ItemInfo,
+  RecommendedRuneEntry,
   RuneId,
   RuneInfo,
   StaticCatalog,
@@ -18,6 +19,7 @@ export interface CatalogIndex {
   items: Map<ItemId, ItemInfo>;
   runes: Map<RuneId, RuneInfo>;
   runesByStyle: Map<number, RuneInfo[]>;
+  recommendedRunesByChampion: Map<ChampionId, RecommendedRuneEntry[]>;
   spells: Map<SummonerSpellId, SummonerSpellInfo>;
   augments: Map<AugmentId, AugmentInfo>;
   championList: ChampionSummary[];
@@ -32,6 +34,7 @@ export function indexCatalog(catalog: StaticCatalog | null): CatalogIndex {
       items: new Map(),
       runes: new Map(),
       runesByStyle: new Map(),
+      recommendedRunesByChampion: new Map(),
       spells: new Map(),
       augments: new Map(),
       championList: [],
@@ -46,12 +49,20 @@ export function indexCatalog(catalog: StaticCatalog | null): CatalogIndex {
     else runesByStyle.set(r.styleId, [r]);
   }
 
+  const recommendedRunesByChampion = new Map<ChampionId, RecommendedRuneEntry[]>();
+  for (const rec of catalog.recommendedRunes ?? []) {
+    const arr = recommendedRunesByChampion.get(rec.championId);
+    if (arr) arr.push(rec);
+    else recommendedRunesByChampion.set(rec.championId, [rec]);
+  }
+
   return {
     patch: catalog.patch,
     champions: new Map(catalog.champions.map((c) => [c.id, c])),
     items: new Map(catalog.items.map((i) => [i.id, i])),
     runes: new Map(catalog.runes.map((r) => [r.id, r])),
     runesByStyle,
+    recommendedRunesByChampion,
     spells: new Map(catalog.summonerSpells.map((s) => [s.id, s])),
     augments: new Map(catalog.augments.map((a) => [a.id, a])),
     championList: catalog.champions,

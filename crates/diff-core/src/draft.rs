@@ -50,7 +50,9 @@ impl DraftEngine {
                 continue;
             }
             if let Some(role) = local_role {
-                if out.mode == GameMode::RankedSolo && !champion_fits_role(champ, role) {
+                if out.mode == GameMode::RankedSolo
+                    && !champion_fits_role(champ, role, catalog)
+                {
                     continue;
                 }
             }
@@ -114,7 +116,49 @@ pub fn infer_primary_role(champ: &ChampionSummary) -> Role {
     }
 }
 
-fn champion_fits_role(champ: &ChampionSummary, role: Role) -> bool {
+fn parse_cdragon_role(pos: &str) -> Option<Role> {
+    match pos.to_ascii_uppercase().as_str() {
+        "TOP" => Some(Role::Top),
+        "JUNGLE" => Some(Role::Jungle),
+        "MIDDLE" | "MID" => Some(Role::Mid),
+        "BOTTOM" | "ADC" => Some(Role::Adc),
+        "UTILITY" | "SUPPORT" => Some(Role::Support),
+        _ => None,
+    }
+}
+
+fn champion_fits_role(champ: &ChampionSummary, role: Role, catalog: &StaticCatalog) -> bool {
+    // 1. Prefer real Meraki role play-rate data when present for this champion
+    let mut has_play_rate_data = false;
+    for rr in &catalog.role_play_rates {
+        if rr.champion_id == champ.id {
+            has_play_rate_data = true;
+            if rr.role == role && rr.play_rate >= 1.2 {
+                return true;
+            }
+        }
+    }
+    if has_play_rate_data {
+        return false;
+    }
+
+    // 2. Otherwise check CommunityDragon recommended_runes positions (SR map 11)
+    let mut has_cdragon_pos = false;
+    for rec in &catalog.recommended_runes {
+        if rec.champion_id == champ.id && rec.map_id == 11 {
+            if let Some(pos_role) = parse_cdragon_role(&rec.position) {
+                has_cdragon_pos = true;
+                if pos_role == role {
+                    return true;
+                }
+            }
+        }
+    }
+    if has_cdragon_pos {
+        return false;
+    }
+
+    // 3. Offline / fallback catalog heuristic using champion tags
     if infer_primary_role(champ) == role {
         return true;
     }
@@ -202,34 +246,42 @@ fn estimate_win_probability(
     enemy_dmg: &DamageProfile,
     catalog: &StaticCatalog,
 ) -> f32 {
+    if allies.is_empty() && enemies.is_empty() {
+        return 50.0;
+    }
+
     let mut prob = 50.0f32;
 
-    // Reward balanced AD/AP spread (penalize >75% single damage type)
-    let ally_imbalance = (ally_dmg.physical_pct - ally_dmg.magic_pct).abs();
-    let enemy_imbalance = (enemy_dmg.physical_pct - enemy_dmg.magic_pct).abs();
-    if ally_imbalance < 30.0 {
-        prob += 1.4;
-    } else if ally_imbalance > 55.0 {
-        prob -= 1.8;
+    // Reward balanced AD/AP spread only once a team has >= 2 picks
+    if allies.len() >= 2 {
+        let ally_imbalance = (ally_dmg.physical_pct - ally_dmg.magic_pct).abs();
+        if ally_imbalance < 30.0 {
+            prob += 1.4;
+        } else if ally_imbalance > 55.0 {
+            prob -= 1.8;
+        }
     }
-    if enemy_imbalance > 55.0 {
-        prob += 1.2;
+    if enemies.len() >= 2 {
+        let enemy_imbalance = (enemy_dmg.physical_pct - enemy_dmg.magic_pct).abs();
+        if enemy_imbalance > 55.0 {
+            prob += 1.2;
+        }
     }
 
     // Frontline bonus
-    if has_frontline(allies, catalog) {
+    if !allies.is_empty() && has_frontline(allies, catalog) {
         prob += 1.1;
     }
-    if !enemies.is_empty() && !has_frontline(enemies, catalog) {
+    if enemies.len() >= 2 && !has_frontline(enemies, catalog) {
         prob += 0.9;
     }
 
     // Deterministic champion strength delta
     let ally_strength: f32 = allies.iter().map(|id| base_champ_delta(*id)).sum();
     let enemy_strength: f32 = enemies.iter().map(|id| base_champ_delta(*id)).sum();
-    prob += (ally_strength - enemy_strength) * 0.45;
+    prob += (ally_strength - enemy_strength) * 0.65;
 
-    prob.clamp(38.0, 62.0)
+    ((prob.clamp(38.0, 62.0)) * 10.0).round() / 10.0
 }
 
 fn base_champ_delta(id: ChampionId) -> f32 {

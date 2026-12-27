@@ -702,7 +702,7 @@ fn slot_stat(
     }
 }
 
-fn synthesize_build_analytics(
+pub(crate) fn synthesize_build_analytics(
     _champion_id: ChampionId,
     mode: GameMode,
     role: Option<Role>,
@@ -766,8 +766,19 @@ fn synthesize_build_analytics(
         ]
     };
 
+    let mut seen_pairs: Vec<[u32; 2]> = Vec::new();
     let summoner_spells: Vec<SpellPairStat> = alt_spells
         .into_iter()
+        .filter(|([s1, s2], _, _)| {
+            let mut key = [*s1, *s2];
+            key.sort_unstable();
+            if seen_pairs.contains(&key) {
+                false
+            } else {
+                seen_pairs.push(key);
+                true
+            }
+        })
         .map(|([s1, s2], wr, pr)| SpellPairStat {
             spells: [SummonerSpellId(s1), SummonerSpellId(s2)],
             win_rate: round1(wr),

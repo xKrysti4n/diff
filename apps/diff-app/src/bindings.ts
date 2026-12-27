@@ -15,6 +15,7 @@ export const commands = {
 	getAugmentTierList: (championId: ChampionId | null, options?: InvokeOptions) => __TAURI_INVOKE<AugmentRecommendation_Serialize[]>("get_augment_tier_list", { championId }, options),
 	importChampionRunes: (championId: ChampionId, mode: GameMode, role: Role | null, options?: InvokeOptions) => __TAURI_INVOKE<string>("import_champion_runes", { championId, mode, role }, options),
 	importChampionSpells: (championId: ChampionId, mode: GameMode, role: Role | null, options?: InvokeOptions) => __TAURI_INVOKE<string>("import_champion_spells", { championId, mode, role }, options),
+	importCustomSetup: (championId: ChampionId, runes: RunePageSetup, spells: [SummonerSpellId, SummonerSpellId] | null, options?: InvokeOptions) => __TAURI_INVOKE<string>("import_custom_setup", { championId, runes, spells }, options),
 	getUserConfig: (options?: InvokeOptions) => __TAURI_INVOKE<UserConfig_Serialize>("get_user_config", undefined, options),
 	updateUserConfig: (config: UserConfig_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<UserConfig_Serialize>("update_user_config", { config }, options),
 	applyMockScenario: (scenario: MockScenario, options?: InvokeOptions) => __TAURI_INVOKE<StateSnapshot_Serialize>("apply_mock_scenario", { scenario }, options),

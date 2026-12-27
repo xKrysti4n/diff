@@ -599,9 +599,11 @@ export function App() {
       showToast("Simulated ARAM Mayhem in-game roll");
     } else if (scenario === "rankedChampSelect") {
       setMode("rankedSolo");
+      navigate("draft");
       showToast("Simulated Ranked Champ Select");
     } else if (scenario === "aramMayhemChampSelect") {
       setMode("aramMayhem");
+      navigate("draft");
       showToast("Simulated ARAM Mayhem Draft");
     } else {
       showToast("Mock off");
@@ -751,14 +753,16 @@ export function App() {
         </div>
       </header>
 
-      {/* Live Match Context Strip */}
-      <DraftBanner
-        snapshot={snapshot}
-        catalog={catalog}
-        onJumpToChampion={(cid, m) => openChampion(cid, null, m)}
-        onJumpToDraft={() => navigate("draft")}
-        onJumpToAugments={() => navigate("augments")}
-      />
+      {/* Live Match Context Strip (hidden when already viewing the live Draft stage) */}
+      {!(tab === "draft" && snapshot.draft != null) && (
+        <DraftBanner
+          snapshot={snapshot}
+          catalog={catalog}
+          onJumpToChampion={(cid, m) => openChampion(cid, null, m)}
+          onJumpToDraft={() => navigate("draft")}
+          onJumpToAugments={() => navigate("augments")}
+        />
+      )}
 
       {/* Main Content */}
       <main className="relative flex flex-1 flex-col overflow-hidden min-h-0">
@@ -796,7 +800,9 @@ export function App() {
               <DraftView
                 catalog={catalog}
                 liveDraft={snapshot.draft}
+                pinnedChampions={config.favoriteChampions}
                 onSelectChampion={(cid, r, m) => openChampion(cid, r, m)}
+                onToast={showToast}
               />
             </div>
           )}

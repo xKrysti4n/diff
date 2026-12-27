@@ -4,8 +4,8 @@ use std::sync::Arc;
 use diff_types::{
     AppEvent, AugmentId, AugmentRecommendation, CacheStatus, ChampionBuild, ChampionId,
     ChampionSummary, DraftState, GameMode, ItemBuildPath, ItemId, MatchupEntry,
-    OverlayAugmentEntry, OverlayItemEntry, OverlayPayload, Role, StateSnapshot, StaticCatalog,
-    Tier, TierListEntry, TierListFilter, UserConfig,
+    OverlayAugmentEntry, OverlayItemEntry, OverlayPayload, Role, RunePageSetup, StateSnapshot,
+    StaticCatalog, SummonerSpellId, Tier, TierListEntry, TierListFilter, UserConfig,
 };
 use tokio::sync::RwLock;
 
@@ -315,6 +315,7 @@ impl AppCore {
             .meta_provider
             .get_champion_build(champion_id, mode, role, &patch)
             .await?;
+        let was_standard_fallback = build.runes.name.contains("Standard #");
 
         // Apply real CommunityDragon recommended Rune Page & Summoner Spells (1:1 with Riot live meta)
         let target_map = match mode {
@@ -380,7 +381,8 @@ impl AppCore {
 
         // Replace generic AP fallback items with role- & archetype-accurate verified items
         // from CommunityDragon's live items.json!
-        let is_generic_fallback = build.runes.name.contains("Standard #")
+        let is_generic_fallback = was_standard_fallback
+            || build.runes.name.contains("Standard #")
             || (build.items.core.len() == 3
                 && build.items.core[0] == ItemId(6655)
                 && build.items.core[1] == ItemId(4645)
@@ -395,6 +397,16 @@ impl AppCore {
                     mode,
                     build.runes.primary_style_id,
                     &catalog,
+                );
+                // Keep BuildAnalytics in sync with the verified archetype items & spells!
+                build.analytics = crate::meta_local::synthesize_build_analytics(
+                    champion_id,
+                    mode,
+                    build.role,
+                    build.win_rate,
+                    build.analytics.total_games.max(12_400),
+                    build.summoner_spells,
+                    &build.items,
                 );
                 if build.matchups.len() <= 2 {
                     build.matchups = build_role_matchups(champ, build.role, &catalog);
@@ -475,6 +487,32 @@ impl AppCore {
         self.league_client
             .import_summoner_spells(champion_id, build.summoner_spells)
             .await
+    }
+
+    pub async fn import_custom_setup(
+        &self,
+        champion_id: ChampionId,
+        runes: RunePageSetup,
+        spells: Option<[SummonerSpellId; 2]>,
+    ) -> Result<String, CoreError> {
+        let rune_msg = self.league_client.import_runes(champion_id, &runes).await?;
+        self.bus.publish(AppEvent::RunesImported {
+            champion_id,
+            success: true,
+            message: rune_msg.clone(),
+        });
+
+        if let Some(pair) = spells {
+            match self
+                .league_client
+                .import_summoner_spells(champion_id, pair)
+                .await
+            {
+                Ok(_) => return Ok(format!("{rune_msg} + Spells synced")),
+                Err(_) => return Ok(rune_msg),
+            }
+        }
+        Ok(rune_msg)
     }
 
     pub async fn build_overlay_payload(

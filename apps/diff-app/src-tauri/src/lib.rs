@@ -12,7 +12,8 @@ use diff_league::{
 use diff_types::{
     AppEvent, AugmentId, AugmentRecommendation, CacheStatus, ChampionBuild, ChampionId, DraftState,
     FeedbackCategory, FeedbackSubmission, FixtureSummary, GameMode, LcuStatus, MockScenario,
-    OverlayCommand, Role, StateSnapshot, StaticCatalog, TierListEntry, TierListFilter, UserConfig,
+    OverlayCommand, Role, RunePageSetup, StateSnapshot, StaticCatalog, SummonerSpellId,
+    TierListEntry, TierListFilter, UserConfig,
 };
 use serde::Serialize;
 #[cfg(any(debug_assertions, test))]
@@ -124,6 +125,20 @@ async fn import_champion_spells(
     state
         .core
         .import_champion_spells(champion_id, mode, role)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn import_custom_setup(
+    champion_id: ChampionId,
+    runes: RunePageSetup,
+    spells: Option<[SummonerSpellId; 2]>,
+    state: State<'_, AppRuntime>,
+) -> Result<String, String> {
+    state
+        .core
+        .import_custom_setup(champion_id, runes, spells)
         .await
         .map_err(|e| e.to_string())
 }
@@ -467,6 +482,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             get_augment_tier_list,
             import_champion_runes,
             import_champion_spells,
+            import_custom_setup,
             get_user_config,
             update_user_config,
             apply_mock_scenario,
