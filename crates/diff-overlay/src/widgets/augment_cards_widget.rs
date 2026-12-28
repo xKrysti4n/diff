@@ -133,27 +133,27 @@ impl OverlayWidget for AugmentCardsWidget {
                 );
             }
 
-            // 2. Centered Win Rate % (no tier letters) flanked by subtle fading 1px hairlines
-            let wr_font_size = (inner_w * 0.082).clamp(12.0, 18.0);
-            let wr_txt = if aug.low_sample {
-                format!("~{:.1}%", aug.win_rate)
+            // 2. Centered Pick Rate % (no tier letters) flanked by subtle fading 1px hairlines
+            let pr_font_size = (inner_w * 0.082).clamp(12.0, 18.0);
+            let pr_txt = if aug.low_sample {
+                format!("~{:.1}%", aug.pick_rate)
             } else {
-                format!("{:.1}%", aug.win_rate)
+                format!("{:.1}%", aug.pick_rate)
             };
 
             let iv_color = Color32::from_rgb(242, 236, 220); // #f2ecdc
             let shadow_col = Color32::from_rgba_unmultiplied(0, 8, 14, 245);
-            let stat_font = FontId::new(wr_font_size, FontFamily::Name("hex_stat".into()));
+            let stat_font = FontId::new(pr_font_size, FontFamily::Name("hex_stat".into()));
 
-            let g_wr = painter.layout_no_wrap(wr_txt.clone(), stat_font.clone(), iv_color);
-            let g_wr_shadow = painter.layout_no_wrap(wr_txt, stat_font, shadow_col);
+            let g_pr = painter.layout_no_wrap(pr_txt.clone(), stat_font.clone(), iv_color);
+            let g_pr_shadow = painter.layout_no_wrap(pr_txt, stat_font, shadow_col);
 
-            let wr_w = g_wr.size().x;
-            let wr_h = g_wr.size().y;
+            let pr_w = g_pr.size().x;
+            let pr_h = g_pr.size().y;
             let gap = (inner_w * 0.042).clamp(6.0, 11.0);
             let line_len = (inner_w * 0.16).clamp(18.0, 38.0);
-            let content_left = cx - wr_w * 0.5;
-            let content_right = cx + wr_w * 0.5;
+            let content_left = cx - pr_w * 0.5;
+            let content_right = cx + pr_w * 0.5;
 
             draw_faded_hairline(
                 &painter,
@@ -172,9 +172,9 @@ impl OverlayWidget for AugmentCardsWidget {
                 false,
             );
 
-            let wr_pos = Pos2::new(content_left, text_y - wr_h * 0.50);
-            painter.galley(wr_pos + Vec2::new(0.0, 1.5), g_wr_shadow, shadow_col);
-            painter.galley(wr_pos, g_wr, iv_color);
+            let pr_pos = Pos2::new(content_left, text_y - pr_h * 0.50);
+            painter.galley(pr_pos + Vec2::new(0.0, 1.5), g_pr_shadow, shadow_col);
+            painter.galley(pr_pos, g_pr, iv_color);
         }
     }
 }

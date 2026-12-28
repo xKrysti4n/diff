@@ -110,6 +110,8 @@ pub struct OverlayAugmentEntry {
     pub tier: crate::Tier,
     pub win_rate: f32,
     #[serde(default)]
+    pub pick_rate: f32,
+    #[serde(default)]
     pub delta_pp: f32,
     #[serde(default)]
     pub rarity_rank: u32,
