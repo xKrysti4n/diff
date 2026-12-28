@@ -1,19 +1,20 @@
 use std::time::Duration;
 
 use diff_types::{OverlayAugmentEntry, Tier};
-use egui_winit::egui::{self, Color32, Pos2, Rect, Vec2};
+use egui_winit::egui::{self, Color32, FontFamily, FontId, Pos2, Rect, Stroke, Vec2};
 
 use crate::state::{AugmentBannerPlacement, OverlayState, WindowBounds};
 use crate::vision::augment_card_rects;
 use crate::widgets::dither::{tier_visual, DitherTextureCache, DITHER_FRAMES};
 use crate::widgets::OverlayWidget;
 
-/// Pure Diegetic Bayer 4x4 Augment Card Overlay (zero letters, zero text clutter):
+/// Pure Diegetic Bayer 4x4 Augment Card Overlay (no tier letters — color rarity + win rate %):
 /// - Renders strictly INSIDE each card's inner dark bottom frame, flush with the chamfered
 ///   gold bottom border (pixel-calibrated against 1920x1080 LoL captures:
 ///   inner width = 0.2354 * H, inner bottom Y = 0.6478 * H, spacing = 0.341 * H).
 /// - Uses the 6-tier RPG rarity palette (Common Grey -> Uncommon Green -> Rare Blue ->
 ///   Epic Purple -> Legendary Orange -> Mythic Red for the best pick).
+/// - Displays the crisp win rate percentage in Segoe UI Semibold flanked by subtle hairlines.
 /// - Press `Ctrl + Shift + P` to toggle the Bayer dithering effect on/off.
 #[derive(Default)]
 pub struct AugmentCardsWidget {
@@ -49,11 +50,6 @@ impl OverlayWidget for AugmentCardsWidget {
             return;
         }
 
-        let show_dither = state.banner_placement == AugmentBannerPlacement::OnCard;
-        if !show_dither {
-            return;
-        }
-
         let screen = ctx.content_rect();
         let ppp = ctx.pixels_per_point().max(0.5);
         // Convert Win32 physical pixel bounds into egui logical points (100%/125%/150% DPI safe)
@@ -75,8 +71,13 @@ impl OverlayWidget for AugmentCardsWidget {
             });
 
         let card_rects = augment_card_rects(win);
-        ctx.request_repaint_after(Duration::from_millis(95));
-        let anim_frame = ((ctx.input(|i| i.time) * 10.5) as usize) % DITHER_FRAMES;
+        let show_dither = state.banner_placement == AugmentBannerPlacement::OnCard;
+        let anim_frame = if show_dither {
+            ctx.request_repaint_after(Duration::from_millis(95));
+            ((ctx.input(|i| i.time) * 10.5) as usize) % DITHER_FRAMES
+        } else {
+            0
+        };
 
         // Promote the single highest-WR card among the 3 (if decent, >= 51.0% WR) to Mythic Red
         // so the best pick on screen always stands out unmistakably.
@@ -95,6 +96,7 @@ impl OverlayWidget for AugmentCardsWidget {
         // Exact pixel-calibrated inner card geometry (254px / 1079px width, 699px / 1079px bottom)
         let inner_w = win.height * 0.2354;
         let inner_bottom = win.top + win.height * 0.6478;
+        let text_y = inner_bottom - inner_w * 0.092;
 
         let painter = ctx.layer_painter(egui::LayerId::new(
             egui::Order::Foreground,
@@ -115,18 +117,86 @@ impl OverlayWidget for AugmentCardsWidget {
             };
             let vis = tier_visual(visual_tier);
 
-            let tex = self.dither_cache.card_texture(ctx, visual_tier, anim_frame);
-            let dither_h = inner_w * vis.card_height_ratio;
-            let dither_rect = Rect::from_min_size(
-                Pos2::new(cx - inner_w * 0.5, inner_bottom - dither_h),
-                Vec2::new(inner_w, dither_h),
+            // 1. Animated Ordered Bayer 4x4 chamfered dither glow inside the bottom of the card
+            if show_dither {
+                let tex = self.dither_cache.card_texture(ctx, visual_tier, anim_frame);
+                let dither_h = inner_w * vis.card_height_ratio;
+                let dither_rect = Rect::from_min_size(
+                    Pos2::new(cx - inner_w * 0.5, inner_bottom - dither_h),
+                    Vec2::new(inner_w, dither_h),
+                );
+                painter.image(
+                    tex.id(),
+                    dither_rect,
+                    Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                    Color32::WHITE,
+                );
+            }
+
+            // 2. Centered Win Rate % (no tier letters) flanked by subtle fading 1px hairlines
+            let wr_font_size = (inner_w * 0.082).clamp(12.0, 18.0);
+            let wr_txt = if aug.low_sample {
+                format!("~{:.1}%", aug.win_rate)
+            } else {
+                format!("{:.1}%", aug.win_rate)
+            };
+
+            let iv_color = Color32::from_rgb(242, 236, 220); // #f2ecdc
+            let shadow_col = Color32::from_rgba_unmultiplied(0, 8, 14, 245);
+            let stat_font = FontId::new(wr_font_size, FontFamily::Name("hex_stat".into()));
+
+            let g_wr = painter.layout_no_wrap(wr_txt.clone(), stat_font.clone(), iv_color);
+            let g_wr_shadow = painter.layout_no_wrap(wr_txt, stat_font, shadow_col);
+
+            let wr_w = g_wr.size().x;
+            let wr_h = g_wr.size().y;
+            let gap = (inner_w * 0.042).clamp(6.0, 11.0);
+            let line_len = (inner_w * 0.16).clamp(18.0, 38.0);
+            let content_left = cx - wr_w * 0.5;
+            let content_right = cx + wr_w * 0.5;
+
+            draw_faded_hairline(
+                &painter,
+                content_left - gap - line_len,
+                content_left - gap,
+                text_y,
+                vis.tone,
+                true,
             );
-            painter.image(
-                tex.id(),
-                dither_rect,
-                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-                Color32::WHITE,
+            draw_faded_hairline(
+                &painter,
+                content_right + gap,
+                content_right + gap + line_len,
+                text_y,
+                vis.tone,
+                false,
             );
+
+            let wr_pos = Pos2::new(content_left, text_y - wr_h * 0.50);
+            painter.galley(wr_pos + Vec2::new(0.0, 1.5), g_wr_shadow, shadow_col);
+            painter.galley(wr_pos, g_wr, iv_color);
         }
+    }
+}
+
+/// Draws a 1px horizontal hairline that fades smoothly across 6 segments.
+fn draw_faded_hairline(
+    painter: &egui::Painter,
+    x0: f32,
+    x1: f32,
+    y: f32,
+    tone: Color32,
+    fade_in_right: bool,
+) {
+    const STEPS: usize = 6;
+    let dx = (x1 - x0) / STEPS as f32;
+    for s in 0..STEPS {
+        let t = (s as f32 + 0.5) / STEPS as f32;
+        let strength = if fade_in_right { t } else { 1.0 - t };
+        let alpha = (strength * strength * 155.0) as u8;
+        let col = Color32::from_rgba_unmultiplied(tone.r(), tone.g(), tone.b(), alpha);
+        let sx0 = x0 + dx * s as f32;
+        let sx1 = sx0 + dx;
+        painter.line_segment([Pos2::new(sx0, y), Pos2::new(sx1, y)], Stroke::new(1.0, col));
     }
 }

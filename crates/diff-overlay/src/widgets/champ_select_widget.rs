@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use diff_types::{AugmentRarity, Tier};
 use egui_winit::egui::{
-    self, Color32, CornerRadius, Margin, Pos2, Rect, RichText, Stroke, Vec2,
+    self, Color32, CornerRadius, FontFamily, FontId, Margin, Pos2, Rect, RichText, Stroke, Vec2,
 };
 
 use crate::state::{AugmentBannerPlacement, OverlayState, WindowBounds};
@@ -103,7 +103,13 @@ impl OverlayWidget for ChampSelectWidget {
                             Vec2::new((slot_size - 2.0).max(8.0), band_h - 1.0),
                         );
 
-                        // Animated Ordered Bayer 4x4 dither texture inside the portrait bottom band
+                        // Subtle dark bottom scrim + animated Bayer 4x4 dither + Win Rate % (no letters)
+                        painter.rect_filled(
+                            band_rect,
+                            CornerRadius::ZERO,
+                            Color32::from_rgba_unmultiplied(3, 10, 16, 145),
+                        );
+
                         if show_dither {
                             let tex = self.dither_cache.bench_texture(ctx, visual_tier, anim_frame);
                             painter.image(
@@ -113,6 +119,21 @@ impl OverlayWidget for ChampSelectWidget {
                                 Color32::WHITE,
                             );
                         }
+
+                        // Centered Win Rate % inside the bottom band (no tier letters)
+                        let wr_size = (slot_size * 0.21).clamp(9.0, 12.0);
+                        let shadow = Color32::from_rgba_unmultiplied(0, 8, 14, 245);
+                        let ivory = Color32::from_rgb(242, 236, 220);
+                        let stat_font = FontId::new(wr_size, FontFamily::Name("hex_stat".into()));
+                        let wr_s = format!("{:.1}%", b.win_rate);
+                        let g_w = painter.layout_no_wrap(wr_s.clone(), stat_font.clone(), ivory);
+                        let g_ws = painter.layout_no_wrap(wr_s, stat_font, shadow);
+                        let wp = Pos2::new(
+                            band_rect.center().x - g_w.size().x * 0.5,
+                            band_rect.center().y - g_w.size().y * 0.5,
+                        );
+                        painter.galley(wp + Vec2::new(0.0, 1.0), g_ws, shadow);
+                        painter.galley(wp, g_w, ivory);
 
                         // Subtle highlight frame if selected or Mythic Red best swap
                         if is_selected {
