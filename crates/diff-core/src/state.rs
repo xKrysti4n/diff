@@ -679,6 +679,7 @@ impl AppCore {
                 tier: r.tier,
                 win_rate: r.win_rate,
                 pick_rate: r.pick_rate,
+                score: r.score,
                 delta_pp: r.delta_pp,
                 rarity_rank: r.rarity_rank,
                 rarity_total: r.rarity_total,

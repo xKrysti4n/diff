@@ -79,16 +79,16 @@ impl OverlayWidget for AugmentCardsWidget {
             0
         };
 
-        // Promote the single highest-WR card among the 3 (if decent, >= 51.0% WR) to Mythic Red
-        // so the best pick on screen always stands out unmistakably.
+        // Promote the single highest blended-score card among the 3 (if above average, >= 60.0)
+        // to Mythic Red so the true best pick on screen always stands out unmistakably.
         let detected_count = slots.iter().filter(|s| s.is_some()).count();
         let best_slot_idx = if detected_count >= 2 {
             slots
                 .iter()
                 .enumerate()
-                .filter_map(|(i, s)| s.map(|a| (i, a.win_rate)))
+                .filter_map(|(i, s)| s.map(|a| (i, a.score)))
                 .max_by(|a, b| a.1.total_cmp(&b.1))
-                .and_then(|(i, wr)| if wr >= 51.0 { Some(i) } else { None })
+                .and_then(|(i, sc)| if sc >= 60.0 { Some(i) } else { None })
         } else {
             None
         };
@@ -133,27 +133,32 @@ impl OverlayWidget for AugmentCardsWidget {
                 );
             }
 
-            // 2. Centered Pick Rate % (no tier letters) flanked by subtle fading 1px hairlines
-            let pr_font_size = (inner_w * 0.082).clamp(12.0, 18.0);
-            let pr_txt = if aug.low_sample {
-                format!("~{:.1}%", aug.pick_rate)
+            // 2. Centered MetaSRC-style blended score (0..100, no tier letters) + fading 1px hairlines
+            let sc_font_size = (inner_w * 0.084).clamp(12.0, 18.0);
+            let display_score = if aug.score > 0.0 {
+                aug.score
             } else {
-                format!("{:.1}%", aug.pick_rate)
+                (50.0 + aug.delta_pp * 5.0).clamp(10.0, 99.0)
+            };
+            let sc_txt = if aug.low_sample {
+                format!("~{display_score:.1}")
+            } else {
+                format!("{display_score:.1}")
             };
 
             let iv_color = Color32::from_rgb(242, 236, 220); // #f2ecdc
             let shadow_col = Color32::from_rgba_unmultiplied(0, 8, 14, 245);
-            let stat_font = FontId::new(pr_font_size, FontFamily::Name("hex_stat".into()));
+            let stat_font = FontId::new(sc_font_size, FontFamily::Name("hex_stat".into()));
 
-            let g_pr = painter.layout_no_wrap(pr_txt.clone(), stat_font.clone(), iv_color);
-            let g_pr_shadow = painter.layout_no_wrap(pr_txt, stat_font, shadow_col);
+            let g_sc = painter.layout_no_wrap(sc_txt.clone(), stat_font.clone(), iv_color);
+            let g_sc_shadow = painter.layout_no_wrap(sc_txt, stat_font, shadow_col);
 
-            let pr_w = g_pr.size().x;
-            let pr_h = g_pr.size().y;
+            let sc_w = g_sc.size().x;
+            let sc_h = g_sc.size().y;
             let gap = (inner_w * 0.042).clamp(6.0, 11.0);
             let line_len = (inner_w * 0.16).clamp(18.0, 38.0);
-            let content_left = cx - pr_w * 0.5;
-            let content_right = cx + pr_w * 0.5;
+            let content_left = cx - sc_w * 0.5;
+            let content_right = cx + sc_w * 0.5;
 
             draw_faded_hairline(
                 &painter,
@@ -172,9 +177,9 @@ impl OverlayWidget for AugmentCardsWidget {
                 false,
             );
 
-            let pr_pos = Pos2::new(content_left, text_y - pr_h * 0.50);
-            painter.galley(pr_pos + Vec2::new(0.0, 1.5), g_pr_shadow, shadow_col);
-            painter.galley(pr_pos, g_pr, iv_color);
+            let sc_pos = Pos2::new(content_left, text_y - sc_h * 0.50);
+            painter.galley(sc_pos + Vec2::new(0.0, 1.5), g_sc_shadow, shadow_col);
+            painter.galley(sc_pos, g_sc, iv_color);
         }
     }
 }

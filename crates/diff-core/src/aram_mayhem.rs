@@ -157,6 +157,7 @@ impl AramMayhemDataset {
                         tier,
                         win_rate: wr,
                         pick_rate: pr.min(100.0),
+                        score: 50.0,
                         delta_pp: delta,
                         rarity_rank: 0,
                         rarity_total: 0,
@@ -167,11 +168,11 @@ impl AramMayhemDataset {
                 })
                 .collect();
 
-            assign_rarity_ranks(&mut recs);
+            score_and_rank_augments(&mut recs, base_wr);
 
             recs.sort_by(|a, b| {
-                a.tier
-                    .cmp(&b.tier)
+                b.score
+                    .total_cmp(&a.score)
                     .then_with(|| b.win_rate.total_cmp(&a.win_rate))
             });
             return recs;
@@ -211,6 +212,7 @@ impl AramMayhemDataset {
                     tier: tier_from_delta(delta, wr),
                     win_rate: wr,
                     pick_rate: pr.min(100.0),
+                    score: 50.0,
                     delta_pp: delta,
                     rarity_rank: 0,
                     rarity_total: 0,
@@ -221,11 +223,11 @@ impl AramMayhemDataset {
             })
             .collect();
 
-        assign_rarity_ranks(&mut recs);
+        score_and_rank_augments(&mut recs, 50.0);
 
         recs.sort_by(|a, b| {
-            a.tier
-                .cmp(&b.tier)
+            b.score
+                .total_cmp(&a.score)
                 .then_with(|| b.win_rate.total_cmp(&a.win_rate))
         });
         recs
@@ -288,7 +290,17 @@ impl AramMayhemDataset {
     }
 }
 
-fn assign_rarity_ranks(recs: &mut [AugmentRecommendation]) {
+/// MetaSRC-inspired blended augment calculator:
+/// 1. Bayesian-smoothed win-rate delta (`m = 120` pseudo-games anchored at champion `base_wr`)
+///    so 25-game flukes cannot steal top spots from 20k-game meta staples.
+/// 2. Within-rarity Z-score blend: 72% performance (`z_wr`) + 28% log-scaled popularity (`z_pr`).
+/// 3. Bait-guard: popularity ONLY amplifies augments performing above baseline (`bayes_delta >= 0`),
+///    so heavily over-picked low-WR traps stay in low tiers.
+/// 4. Maps to a 0..100 Meta Score (centered at 50.0) and assigns 6 RPG rarity tiers by
+///    within-rarity percentile (Top 8% = Mythic S+, 22% = S, 45% = A, 70% = B, 88% = C, rest D).
+fn score_and_rank_augments(recs: &mut [AugmentRecommendation], base_wr: f32) {
+    const BAYES_PRIOR_GAMES: f32 = 120.0;
+
     for rarity in [
         AugmentRarity::Silver,
         AugmentRarity::Gold,
@@ -300,11 +312,96 @@ fn assign_rarity_ranks(recs: &mut [AugmentRecommendation]) {
             .filter(|(_, r)| r.rarity == rarity)
             .map(|(i, _)| i)
             .collect();
-        idxs.sort_by(|&a, &b| recs[b].win_rate.total_cmp(&recs[a].win_rate));
+        if idxs.is_empty() {
+            continue;
+        }
+
+        let n_items = idxs.len() as f32;
+        let bayes_deltas: Vec<f32> = idxs
+            .iter()
+            .map(|&i| {
+                let r = &recs[i];
+                let g = r.games as f32;
+                let bayes_wr = (r.win_rate * g + base_wr * BAYES_PRIOR_GAMES) / (g + BAYES_PRIOR_GAMES);
+                bayes_wr - base_wr
+            })
+            .collect();
+        let log_prs: Vec<f32> = idxs
+            .iter()
+            .map(|&i| (1.0 + recs[i].pick_rate.max(0.0)).ln())
+            .collect();
+
+        let mean_wr = bayes_deltas.iter().sum::<f32>() / n_items;
+        let std_wr = (bayes_deltas
+            .iter()
+            .map(|v| (v - mean_wr).powi(2))
+            .sum::<f32>()
+            / n_items)
+            .sqrt()
+            .max(1.2);
+
+        let mean_pr = log_prs.iter().sum::<f32>() / n_items;
+        let std_pr = (log_prs
+            .iter()
+            .map(|v| (v - mean_pr).powi(2))
+            .sum::<f32>()
+            / n_items)
+            .sqrt()
+            .max(0.35);
+
+        for (k, &idx) in idxs.iter().enumerate() {
+            let bd = bayes_deltas[k];
+            let z_wr = ((bd - mean_wr) / std_wr).clamp(-2.8, 3.2);
+            let z_pr_raw = ((log_prs[k] - mean_pr) / std_pr).clamp(-1.6, 1.6);
+            // Bait-guard: popularity only boosts positive-delta augments; negative-WR traps get no lift
+            let z_pr = if bd >= 0.0 {
+                z_pr_raw
+            } else {
+                z_pr_raw.min(0.0) * 0.5
+            };
+            let blend_z = 0.72 * z_wr + 0.28 * z_pr;
+            let score = ((50.0 + blend_z * 18.0).clamp(10.0, 99.0) * 10.0).round() / 10.0;
+            recs[idx].score = score;
+        }
+
+        idxs.sort_by(|&a, &b| {
+            recs[b]
+                .score
+                .total_cmp(&recs[a].score)
+                .then_with(|| recs[b].win_rate.total_cmp(&recs[a].win_rate))
+        });
+
         let total = idxs.len() as u32;
         for (pos, idx) in idxs.into_iter().enumerate() {
             recs[idx].rarity_rank = (pos + 1) as u32;
             recs[idx].rarity_total = total;
+
+            let pct = pos as f32 / total.max(1) as f32;
+            let sc = recs[idx].score;
+            let tier = if total >= 6 {
+                if pct < 0.08 || (sc >= 82.0 && recs[idx].delta_pp >= 2.0) {
+                    Tier::SPlus
+                } else if pct < 0.22 {
+                    Tier::S
+                } else if pct < 0.45 {
+                    Tier::A
+                } else if pct < 0.70 {
+                    Tier::B
+                } else if pct < 0.88 {
+                    Tier::C
+                } else {
+                    Tier::D
+                }
+            } else {
+                tier_from_delta(recs[idx].delta_pp, recs[idx].win_rate)
+            };
+            recs[idx].tier = tier;
+            recs[idx].verdict = Some(match tier {
+                Tier::SPlus | Tier::S => AugmentVerdict::BestPick,
+                Tier::D => AugmentVerdict::Reroll,
+                _ if recs[idx].delta_pp < -1.5 => AugmentVerdict::Reroll,
+                _ => AugmentVerdict::Pickable,
+            });
         }
     }
 }
@@ -461,5 +558,55 @@ impl AramHexStore {
 impl Default for AramHexStore {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mk_rec(id: u32, wr: f32, pr: f32, games: u32) -> AugmentRecommendation {
+        AugmentRecommendation {
+            augment_id: AugmentId(id),
+            rarity: AugmentRarity::Gold,
+            tier: Tier::B,
+            win_rate: wr,
+            pick_rate: pr,
+            score: 0.0,
+            delta_pp: wr - 50.0,
+            rarity_rank: 0,
+            rarity_total: 0,
+            games,
+            verdict: None,
+            synergy_note: None,
+        }
+    }
+
+    #[test]
+    fn blended_calculator_beats_flukes_and_rejects_popular_baits() {
+        let mut recs = vec![
+            mk_rec(1, 58.0, 14.0, 20_000), // True meta staple
+            mk_rec(2, 65.0, 0.2, 20),      // Low-sample fluke
+            mk_rec(3, 46.0, 22.0, 30_000), // Popular noob-trap bait
+            mk_rec(4, 52.0, 8.0, 10_000),
+            mk_rec(5, 50.5, 5.0, 6_000),
+            mk_rec(6, 49.0, 4.0, 5_000),
+            mk_rec(7, 47.5, 3.0, 4_000),
+            mk_rec(8, 54.0, 10.0, 12_000),
+        ];
+
+        score_and_rank_augments(&mut recs, 50.0);
+
+        let by_id = |id: u32| recs.iter().find(|r| r.augment_id == AugmentId(id)).unwrap();
+        let meta_staple = by_id(1);
+        let fluke = by_id(2);
+        let bait = by_id(3);
+
+        // High-sample meta staple must outscore the 20-game 65% WR fluke
+        assert!(meta_staple.score > fluke.score);
+        assert_eq!(meta_staple.tier, Tier::SPlus);
+        // Popular 46% WR bait must never be rescued into S/S+/A
+        assert!(matches!(bait.tier, Tier::C | Tier::D));
+        assert!(bait.score < 45.0);
     }
 }

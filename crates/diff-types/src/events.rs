@@ -112,6 +112,8 @@ pub struct OverlayAugmentEntry {
     #[serde(default)]
     pub pick_rate: f32,
     #[serde(default)]
+    pub score: f32,
+    #[serde(default)]
     pub delta_pp: f32,
     #[serde(default)]
     pub rarity_rank: u32,

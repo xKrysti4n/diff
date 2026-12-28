@@ -200,6 +200,7 @@ fn score_augment(champion: Option<&ChampionSummary>, aug: &AugmentInfo) -> Augme
         tier,
         win_rate: wr,
         pick_rate,
+        score: (50.0 + (wr - 50.0) * 5.0).clamp(10.0, 99.0),
         delta_pp: ((wr - 50.0) * 10.0).round() / 10.0,
         rarity_rank: 0,
         rarity_total: 0,
