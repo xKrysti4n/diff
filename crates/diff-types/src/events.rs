@@ -64,6 +64,24 @@ pub struct OverlayItemEntry {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
+pub struct OverlayTopAugment {
+    pub name: String,
+    pub rarity: crate::AugmentRarity,
+    pub win_rate: f32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct OverlaySelectedAugment {
+    pub id: AugmentId,
+    pub name: String,
+    pub rarity: crate::AugmentRarity,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
 pub struct OverlayChampRankEntry {
     pub champion_id: ChampionId,
     pub name: String,
@@ -72,6 +90,12 @@ pub struct OverlayChampRankEntry {
     pub rank: u32,
     pub total_champs: u32,
     pub is_local: bool,
+    #[serde(default)]
+    pub delta_vs_local_pp: f32,
+    #[serde(default)]
+    pub role_tag: Option<String>,
+    #[serde(default)]
+    pub top_augments: Vec<OverlayTopAugment>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -80,6 +104,8 @@ pub struct OverlayChampRankEntry {
 pub struct OverlayAugmentEntry {
     pub id: AugmentId,
     pub name: String,
+    #[serde(default)]
+    pub aliases: Vec<String>,
     pub rarity: crate::AugmentRarity,
     pub tier: crate::Tier,
     pub win_rate: f32,
@@ -92,7 +118,13 @@ pub struct OverlayAugmentEntry {
     #[serde(default)]
     pub games: u32,
     #[serde(default)]
+    pub low_sample: bool,
+    #[serde(default)]
     pub verdict: Option<crate::AugmentVerdict>,
+    #[serde(default)]
+    pub build_direction: Option<String>,
+    #[serde(default)]
+    pub combo_with: Vec<String>,
     pub synergy_note: Option<String>,
     pub detected_now: bool,
 }
@@ -113,6 +145,14 @@ pub struct OverlayPayload {
     pub champ_select_allies: Vec<OverlayChampRankEntry>,
     #[serde(default)]
     pub champ_select_bench: Vec<OverlayChampRankEntry>,
+    #[serde(default)]
+    pub team_damage_profile: Option<[f32; 3]>,
+    #[serde(default)]
+    pub comp_warnings: Vec<String>,
+    #[serde(default)]
+    pub selected_augments: Vec<OverlaySelectedAugment>,
+    #[serde(default)]
+    pub adaptive_build_augment: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

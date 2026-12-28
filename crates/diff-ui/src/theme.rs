@@ -1,0 +1,177 @@
+use diff_types::{AugmentRarity, RankTier, Tier};
+use gpui::{App, Hsla, Rgba, hsla, rgb, rgba};
+use gpui_component::theme::{Theme, ThemeMode};
+
+// ── OBSIDIAN DITHER DESIGN TOKENS (DESIGN.md + shell.css + tierlist.css) ──
+
+pub const SURFACE_0: u32 = 0x09090b;
+pub const SURFACE_1: u32 = 0x0e0f14;
+pub const SURFACE_2: u32 = 0x14151c;
+pub const SURFACE_3: u32 = 0x1c1e28;
+
+pub const TEXT_PRIMARY: u32 = 0xf4f4f6;
+pub const TEXT_SECONDARY: u32 = 0xa1a1aa;
+pub const TEXT_LOW: u32 = 0x85858f;
+pub const TEXT_MUTED: u32 = 0x71717a;
+pub const TEXT_DIM: u32 = 0x52525b;
+pub const TEXT_STAT: u32 = 0xd4d4d8;
+pub const TEXT_NEUTRAL_WR: u32 = 0xe4e4e7;
+
+pub const ACCENT_GOLD: u32 = 0xe6b968;
+pub const ACCENT_SKY: u32 = 0x60a5fa;
+pub const ACCENT_ICE: u32 = 0x93c5fd;
+pub const ACCENT_RED: u32 = 0xf87171;
+pub const ACCENT_EMERALD: u32 = 0x4ade80;
+pub const ACCENT_VIOLET: u32 = 0xa78bfa;
+pub const DANGER_CLOSE: u32 = 0xdc2626;
+
+pub const TIER_S_PLUS: u32 = 0xe5b85c;
+pub const TIER_S: u32 = 0xa78bfa;
+pub const TIER_A: u32 = 0x5eead4;
+pub const TIER_B: u32 = 0xa1a1aa;
+pub const TIER_C: u32 = 0xd9895b;
+pub const TIER_D: u32 = 0xe06c75;
+
+#[inline]
+pub fn c(hex: u32) -> Hsla {
+    rgb(hex).into()
+}
+
+#[inline]
+pub fn c_alpha(hex: u32, alpha: f32) -> Hsla {
+    let mut base: Rgba = rgb(hex);
+    base.a = alpha;
+    base.into()
+}
+
+#[inline]
+pub fn white_a(alpha: f32) -> Hsla {
+    hsla(0.0, 0.0, 1.0, alpha)
+}
+
+#[inline]
+pub fn black_a(alpha: f32) -> Hsla {
+    hsla(0.0, 0.0, 0.0, alpha)
+}
+
+#[inline]
+pub fn border_line() -> Hsla {
+    white_a(0.085)
+}
+
+#[inline]
+pub fn border_seam() -> Hsla {
+    white_a(0.057)
+}
+
+#[inline]
+pub fn border_high() -> Hsla {
+    white_a(0.14)
+}
+
+#[inline]
+pub fn tier_hex(tier: Tier) -> u32 {
+    match tier {
+        Tier::SPlus => TIER_S_PLUS,
+        Tier::S => TIER_S,
+        Tier::A => TIER_A,
+        Tier::B => TIER_B,
+        Tier::C => TIER_C,
+        Tier::D => TIER_D,
+    }
+}
+
+#[inline]
+pub fn rarity_hex(rarity: AugmentRarity) -> u32 {
+    match rarity {
+        AugmentRarity::Prismatic => 0xc4b5fd,
+        AugmentRarity::Gold => ACCENT_GOLD,
+        AugmentRarity::Silver => 0xd4d4d8,
+    }
+}
+
+#[inline]
+pub fn rune_style_hex(style_id: u32) -> u32 {
+    match style_id {
+        8000 => 0xe6b968, // Precision
+        8100 => 0xf87171, // Domination
+        8200 => 0x818cf8, // Sorcery
+        8300 => 0x38bdf8, // Inspiration
+        8400 => 0x4ade80, // Resolve
+        _ => TEXT_SECONDARY,
+    }
+}
+
+#[inline]
+pub fn rune_style_name(style_id: u32) -> &'static str {
+    match style_id {
+        8000 => "Precision",
+        8100 => "Domination",
+        8200 => "Sorcery",
+        8300 => "Inspiration",
+        8400 => "Resolve",
+        _ => "Runes",
+    }
+}
+
+#[inline]
+pub fn rank_crest_color(rank: RankTier) -> Hsla {
+    match rank {
+        RankTier::EmeraldPlus => c(0x34d399),
+        RankTier::DiamondPlus => c(0x60a5fa),
+        RankTier::MasterPlus => c(0xc084fc),
+        RankTier::All => c(0x85858f),
+    }
+}
+
+#[inline]
+pub fn wr_tone(wr: f32) -> Hsla {
+    if wr >= 51.5 {
+        c(ACCENT_SKY)
+    } else if wr < 49.5 {
+        c(ACCENT_RED)
+    } else {
+        c(TEXT_NEUTRAL_WR)
+    }
+}
+
+#[inline]
+pub fn delta_tone(delta: f32) -> Hsla {
+    if delta >= 0.5 {
+        c(ACCENT_EMERALD)
+    } else if delta <= -0.5 {
+        c(ACCENT_RED)
+    } else {
+        c(TEXT_NEUTRAL_WR)
+    }
+}
+
+/// Align `gpui-component`'s global dark theme with Obsidian Dither tokens.
+pub fn apply_obsidian_theme(cx: &mut App) {
+    Theme::change(ThemeMode::Dark, None, cx);
+    let theme = Theme::global_mut(cx);
+    theme.font_family = crate::assets::FONT_SANS.into();
+    theme.mono_font_family = crate::assets::FONT_MONO.into();
+    theme.colors.background = c(SURFACE_0);
+    theme.colors.foreground = c(TEXT_PRIMARY);
+    theme.colors.muted = c(SURFACE_2);
+    theme.colors.muted_foreground = c(TEXT_SECONDARY);
+    theme.colors.popover = c(SURFACE_1);
+    theme.colors.popover_foreground = c(TEXT_PRIMARY);
+    theme.colors.border = border_line();
+    theme.colors.input = border_line();
+    theme.colors.ring = c(ACCENT_ICE);
+    theme.colors.primary = c(TEXT_PRIMARY);
+    theme.colors.primary_foreground = c(SURFACE_0);
+    theme.colors.secondary = c(SURFACE_2);
+    theme.colors.secondary_foreground = c(TEXT_PRIMARY);
+    theme.colors.accent = c(SURFACE_3);
+    theme.colors.accent_foreground = c(TEXT_PRIMARY);
+    theme.colors.title_bar = c(SURFACE_1);
+    theme.colors.title_bar_border = border_line();
+    theme.colors.scrollbar = rgba(0x00000000).into();
+    theme.colors.scrollbar_thumb = c(SURFACE_3);
+    theme.colors.scrollbar_thumb_hover = white_a(0.24);
+    theme.colors.selection = c_alpha(ACCENT_ICE, 0.25);
+    theme.colors.caret = c(TEXT_PRIMARY);
+}

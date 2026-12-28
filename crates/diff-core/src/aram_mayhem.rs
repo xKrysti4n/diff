@@ -130,7 +130,7 @@ impl AramMayhemDataset {
 
             let mut recs: Vec<AugmentRecommendation> = aug_map
                 .iter()
-                .filter(|(_, row)| row.games >= 100)
+                .filter(|(_, row)| row.games >= 15)
                 .map(|(&aug_id, row)| {
                     let wr = (row.win_rate * 1000.0).round() / 10.0;
                     let delta = ((wr - base_wr) * 10.0).round() / 10.0;
@@ -267,6 +267,9 @@ impl AramMayhemDataset {
                 rank: row.rank,
                 total_champs,
                 is_local,
+                delta_vs_local_pp: 0.0,
+                role_tag: None,
+                top_augments: Vec::new(),
             }
         } else {
             OverlayChampRankEntry {
@@ -277,6 +280,9 @@ impl AramMayhemDataset {
                 rank: 0,
                 total_champs,
                 is_local,
+                delta_vs_local_pp: 0.0,
+                role_tag: None,
+                top_augments: Vec::new(),
             }
         }
     }

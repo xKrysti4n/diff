@@ -11,6 +11,9 @@ impl OverlayWidget for BuildWidget {
     }
 
     fn ui(&mut self, ctx: &egui::Context, state: &mut OverlayState) {
+        if !state.show_full_hud() {
+            return;
+        }
         let p = &state.payload;
         egui::Window::new("Build & Skill Order")
             .default_pos([16.0, 64.0])
@@ -61,6 +64,30 @@ impl OverlayWidget for BuildWidget {
                         .size(11.0)
                         .color(theme::TEXT_SECONDARY),
                     );
+                }
+
+                let active_aug = state
+                    .picked_augments
+                    .last()
+                    .map(|a| a.name.as_str())
+                    .or(p.adaptive_build_augment.as_deref());
+                if let Some(aug_name) = active_aug {
+                    ui.add_space(4.0);
+                    egui::Frame::NONE
+                        .fill(egui::Color32::from_rgba_unmultiplied(167, 139, 250, 28))
+                        .stroke(egui::Stroke::new(
+                            1.0,
+                            egui::Color32::from_rgba_unmultiplied(167, 139, 250, 90),
+                        ))
+                        .corner_radius(egui::CornerRadius::same(4))
+                        .inner_margin(egui::Margin::symmetric(6, 2))
+                        .show(ui, |ui| {
+                            ui.label(
+                                RichText::new(format!("Build: {aug_name}"))
+                                    .size(10.0)
+                                    .color(theme::VIOLET),
+                            );
+                        });
                 }
 
                 ui.add_space(6.0);

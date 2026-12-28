@@ -2,9 +2,12 @@ name: Release
 
 on:
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v0.2.0)"
+        required: false
+        default: ""
   push:
-    branches:
-      - main
     tags:
       - "v*"
 
@@ -12,40 +15,65 @@ permissions:
   contents: write
 
 jobs:
-  release:
+  release-windows:
     runs-on: windows-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: latest
-
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@master
 
       - name: Rust cache
         uses: swatinem/rust-cache@v2
         with:
           workspaces: ". -> target"
 
-      - name: Install frontend dependencies
-        working-directory: apps/diff-app
-        run: bun install --frozen-lockfile
+      - name: Build release binaries (diff-desktop + diff-overlay)
+        shell: pwsh
+        run: cargo build --release -p diff-desktop -p diff-overlay
 
-      - name: Build and release
-        uses: tauri-apps/tauri-action@v0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+      - name: Determine release tag & version
+        id: meta
+        shell: pwsh
+        run: |
+          if ("${{ github.event_name }}" -eq "push") {
+            $tag = "${{ github.ref_name }}"
+          } elseif ("${{ inputs.tag }}" -ne "") {
+            $tag = "${{ inputs.tag }}"
+          } else {
+            $ver = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches.Groups[1].Value
+            $tag = "v$ver"
+          }
+          $version = $tag.TrimStart("v")
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Build Windows Setup Installer (Inno Setup)
+        shell: pwsh
+        run: |
+          iscc "/DAppVersion=${{ steps.meta.outputs.version }}" installer/diff.iss
+
+      - name: Package portable ZIP bundle
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist/diff | Out-Null
+          Copy-Item target/release/diff-desktop.exe dist/diff/diff-desktop.exe
+          Copy-Item target/release/diff-overlay.exe dist/diff/diff-overlay.exe
+          Compress-Archive -Path dist/diff/* -DestinationPath "dist/diff-${{ steps.meta.outputs.version }}-windows-x86_64-portable.zip" -Force
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
         with:
-          projectPath: apps/diff-app
-          tagName: v__VERSION__
-          releaseName: "diff v__VERSION__"
-          releaseBody: "Download the installer below. Existing installs update automatically."
-          releaseDraft: false
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: "diff ${{ steps.meta.outputs.tag }}"
+          body: |
+            ## diff ${{ steps.meta.outputs.tag }} (Windows x64)
+
+            - **diff-${{ steps.meta.outputs.version }}-setup.exe** — instalator Windows (zalecany, instaluje `diff-desktop` + `diff-overlay` ze skrótem na pulpicie i w Menu Start)
+            - **diff-${{ steps.meta.outputs.version }}-windows-x86_64-portable.zip** — wersja przenośna (wypakuj oba pliki `.exe` i uruchom `diff-desktop.exe`)
+          files: |
+            dist/diff-${{ steps.meta.outputs.version }}-setup.exe
+            dist/diff-${{ steps.meta.outputs.version }}-windows-x86_64-portable.zip
+          draft: false
           prerelease: false
-          includeUpdaterJson: true

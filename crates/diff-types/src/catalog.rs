@@ -53,6 +53,8 @@ pub struct SummonerSpellInfo {
 pub struct AugmentInfo {
     pub id: AugmentId,
     pub name: String,
+    #[serde(default)]
+    pub aliases: Vec<String>,
     pub description: String,
     pub rarity: AugmentRarity,
     pub icon_url: String,

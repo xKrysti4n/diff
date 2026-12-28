@@ -523,24 +523,133 @@ impl AppCore {
         let catalog = self.catalog.read().await.clone();
         let mayhem = self.aram_mayhem.read().await.clone();
 
-        let (champ_select_allies, champ_select_bench) = if let Some(ref draft) = snapshot.draft {
-            let allies = draft
-                .allies
-                .iter()
-                .filter_map(|s| {
-                    s.champion_id
-                        .map(|cid| mayhem.rank_entry_for_champion(cid, s.is_local_player, &catalog))
+        let top_augments_for = |cid: ChampionId| -> Vec<diff_types::OverlayTopAugment> {
+            let mut recs = if mayhem.is_loaded() {
+                mayhem.augment_tier_list(Some(cid), &catalog.augments)
+            } else {
+                let champ = catalog.champions.iter().find(|c| c.id == cid);
+                AugmentSynergyEngine::rank_for_champion(champ, &catalog.augments)
+            };
+            recs.truncate(3);
+            recs.into_iter()
+                .map(|r| {
+                    let name = catalog
+                        .augments
+                        .iter()
+                        .find(|a| a.id == r.augment_id)
+                        .map(|a| a.name.clone())
+                        .unwrap_or_else(|| format!("Augment #{}", r.augment_id.0));
+                    diff_types::OverlayTopAugment {
+                        name,
+                        rarity: r.rarity,
+                        win_rate: r.win_rate,
+                    }
                 })
-                .collect();
-            let bench = draft
-                .bench_champions
-                .iter()
-                .map(|&cid| mayhem.rank_entry_for_champion(cid, false, &catalog))
-                .collect();
-            (allies, bench)
-        } else {
-            (Vec::new(), Vec::new())
+                .collect()
         };
+
+        let (champ_select_allies, champ_select_bench, team_damage_profile, comp_warnings) =
+            if let Some(ref draft) = snapshot.draft {
+                let ally_ids: Vec<ChampionId> =
+                    draft.allies.iter().filter_map(|s| s.champion_id).collect();
+                let dmg = crate::compute_damage_profile(&ally_ids, &catalog);
+                let team_dmg = Some([dmg.physical_pct, dmg.magic_pct, dmg.true_pct]);
+
+                let has_frontline = ally_ids.iter().any(|cid| {
+                    catalog
+                        .champions
+                        .iter()
+                        .find(|c| c.id == *cid)
+                        .map(|c| {
+                            c.tags
+                                .iter()
+                                .any(|t| t.eq_ignore_ascii_case("Tank"))
+                        })
+                        .unwrap_or(false)
+                });
+                let needs_ap = dmg.magic_pct < 22.0 && ally_ids.len() >= 3;
+                let needs_ad = dmg.physical_pct < 22.0 && ally_ids.len() >= 3;
+
+                let mut allies: Vec<diff_types::OverlayChampRankEntry> = draft
+                    .allies
+                    .iter()
+                    .filter_map(|s| {
+                        s.champion_id.map(|cid| {
+                            let mut entry =
+                                mayhem.rank_entry_for_champion(cid, s.is_local_player, &catalog);
+                            entry.top_augments = top_augments_for(cid);
+                            entry
+                        })
+                    })
+                    .collect();
+
+                let local_wr = allies
+                    .iter()
+                    .find(|a| a.is_local)
+                    .map(|a| a.win_rate)
+                    .unwrap_or(50.0);
+
+                for ally in &mut allies {
+                    ally.delta_vs_local_pp =
+                        ((ally.win_rate - local_wr) * 10.0).round() / 10.0;
+                }
+
+                let mut frontline_on_bench: Option<String> = None;
+                let bench: Vec<diff_types::OverlayChampRankEntry> = draft
+                    .bench_champions
+                    .iter()
+                    .map(|&cid| {
+                        let mut entry = mayhem.rank_entry_for_champion(cid, false, &catalog);
+                        entry.delta_vs_local_pp =
+                            ((entry.win_rate - local_wr) * 10.0).round() / 10.0;
+                        entry.top_augments = top_augments_for(cid);
+
+                        if let Some(champ) = catalog.champions.iter().find(|c| c.id == cid) {
+                            let is_tank = champ
+                                .tags
+                                .iter()
+                                .any(|t| t.eq_ignore_ascii_case("Tank"));
+                            let is_mage = champ
+                                .tags
+                                .iter()
+                                .any(|t| t.eq_ignore_ascii_case("Mage"));
+                            let is_adc = champ
+                                .tags
+                                .iter()
+                                .any(|t| t.eq_ignore_ascii_case("Marksman"));
+                            if !has_frontline && is_tank {
+                                entry.role_tag = Some("FRONTLINE".into());
+                                if frontline_on_bench.is_none() {
+                                    frontline_on_bench = Some(champ.name.clone());
+                                }
+                            } else if needs_ap && is_mage {
+                                entry.role_tag = Some("AP".into());
+                            } else if needs_ad && is_adc {
+                                entry.role_tag = Some("AD".into());
+                            }
+                        }
+                        entry
+                    })
+                    .collect();
+
+                let mut warnings = Vec::new();
+                if !has_frontline && ally_ids.len() >= 3 {
+                    if let Some(ref tank_name) = frontline_on_bench {
+                        warnings.push(format!("No frontline — {tank_name} on bench"));
+                    } else {
+                        warnings.push("No frontline tank in comp".into());
+                    }
+                }
+                if dmg.physical_pct >= 65.0 && ally_ids.len() >= 3 {
+                    warnings.push(format!("Heavy AD ({:.0}%)", dmg.physical_pct));
+                } else if dmg.magic_pct >= 65.0 && ally_ids.len() >= 3 {
+                    warnings.push(format!("Heavy AP ({:.0}%)", dmg.magic_pct));
+                }
+
+                (allies, bench, team_dmg, warnings)
+            } else {
+                (Vec::new(), Vec::new(), None, Vec::new())
+            };
 
         let (champ_id, mode, role, owned_items) = if let Some(ref lg) = snapshot.live_game {
             (Some(lg.champion_id), lg.mode, None, lg.current_items.clone())
@@ -556,15 +665,16 @@ impl AppCore {
         };
 
         let map_aug = |r: AugmentRecommendation| -> OverlayAugmentEntry {
-            let name = catalog
-                .augments
-                .iter()
-                .find(|a| a.id == r.augment_id)
+            let aug_info = catalog.augments.iter().find(|a| a.id == r.augment_id);
+            let name = aug_info
                 .map(|a| a.name.clone())
                 .unwrap_or_else(|| format!("Augment #{}", r.augment_id.0));
+            let aliases = aug_info.map(|a| a.aliases.clone()).unwrap_or_default();
+            let build_direction = aug_info.and_then(|a| infer_build_direction(&a.name, &a.description));
             OverlayAugmentEntry {
                 id: r.augment_id,
                 name,
+                aliases,
                 rarity: r.rarity,
                 tier: r.tier,
                 win_rate: r.win_rate,
@@ -572,7 +682,10 @@ impl AppCore {
                 rarity_rank: r.rarity_rank,
                 rarity_total: r.rarity_total,
                 games: r.games,
+                low_sample: r.games > 0 && r.games < 300,
                 verdict: r.verdict,
+                build_direction,
+                combo_with: Vec::new(),
                 synergy_note: r.synergy_note,
                 detected_now: detected_augments.contains(&r.augment_id),
             }
@@ -589,6 +702,10 @@ impl AppCore {
                 augments: global_augs.into_iter().take(40).map(map_aug).collect(),
                 champ_select_allies,
                 champ_select_bench,
+                team_damage_profile,
+                comp_warnings,
+                selected_augments: Vec::new(),
+                adaptive_build_augment: None,
             };
         };
 
@@ -626,18 +743,24 @@ impl AppCore {
                     })
                     .collect();
 
-                // Always include any currently detected augments + top 30 ranked augments
-                let mut augments: Vec<OverlayAugmentEntry> = Vec::new();
+                // Include all ranked augments for this champion so live OCR can match any card
+                let mut augments: Vec<OverlayAugmentEntry> = Vec::with_capacity(all_champ_augs.len());
                 for r in &all_champ_augs {
                     if detected_augments.contains(&r.augment_id) {
                         augments.push(map_aug(r.clone()));
                     }
                 }
-                for r in all_champ_augs.into_iter().take(30) {
+                for r in all_champ_augs {
                     if !augments.iter().any(|a| a.id == r.augment_id) {
                         augments.push(map_aug(r));
                     }
                 }
+
+                let adaptive_build_augment = augments
+                    .iter()
+                    .find(|a| a.detected_now && a.verdict == Some(diff_types::AugmentVerdict::BestPick))
+                    .or_else(|| augments.first())
+                    .map(|a| a.name.clone());
 
                 OverlayPayload {
                     snapshot,
@@ -648,6 +771,10 @@ impl AppCore {
                     augments,
                     champ_select_allies,
                     champ_select_bench,
+                    team_damage_profile,
+                    comp_warnings,
+                    selected_augments: Vec::new(),
+                    adaptive_build_augment,
                 }
             }
             Err(_) => OverlayPayload {
@@ -656,11 +783,40 @@ impl AppCore {
                 champion_win_rate: None,
                 skill_order: Vec::new(),
                 next_items: Vec::new(),
-                augments: all_champ_augs.into_iter().take(30).map(map_aug).collect(),
+                augments: all_champ_augs.into_iter().map(map_aug).collect(),
                 champ_select_allies,
                 champ_select_bench,
+                team_damage_profile,
+                comp_warnings,
+                selected_augments: Vec::new(),
+                adaptive_build_augment: None,
             },
         }
+    }
+}
+
+fn infer_build_direction(name: &str, desc: &str) -> Option<String> {
+    let text = format!("{name} {desc}").to_lowercase();
+    if text.contains("abilities can critically") || name.eq_ignore_ascii_case("jeweled gauntlet") {
+        Some("Crit AP Burst".into())
+    } else if text.contains("burn") || text.contains("damage over time") {
+        Some("DoT / Burn".into())
+    } else if text.contains("attack speed") || text.contains("on-hit") {
+        Some("On-Hit / AS".into())
+    } else if text.contains("critical strike") || text.contains("crit") {
+        Some("Crit Carry".into())
+    } else if text.contains("ability haste") || text.contains("cooldown") {
+        Some("AH / Spam".into())
+    } else if text.contains("max health") || text.contains("armor") || text.contains("size") {
+        Some("Tank / HP".into())
+    } else if text.contains("heal") || text.contains("shield") {
+        Some("Heal / Shield".into())
+    } else if text.contains("dash") || text.contains("blink") || text.contains("lethality") {
+        Some("Dive / Burst".into())
+    } else if text.contains("ability power") || text.contains("magic damage") {
+        Some("AP Poke".into())
+    } else {
+        None
     }
 }
 

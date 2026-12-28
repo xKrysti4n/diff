@@ -1,4 +1,5 @@
 /target
+/dist
 **/*.rs.bk
 *.pdb
 
@@ -25,3 +26,4 @@ meta-dataset.json
 Thumbs.db
 .vscode/
 .idea/
+.opencode/

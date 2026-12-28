@@ -13,13 +13,15 @@ use tracing::{info, warn};
 
 use crate::{app_data_dir, CoreError, StaticAssetStore};
 
-const CATALOG_VERSION: u32 = 2;
+const CATALOG_VERSION: u32 = 3;
 const FALLBACK_PATCH: &str = "15.24.1";
 const DDRAGON_BASE: &str = "https://ddragon.leagueoflegends.com";
 const CDRAGON_BASE: &str =
     "https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1";
 const CDRAGON_CHERRY_AUGMENTS_URL: &str =
     "https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/cherry-augments.json";
+const CDRAGON_CHERRY_AUGMENTS_PL_URL: &str =
+    "https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/pl_pl/v1/cherry-augments.json";
 const CDRAGON_RUNE_RECS_URL: &str =
     "https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/champion-rune-recommendations.json";
 const CDRAGON_PERKS_URL: &str =
@@ -293,13 +295,26 @@ impl DDragonAssetStore {
     }
 
     async fn fetch_cdragon_augments(&self) -> Result<Vec<AugmentInfo>, CoreError> {
-        let resp = self
-            .client
-            .get(CDRAGON_CHERRY_AUGMENTS_URL)
-            .send()
-            .await?
-            .error_for_status()?;
-        let parsed: Vec<CDragonCherryAugment> = resp.json().await?;
+        let (en_res, pl_res) = tokio::join!(
+            self.client.get(CDRAGON_CHERRY_AUGMENTS_URL).send(),
+            self.client.get(CDRAGON_CHERRY_AUGMENTS_PL_URL).send(),
+        );
+        let parsed: Vec<CDragonCherryAugment> = en_res?.error_for_status()?.json().await?;
+
+        let mut pl_names: HashMap<u32, String> = HashMap::new();
+        if let Ok(resp) = pl_res {
+            if let Ok(ok_resp) = resp.error_for_status() {
+                if let Ok(pl_list) = ok_resp.json::<Vec<CDragonCherryAugment>>().await {
+                    for item in pl_list {
+                        let trimmed = item.name_tra.trim();
+                        if !trimmed.is_empty() {
+                            pl_names.insert(item.id, trimmed.to_string());
+                        }
+                    }
+                }
+            }
+        }
+
         let augments = parsed
             .into_iter()
             .filter(|a| !a.name_tra.trim().is_empty())
@@ -320,9 +335,16 @@ impl DDragonAssetStore {
                 } else {
                     format!("https://raw.communitydragon.org/latest/game/{icon_path}")
                 };
+                let mut aliases = Vec::new();
+                if let Some(pl) = pl_names.get(&a.id) {
+                    if !pl.eq_ignore_ascii_case(&a.name_tra) {
+                        aliases.push(pl.clone());
+                    }
+                }
                 AugmentInfo {
                     id: AugmentId(a.id),
                     name: a.name_tra,
+                    aliases,
                     description: String::new(),
                     rarity,
                     icon_url,
@@ -818,6 +840,7 @@ pub fn fallback_augments() -> Vec<AugmentInfo> {
             description: "Your abilities can critically strike for 140% damage. Gain 25% Critical Strike Chance.".into(),
             rarity: AugmentRarity::Prismatic,
             icon_url: String::new(),
+            aliases: Vec::new(),
             tags: vec!["ap".into(), "burst".into(), "crit".into()],
         },
         AugmentInfo {
@@ -826,6 +849,7 @@ pub fn fallback_augments() -> Vec<AugmentInfo> {
             description: "Your attacks reduce your remaining ability cooldowns by 1.25 seconds.".into(),
             rarity: AugmentRarity::Prismatic,
             icon_url: String::new(),
+            aliases: Vec::new(),
             tags: vec!["on-hit".into(), "bruiser".into(), "haste".into()],
         },
         AugmentInfo {
@@ -834,6 +858,7 @@ pub fn fallback_augments() -> Vec<AugmentInfo> {
             description: "Your attacks grant 10 Move Speed, stacking infinitely. Gain Attack Speed equal to 10% of your Move Speed.".into(),
             rarity: AugmentRarity::Prismatic,
             icon_url: String::new(),
+            aliases: Vec::new(),
             tags: vec!["adc".into(), "attack-speed".into(), "mobility".into()],
         },
         AugmentInfo {
@@ -842,6 +867,7 @@ pub fn fallback_augments() -> Vec<AugmentInfo> {
             description: "Become large, gaining 35% Health and 15% Adaptive Force.".into(),
             rarity: AugmentRarity::Prismatic,
             icon_url: String::new(),
+            aliases: Vec::new(),
             tags: vec!["tank".into(), "bruiser".into(), "scaling".into()],
         },
         AugmentInfo {
@@ -850,6 +876,7 @@ pub fn fallback_augments() -> Vec<AugmentInfo> {
             description: "Gain Ability Haste equal to 30% of your Ability Power.".into(),
             rarity: AugmentRarity::Prismatic,
             icon_url: String::new(),
+            aliases: Vec::new(),
             tags: vec!["ap".into(), "haste".into(), "mage".into()],
         },
         AugmentInfo {
@@ -858,6 +885,7 @@ pub fn fallback_augments() -> Vec<AugmentInfo> {
             description: "Replace a summoner spell with Blade Waltz: become untargetable and dash to enemies 8 times dealing physical damage.".into(),
             rarity: AugmentRarity::Prismatic,
             icon_url: String::new(),
+            aliases: Vec::new(),
             tags: vec!["assassin".into(), "bruiser".into(), "on-hit".into()],
         },
         // Gold
@@ -867,6 +895,7 @@ pub fn fallback_augments() -> Vec<AugmentInfo> {
             description: "Gain 60 Ability Haste.".into(),
             rarity: AugmentRarity::Gold,
             icon_url: String::new(),
+            aliases: Vec::new(),
             tags: vec!["haste".into(), "mage".into(), "support".into()],
         },
         AugmentInfo {
@@ -875,6 +904,7 @@ pub fn fallback_augments() -> Vec<AugmentInfo> {
             description: "Gain 75 Attack Range (50 for ranged champions).".into(),
             rarity: AugmentRarity::Gold,
             icon_url: String::new(),
+            aliases: Vec::new(),
             tags: vec!["adc".into(), "range".into()],
         },
         AugmentInfo {
@@ -883,6 +913,7 @@ pub fn fallback_augments() -> Vec<AugmentInfo> {
             description: "Using an ability restores 5–60 (+1% max Health) Health.".into(),
             rarity: AugmentRarity::Gold,
             icon_url: String::new(),
+            aliases: Vec::new(),
             tags: vec!["sustain".into(), "bruiser".into(), "spam".into()],
         },
         AugmentInfo {
@@ -891,6 +922,7 @@ pub fn fallback_augments() -> Vec<AugmentInfo> {
             description: "Permanently gain 1 Ability Power when you hit enemies with abilities.".into(),
             rarity: AugmentRarity::Gold,
             icon_url: String::new(),
+            aliases: Vec::new(),
             tags: vec!["ap".into(), "scaling".into(), "poke".into()],
         },
         AugmentInfo {
@@ -899,6 +931,7 @@ pub fn fallback_augments() -> Vec<AugmentInfo> {
             description: "Gain 800% base Health Regeneration, increased to 1600% while below 25% Health.".into(),
             rarity: AugmentRarity::Gold,
             icon_url: String::new(),
+            aliases: Vec::new(),
             tags: vec!["tank".into(), "sustain".into()],
         },
         AugmentInfo {
@@ -907,6 +940,7 @@ pub fn fallback_augments() -> Vec<AugmentInfo> {
             description: "Deal 15% more damage to enemies below 50% Health. Reset basic abilities on takedown.".into(),
             rarity: AugmentRarity::Gold,
             icon_url: String::new(),
+            aliases: Vec::new(),
             tags: vec!["assassin".into(), "burst".into(), "reset".into()],
         },
         // Silver
@@ -916,6 +950,7 @@ pub fn fallback_augments() -> Vec<AugmentInfo> {
             description: "Gain 60% Attack Speed.".into(),
             rarity: AugmentRarity::Silver,
             icon_url: String::new(),
+            aliases: Vec::new(),
             tags: vec!["adc".into(), "attack-speed".into()],
         },
         AugmentInfo {
@@ -924,6 +959,7 @@ pub fn fallback_augments() -> Vec<AugmentInfo> {
             description: "Gain 70 Ability Power.".into(),
             rarity: AugmentRarity::Silver,
             icon_url: String::new(),
+            aliases: Vec::new(),
             tags: vec!["ap".into(), "mage".into()],
         },
         AugmentInfo {
@@ -932,6 +968,7 @@ pub fn fallback_augments() -> Vec<AugmentInfo> {
             description: "Increase your Attack Damage by 15%.".into(),
             rarity: AugmentRarity::Silver,
             icon_url: String::new(),
+            aliases: Vec::new(),
             tags: vec!["ad".into(), "bruiser".into(), "assassin".into()],
         },
         AugmentInfo {
@@ -940,6 +977,7 @@ pub fn fallback_augments() -> Vec<AugmentInfo> {
             description: "Increase max Health by half of your Mana.".into(),
             rarity: AugmentRarity::Silver,
             icon_url: String::new(),
+            aliases: Vec::new(),
             tags: vec!["mana".into(), "tank".into(), "mage".into()],
         },
         AugmentInfo {
@@ -948,6 +986,7 @@ pub fn fallback_augments() -> Vec<AugmentInfo> {
             description: "Gain the Ocean Dragon Soul, healing and restoring Mana on champion damage.".into(),
             rarity: AugmentRarity::Silver,
             icon_url: String::new(),
+            aliases: Vec::new(),
             tags: vec!["sustain".into(), "teamfight".into()],
         },
         AugmentInfo {
@@ -956,6 +995,7 @@ pub fn fallback_augments() -> Vec<AugmentInfo> {
             description: "After dashing, blinking, or exiting stealth, gain 300 Move Speed for 2 seconds.".into(),
             rarity: AugmentRarity::Silver,
             icon_url: String::new(),
+            aliases: Vec::new(),
             tags: vec!["mobility".into(), "assassin".into()],
         },
     ]

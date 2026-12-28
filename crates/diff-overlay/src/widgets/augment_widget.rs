@@ -12,6 +12,9 @@ impl OverlayWidget for AugmentWidget {
     }
 
     fn ui(&mut self, ctx: &egui::Context, state: &mut OverlayState) {
+        if !state.show_full_hud() {
+            return;
+        }
         egui::Window::new("ARAM Mayhem Augments")
             .default_pos([16.0, 345.0])
             .default_width(316.0)

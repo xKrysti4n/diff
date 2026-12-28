@@ -7,11 +7,14 @@ members = [
     "crates/diff-league",
     "crates/diff-overlay",
     "crates/diff-server",
+    "crates/diff-graphics",
+    "crates/diff-ui",
     "apps/diff-app/src-tauri",
+    "apps/diff-desktop",
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 license = "MIT"
 authors = ["diff contributors"]
@@ -22,6 +25,8 @@ diff-types = { path = "crates/diff-types" }
 diff-ipc = { path = "crates/diff-ipc" }
 diff-core = { path = "crates/diff-core" }
 diff-league = { path = "crates/diff-league" }
+diff-graphics = { path = "crates/diff-graphics" }
+diff-ui = { path = "crates/diff-ui" }
 
 # Serialization & Type Export
 serde = { version = "1", features = ["derive"] }

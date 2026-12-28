@@ -19,9 +19,11 @@ pub struct ConfigStore {
 
 impl ConfigStore {
     pub fn new() -> Self {
-        Self {
-            path: app_data_dir().join("config.json"),
-        }
+        Self::with_path(app_data_dir().join("config.json"))
+    }
+
+    pub fn with_path(path: PathBuf) -> Self {
+        Self { path }
     }
 
     pub fn load(&self) -> UserConfig {

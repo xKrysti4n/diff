@@ -1,0 +1,34 @@
+[package]
+name = "diff-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+async-trait.workspace = true
+diff-core.workspace = true
+diff-graphics.workspace = true
+diff-ipc.workspace = true
+diff-league.workspace = true
+diff-types.workspace = true
+diff-ui.workspace = true
+directories.workspace = true
+gpui = "=0.3.0"
+gpui-base = { version = "1.1.0", default-features = false, features = ["gpui-pre"] }
+gpui-component = { version = "1.1.0", default-features = false, features = ["gpui-pre"] }
+gpui_platform_windows = "=0.3.0"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+smallvec = "1"
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+gpui = { version = "=0.3.0", features = ["test-support"] }
+gpui-base = { version = "1.1.0", default-features = false, features = ["gpui-pre", "test-support"] }
+gpui-component = { version = "1.1.0", default-features = false, features = ["gpui-pre", "test-support"] }

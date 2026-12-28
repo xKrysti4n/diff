@@ -11,6 +11,9 @@ impl OverlayWidget for StatusBarWidget {
     }
 
     fn ui(&mut self, ctx: &egui::Context, state: &mut OverlayState) {
+        if !state.show_full_hud() {
+            return;
+        }
         egui::Window::new("diff_status_pill")
             .title_bar(false)
             .resizable(false)
@@ -42,7 +45,7 @@ impl OverlayWidget for StatusBarWidget {
                     ui.separator();
 
                     ui.label(
-                        RichText::new("Hold TAB Show · Ctrl+Shift+D Pin · L Lock · A Augments")
+                        RichText::new("TAB Show · Ctrl+Shift+D Pin · L Lock · A Augments · P Card Pos")
                             .size(10.5)
                             .color(theme::TEXT_MUTED),
                     );

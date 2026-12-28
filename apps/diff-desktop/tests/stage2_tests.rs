@@ -1,0 +1,355 @@
+//! Stage 2 automated verification suite covering:
+//! - 2.1 Champion (builds, runes, skill priority, matchups, 2|3|4|5 item matrix, Runeterra Bayer 4x4 dithering, LCU import)
+//! - 2.2 Draft (DraftEngine analysis, pick/ban candidates, fixture replay, mock lifecycle ChampSelect -> InGame -> Disconnected)
+//! - 2.3 Augments (search, champion & rarity filters, ARAM Mayhem detected roll, disconnect state clearing)
+//! - 2.4 Settings (config persistence across restarts, cache & LCU status)
+//! - 2.5 Global elements (Command Palette modes & fuzzy ordering, NavHistory back/forward)
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use diff_desktop::data::{
+    CatalogIndex, DesktopBackend, LocalCoreDataService, TierListDataService, TierListModel,
+    ViewStyle,
+};
+use diff_desktop::models::{
+    AppTab, AugmentsModel, DraftPickerTarget, MatchupSort, NavHistory, PaletteItem, PaletteMode,
+    build_draft_candidates, build_item_sets_for_size, build_palette_items, compute_skill_priority,
+    create_sample_draft, filter_and_sort_matchups,
+};
+use diff_desktop::regions::{
+    RuneterraRegion, champion_region_profile, dither_hero_splash_bgra, render_region_valley_bgra,
+};
+use diff_types::{
+    AppEvent, AppPhase, AugmentId, AugmentRarity, ChampionId, GameMode, ItemId, MockScenario,
+    RankTier, Role, SkillKey, TierListFilter,
+};
+
+async fn make_local_backend_and_catalog() -> (Arc<LocalCoreDataService>, CatalogIndex) {
+    let backend = Arc::new(LocalCoreDataService::for_testing());
+    backend
+        .initialize_catalog(false)
+        .await
+        .expect("catalog init");
+    let raw = backend.get_catalog().await.expect("get_catalog");
+    let catalog = CatalogIndex::from_static(&raw);
+    (backend, catalog)
+}
+
+#[tokio::test]
+async fn stage2_1_champion_open_from_tierlist_and_return() {
+    let (backend, catalog) = make_local_backend_and_catalog().await;
+    let mut tl = TierListModel::default();
+    let (seq, filter) = tl.begin_request();
+    let entries = backend.get_tier_list(filter).await.expect("tier list");
+    assert!(tl.apply_response(seq, Ok(entries), &catalog));
+    assert!(!tl.rows.is_empty());
+
+    // Open champion from Board mode and verify exact (champion_id, role, mode)
+    let first = tl.rows[0].entry.clone();
+    let evt = tl.select_champion(first.champion_id, first.role);
+    assert_eq!(evt.champion_id, first.champion_id);
+    assert_eq!(evt.role, first.role);
+    assert_eq!(evt.mode, GameMode::RankedSolo);
+
+    // Navigate Tier List -> Champion -> Back to Tier List
+    let mut nav = NavHistory::default();
+    assert_eq!(nav.current().tab, AppTab::TierList);
+    nav.navigate(AppTab::Champion, Some(evt.champion_id), Some(evt.role));
+    assert_eq!(nav.current().tab, AppTab::Champion);
+    assert_eq!(nav.current().champion_id, evt.champion_id);
+    assert_eq!(nav.current().role, evt.role);
+    assert!(nav.back());
+    assert_eq!(nav.current().tab, AppTab::TierList);
+    assert!(nav.forward());
+    assert_eq!(nav.current().tab, AppTab::Champion);
+
+    // Open from Table mode as well
+    tl.set_view_style(ViewStyle::Table, &catalog);
+    let table_first = tl.select_first_result().expect("first table result");
+    assert_eq!(table_first.mode, GameMode::RankedSolo);
+
+    // Fetch full build & run mock LCU rune/spell import
+    let build = backend
+        .get_champion_build(evt.champion_id, evt.mode, evt.role)
+        .await
+        .expect("champion build");
+    assert_eq!(build.champion_id, evt.champion_id);
+    assert!(!build.runes.selected_perk_ids.is_empty());
+
+    let skill_prio = compute_skill_priority(&build.skill_order);
+    assert_ne!(skill_prio[0], skill_prio[1]);
+    assert_ne!(skill_prio[1], skill_prio[2]);
+    assert!(!skill_prio.contains(&SkillKey::R));
+
+    // Item matrix sizes 2, 3, 4, 5
+    for sz in [2usize, 3, 4, 5] {
+        let sets = build_item_sets_for_size(&build, sz);
+        // Either exact or synthesized sets must not panic and stay bounded
+        assert!(sets.len() <= 8);
+    }
+
+    // Matchup filtering & sorting
+    let strong = filter_and_sort_matchups(&build.matchups, &catalog, "", MatchupSort::Strong);
+    let weak = filter_and_sort_matchups(&build.matchups, &catalog, "", MatchupSort::Weak);
+    if strong.len() >= 2 {
+        assert!(strong[0].delta >= strong[1].delta);
+        assert!(weak[0].delta <= weak[1].delta);
+    }
+
+    // Mock LCU rune + spell import succeeds
+    let rune_msg = backend
+        .import_champion_runes(evt.champion_id, evt.mode, evt.role)
+        .await
+        .expect("mock rune import");
+    assert!(!rune_msg.is_empty());
+
+    let spell_msg = backend
+        .import_champion_spells(evt.champion_id, evt.mode, evt.role)
+        .await
+        .expect("mock spell import");
+    assert!(!spell_msg.is_empty());
+}
+
+#[test]
+fn stage2_1_runeterra_regions_and_bayer_dithering() {
+    // Region resolution covers explicit champion keys and tag fallbacks
+    let ahri = champion_region_profile(Some("Ahri"), &["Mage".into()]);
+    assert_eq!(ahri.region, RuneterraRegion::Ionia);
+    let darius = champion_region_profile(Some("Darius"), &["Fighter".into()]);
+    assert_eq!(darius.region, RuneterraRegion::Noxus);
+    let jinx = champion_region_profile(Some("Jinx"), &["Marksman".into()]);
+    assert_eq!(jinx.region, RuneterraRegion::Zaun);
+    let unknown = champion_region_profile(Some("UnknownChamp"), &["Tank".into()]);
+    assert_eq!(unknown.region, RuneterraRegion::Freljord);
+
+    // Bayer 4x4 splash dithering outputs 760x220 BGRA RgbaImage with dark left fade
+    let src_img = image::RgbaImage::from_fn(256, 128, |_, _| image::Rgba([200, 140, 180, 255]));
+    let dithered = dither_hero_splash_bgra(&src_img, ahri.region, ahri.cross, Some("Ahri"));
+    assert_eq!(dithered.dimensions(), (760, 220));
+    // Leftmost column is masked down to near-zero alpha; right-center retains visible signal
+    let left_alpha = dithered.get_pixel(2, 110).0[3];
+    let right_alpha = dithered.get_pixel(520, 110).0[3];
+    assert!(right_alpha > left_alpha);
+
+    // Regional widescreen valley renders exact 336x1080 BGRA image
+    let valley = render_region_valley_bgra(RuneterraRegion::Ionia, false);
+    assert_eq!(valley.dimensions(), (336, 1080));
+    assert!(valley.pixels().any(|px| px.0[3] > 0));
+}
+
+#[tokio::test]
+async fn stage2_2_draft_engine_fixtures_and_mock_lifecycle() {
+    let (backend, catalog) = make_local_backend_and_catalog().await;
+
+    // 1. Sample draft -> DraftEngine analysis
+    let sample = create_sample_draft(&catalog);
+    let analyzed = backend
+        .analyze_draft(sample.clone(), Some(Role::Mid))
+        .await
+        .expect("analyze_draft");
+    assert!(analyzed.win_probability.is_some());
+    assert!(analyzed.ally_damage.is_some());
+
+    // 2. Pick/Ban candidates exclude already picked & banned champions
+    let tier_entries = backend
+        .get_tier_list(TierListFilter {
+            mode: GameMode::RankedSolo,
+            role: Some(Role::Mid),
+            rank: RankTier::EmeraldPlus,
+            search: None,
+        })
+        .await
+        .expect("draft tier list");
+
+    let picks = build_draft_candidates(&analyzed, &tier_entries, &[], &catalog, "", false);
+    let bans = build_draft_candidates(&analyzed, &tier_entries, &[], &catalog, "", true);
+    assert!(!picks.is_empty());
+    assert!(!bans.is_empty());
+
+    let taken: std::collections::HashSet<ChampionId> = analyzed
+        .allies
+        .iter()
+        .chain(analyzed.enemies.iter())
+        .filter_map(|s| s.champion_id)
+        .chain(analyzed.ally_bans.iter().copied())
+        .chain(analyzed.enemy_bans.iter().copied())
+        .collect();
+    assert!(picks.iter().all(|c| !taken.contains(&c.champion_id)));
+    assert!(bans.iter().all(|c| !taken.contains(&c.champion_id)));
+
+    // 3. Replay built-in fixtures
+    let fixtures = backend.list_fixtures().await.expect("list_fixtures");
+    assert!(!fixtures.is_empty());
+    let replayed = backend
+        .replay_fixture(fixtures[0].id.clone())
+        .await
+        .expect("replay_fixture");
+    assert_ne!(replayed.phase, AppPhase::Disconnected);
+
+    // 4. Mock scenario lifecycle: ChampSelect -> InGame -> Disconnected
+    let mut rx = backend.subscribe_events().await.expect("subscribe_events");
+
+    let snap_cs = backend
+        .apply_mock_scenario(MockScenario::RankedChampSelect)
+        .await
+        .expect("ranked champ select");
+    assert_eq!(snap_cs.phase, AppPhase::ChampSelect);
+    assert!(snap_cs.draft.is_some());
+
+    let snap_ig = backend
+        .apply_mock_scenario(MockScenario::AramMayhemInGame)
+        .await
+        .expect("aram mayhem in-game");
+    assert_eq!(snap_ig.phase, AppPhase::InGame);
+    assert!(snap_ig.live_game.is_some());
+
+    // Verify AugmentOptionsDetected was broadcast on EventBus
+    let mut saw_augments = false;
+    while let Ok(evt) = rx.try_recv() {
+        if let AppEvent::AugmentOptionsDetected { options } = evt {
+            if !options.is_empty() {
+                saw_augments = true;
+            }
+        }
+    }
+    assert!(saw_augments, "Expected AugmentOptionsDetected during AramMayhemInGame");
+
+    let snap_off = backend
+        .apply_mock_scenario(MockScenario::Disconnected)
+        .await
+        .expect("disconnect");
+    assert_eq!(snap_off.phase, AppPhase::Disconnected);
+    assert!(snap_off.draft.is_none());
+    assert!(snap_off.live_game.is_none());
+}
+
+#[tokio::test]
+async fn stage2_3_augments_search_detected_roll_and_disconnect_clear() {
+    let (backend, catalog) = make_local_backend_and_catalog().await;
+
+    let recs = backend
+        .get_augment_tier_list(Some(ChampionId(222)))
+        .await
+        .expect("augment tier list");
+    assert!(!recs.is_empty());
+
+    let mut model = AugmentsModel::default();
+    model.champion_filter = Some(ChampionId(222));
+    model.recs = recs.clone();
+
+    // Rarity filter
+    model.rarity = Some(AugmentRarity::Prismatic);
+    let prism = model.filtered_recs(&catalog);
+    assert!(prism.iter().all(|r| r.rarity == AugmentRarity::Prismatic));
+
+    // Search filter
+    model.rarity = None;
+    let sample_name = catalog
+        .augments
+        .get(&recs[0].augment_id)
+        .map(|a| a.name.clone())
+        .unwrap_or_default();
+    if sample_name.len() >= 4 {
+        model.search = sample_name[..4].to_string();
+        let searched = model.filtered_recs(&catalog);
+        assert!(searched.iter().any(|r| r.augment_id == recs[0].augment_id));
+    }
+    model.search.clear();
+
+    // Detected ARAM Mayhem roll (3 cards with best pick flagged)
+    let detected: Vec<AugmentId> = recs.iter().take(3).map(|r| r.augment_id).collect();
+    model.detected_options = detected.clone();
+    let cards = model.detected_cards();
+    assert_eq!(cards.len(), detected.len());
+    assert!(cards.iter().any(|(_, is_best)| *is_best));
+
+    // Disconnect clears detected roll state
+    model.clear_detected_on_disconnect();
+    assert!(model.detected_options.is_empty());
+    assert!(model.detected_cards().is_empty());
+}
+
+#[tokio::test]
+async fn stage2_4_settings_config_persistence_and_status() {
+    // 1. Isolated ConfigStore round-trip persistence across reload (no mutation of user's real config)
+    let temp_dir = std::env::temp_dir().join(format!(
+        "diff-stage2-cfg-test-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    let cfg_path = temp_dir.join("config.json");
+
+    let store1 = diff_core::ConfigStore::with_path(cfg_path.clone());
+    let mut cfg = store1.load();
+    cfg.auto_import_runes = false;
+    cfg.preferred_mode = GameMode::AramMayhem;
+    cfg.favorite_champions = vec![ChampionId(103), ChampionId(222)];
+    cfg.meta_server_url = Some("http://127.0.0.1:3080".into());
+    store1.save(&cfg).expect("save config");
+
+    // Simulate process restart with a brand new ConfigStore instance
+    let store2 = diff_core::ConfigStore::with_path(cfg_path);
+    let reloaded = store2.load();
+    assert!(!reloaded.auto_import_runes);
+    assert_eq!(reloaded.preferred_mode, GameMode::AramMayhem);
+    assert_eq!(
+        reloaded.favorite_champions,
+        vec![ChampionId(103), ChampionId(222)]
+    );
+    assert_eq!(
+        reloaded.meta_server_url.as_deref(),
+        Some("http://127.0.0.1:3080")
+    );
+    let _ = std::fs::remove_dir_all(&temp_dir);
+
+    // 2. Cache & LCU status endpoints
+    let (backend, _) = make_local_backend_and_catalog().await;
+    let cache = backend.get_cache_status().await.expect("cache status");
+    assert!(cache.champions_count > 100);
+    let lcu = backend.get_lcu_status().await.expect("lcu status");
+    assert!(matches!(
+        lcu.phase,
+        AppPhase::Disconnected | AppPhase::Lobby | AppPhase::ChampSelect | AppPhase::InGame
+    ));
+}
+
+#[tokio::test]
+async fn stage2_5_command_palette_and_shortcuts_model() {
+    let (_, catalog) = make_local_backend_and_catalog().await;
+    let pinned = vec![ChampionId(103)]; // Ahri
+
+    // Empty query in Find mode surfaces pinned champions first
+    let default_items = build_palette_items(&catalog, PaletteMode::Find, &pinned, "");
+    assert!(!default_items.is_empty());
+    assert_eq!(default_items[0], PaletteItem::Champion(ChampionId(103)));
+
+    // Query matching page name returns Page item before Champions
+    let page_items = build_palette_items(&catalog, PaletteMode::Find, &pinned, "draft");
+    assert!(matches!(
+        page_items.first(),
+        Some(PaletteItem::Page(AppTab::Draft, "Draft"))
+    ));
+
+    // Pin & DraftPick modes only return Champion items (never Page items)
+    let draft_items = build_palette_items(
+        &catalog,
+        PaletteMode::DraftPick(DraftPickerTarget::AllySlot(2)),
+        &pinned,
+        "ahri",
+    );
+    assert!(draft_items
+        .iter()
+        .all(|it| matches!(it, PaletteItem::Champion(_))));
+    assert!(draft_items.contains(&PaletteItem::Champion(ChampionId(103))));
+
+    // Ensure no duplicate champion IDs in palette results
+    let mut seen: HashMap<ChampionId, usize> = HashMap::new();
+    for it in &default_items {
+        if let PaletteItem::Champion(id) = it {
+            *seen.entry(*id).or_default() += 1;
+        }
+    }
+    assert!(seen.values().all(|&cnt| cnt == 1));
+    let _ = ItemId(0);
+}

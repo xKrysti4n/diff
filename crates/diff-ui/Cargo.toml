@@ -1,0 +1,15 @@
+[package]
+name = "diff-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+diff-graphics.workspace = true
+diff-types.workspace = true
+gpui = "=0.3.0"
+gpui-component = { version = "1.1.0", default-features = false, features = ["gpui-pre"] }
+gpui-kit-assets = { version = "1.1.0", default-features = false, features = ["gpui-pre", "bundled"] }
+tokio.workspace = true
+tracing.workspace = true

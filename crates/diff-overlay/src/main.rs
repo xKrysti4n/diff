@@ -2,13 +2,14 @@
 
 mod ipc_client;
 mod state;
+mod vision;
 mod widgets;
 mod win32;
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
-use diff_types::OverlayCommand;
+use diff_types::{AppPhase, OverlayCommand, OverlaySelectedAugment};
 use egui_wgpu::wgpu::{self, CompositeAlphaMode};
 use egui_wgpu::{Renderer, RendererOptions, ScreenDescriptor};
 use egui_winit::egui;
@@ -21,7 +22,8 @@ use egui_winit::winit::platform::windows::WindowAttributesExtWindows;
 use egui_winit::winit::window::{Window, WindowAttributes, WindowId, WindowLevel};
 use tracing::info;
 
-use crate::state::{OverlayEvent, OverlayState};
+use crate::state::{AugmentBannerPlacement, OverlayEvent, OverlayState};
+use crate::vision::{normalize_name, AugmentCandidate, SharedVisionContext, VisionContext};
 use crate::widgets::augment_cards_widget::AugmentCardsWidget;
 use crate::widgets::augment_widget::AugmentWidget;
 use crate::widgets::build_widget::BuildWidget;
@@ -132,11 +134,15 @@ impl GpuState {
         }
     }
 
-    fn render(&mut self, state: &mut OverlayState, widgets: &mut [Box<dyn OverlayWidget>]) {
+    fn render(
+        &mut self,
+        state: &mut OverlayState,
+        widgets: &mut [Box<dyn OverlayWidget>],
+    ) -> Option<std::time::Duration> {
         let frame = match self.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(t)
             | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
-            _ => return,
+            _ => return None,
         };
         let view = frame
             .texture
@@ -169,7 +175,7 @@ impl GpuState {
             }
             self.queue.submit(Some(encoder.finish()));
             self.queue.present(frame);
-            return;
+            return None;
         }
 
         let raw_input = self.egui_state.take_egui_input(&self.window);
@@ -243,27 +249,70 @@ impl GpuState {
             self.egui_renderer.free_texture(id);
         }
         full_output.textures_delta.clear();
+
+        full_output
+            .viewport_output
+            .values()
+            .map(|v| v.repaint_delay)
+            .min()
+            .filter(|d| *d < std::time::Duration::from_secs(5))
     }
 }
 
 struct OverlayApp {
     gpu: Option<GpuState>,
     state: OverlayState,
+    vision_ctx: SharedVisionContext,
     widgets: Vec<Box<dyn OverlayWidget>>,
+    next_repaint: Option<std::time::Instant>,
 }
 
 impl OverlayApp {
-    fn new() -> Self {
+    fn new(vision_ctx: SharedVisionContext) -> Self {
         Self {
             gpu: None,
             state: OverlayState::default(),
+            vision_ctx,
+            next_repaint: None,
             widgets: vec![
                 Box::new(StatusBarWidget),
                 Box::new(BuildWidget),
                 Box::new(AugmentWidget),
-                Box::new(AugmentCardsWidget),
-                Box::new(ChampSelectWidget),
+                Box::new(AugmentCardsWidget::default()),
+                Box::new(ChampSelectWidget::default()),
             ],
+        }
+    }
+
+    fn sync_vision_context(&self) {
+        if let Ok(mut guard) = self.vision_ctx.lock() {
+            guard.phase = self.state.payload.snapshot.phase;
+            guard.mode = self
+                .state
+                .payload
+                .snapshot
+                .live_game
+                .as_ref()
+                .map(|g| g.mode)
+                .or_else(|| self.state.payload.snapshot.draft.as_ref().map(|d| d.mode));
+            guard.mock_mode = self.state.payload.snapshot.mock_mode;
+            guard.game_bounds = self.state.league_game_bounds;
+            guard.candidates = self
+                .state
+                .payload
+                .augments
+                .iter()
+                .flat_map(|a| {
+                    std::iter::once(AugmentCandidate {
+                        id: a.id,
+                        norm_name: normalize_name(&a.name),
+                    })
+                    .chain(a.aliases.iter().map(move |alias| AugmentCandidate {
+                        id: a.id,
+                        norm_name: normalize_name(alias),
+                    }))
+                })
+                .collect();
         }
     }
 
@@ -349,16 +398,80 @@ impl ApplicationHandler<OverlayEvent> for OverlayApp {
                 self.state.focus_augment_search = true;
                 self.sync_click_through();
             }
+            OverlayEvent::HotkeyTogglePlacement => {
+                self.state.banner_placement = match self.state.banner_placement {
+                    AugmentBannerPlacement::OnCard => AugmentBannerPlacement::AboveCard,
+                    AugmentBannerPlacement::AboveCard => AugmentBannerPlacement::OnCard,
+                };
+                if self.state.is_visible() {
+                    self.request_redraw();
+                }
+            }
+            OverlayEvent::ClientWindowUpdated {
+                league_client,
+                league_game,
+            } => {
+                let was_visible = self.state.is_visible();
+                self.state.league_client_bounds = league_client;
+                self.state.league_game_bounds = league_game;
+                self.sync_vision_context();
+                if was_visible || self.state.is_visible() {
+                    self.request_redraw();
+                }
+            }
+            OverlayEvent::LiveAugmentsDetected { slots } => {
+                self.state.live_detected_slots = slots;
+                self.request_redraw();
+            }
+            OverlayEvent::LiveAugmentsCleared { picked_slot } => {
+                if let Some(slot_idx) = picked_slot {
+                    if let Some(aug_id) = self.state.live_detected_slots[slot_idx] {
+                        if self.state.picked_augments.len() < 4
+                            && !self.state.picked_augments.iter().any(|a| a.id == aug_id)
+                        {
+                            if let Some(entry) =
+                                self.state.payload.augments.iter().find(|a| a.id == aug_id)
+                            {
+                                self.state.picked_augments.push(OverlaySelectedAugment {
+                                    id: entry.id,
+                                    name: entry.name.clone(),
+                                    rarity: entry.rarity,
+                                });
+                            }
+                        }
+                    }
+                }
+                self.state.live_detected_slots = [None, None, None];
+                self.request_redraw();
+            }
             OverlayEvent::Command(cmd) => match cmd {
                 OverlayCommand::SyncState(snap) => {
+                    let was_visible = self.state.is_visible();
+                    if matches!(snap.phase, AppPhase::Disconnected | AppPhase::ChampSelect) {
+                        self.state.picked_augments.clear();
+                        self.state.live_detected_slots = [None, None, None];
+                    }
                     self.state.payload.snapshot = snap;
-                    if self.state.is_visible() {
+                    self.sync_vision_context();
+                    if was_visible || self.state.is_visible() {
                         self.request_redraw();
                     }
                 }
                 OverlayCommand::SyncPayload(payload) => {
+                    let was_visible = self.state.is_visible();
+                    if matches!(
+                        payload.snapshot.phase,
+                        AppPhase::Disconnected | AppPhase::ChampSelect
+                    ) {
+                        self.state.picked_augments.clear();
+                        self.state.live_detected_slots = [None, None, None];
+                    }
+                    if payload.snapshot.phase != AppPhase::ChampSelect {
+                        self.state.selected_bench_idx = None;
+                    }
                     self.state.payload = payload;
-                    if self.state.is_visible() {
+                    self.sync_vision_context();
+                    if was_visible || self.state.is_visible() {
                         self.request_redraw();
                     }
                 }
@@ -405,9 +518,27 @@ impl ApplicationHandler<OverlayEvent> for OverlayApp {
                 gpu.window.request_redraw();
             }
             WindowEvent::RedrawRequested => {
-                gpu.render(&mut self.state, &mut self.widgets);
+                if let Some(delay) = gpu.render(&mut self.state, &mut self.widgets) {
+                    let deadline = std::time::Instant::now() + delay;
+                    self.next_repaint = Some(deadline);
+                    event_loop.set_control_flow(ControlFlow::WaitUntil(deadline));
+                } else {
+                    self.next_repaint = None;
+                    event_loop.set_control_flow(ControlFlow::Wait);
+                }
             }
             _ => {}
+        }
+    }
+
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if let Some(deadline) = self.next_repaint {
+            if std::time::Instant::now() >= deadline {
+                self.next_repaint = None;
+                self.request_redraw();
+            } else {
+                event_loop.set_control_flow(ControlFlow::WaitUntil(deadline));
+            }
         }
     }
 }
@@ -424,10 +555,13 @@ fn main() -> Result<()> {
     event_loop.set_control_flow(ControlFlow::Wait);
 
     let proxy = event_loop.create_proxy();
+    let vision_ctx: SharedVisionContext = Arc::new(Mutex::new(VisionContext::default()));
     win32::spawn_global_hotkeys(proxy.clone());
+    win32::spawn_window_tracker(proxy.clone());
+    vision::spawn_augment_scanner(vision_ctx.clone(), proxy.clone());
     ipc_client::spawn_ipc_listener(proxy);
 
-    let mut app = OverlayApp::new();
+    let mut app = OverlayApp::new(vision_ctx);
     event_loop.run_app(&mut app)?;
     Ok(())
 }
