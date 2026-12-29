@@ -3,6 +3,8 @@ use std::path::{Path, PathBuf};
 use tokio::io::AsyncWriteExt;
 use tracing::info;
 
+pub const GITHUB_RELEASES_LATEST_URL: &str =
+    "https://github.com/xKrysti4n/diff/releases/latest";
 pub const GITHUB_LATEST_RELEASE_API: &str =
     "https://api.github.com/repos/xKrysti4n/diff/releases/latest";
 
@@ -47,12 +49,105 @@ pub fn is_installed_deployment() -> bool {
         .unwrap_or(false)
 }
 
+fn extract_tag_from_release_url(url: &str) -> Option<String> {
+    let (_, after) = url.split_once("/releases/tag/")?;
+    let tag = after.split(['?', '#', '/']).next()?.trim();
+    if tag.is_empty() {
+        None
+    } else {
+        Some(tag.to_string())
+    }
+}
+
+/// Primary rate-limit-free check via `github.com/.../releases/latest` redirect.
+/// Never hits `api.github.com` (which rate-limits unauthenticated IPs to 60 req/hr with HTTP 403).
+async fn check_latest_via_redirect(client: &reqwest::Client) -> Result<Option<ReleaseInfo>, String> {
+    let no_redirect_client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(10))
+        .redirect(reqwest::redirect::Policy::none())
+        .user_agent(format!("diff-desktop/{}", env!("CARGO_PKG_VERSION")))
+        .build()
+        .map_err(|e| format!("Failed to initialize HTTP client: {e}"))?;
+
+    let resp = no_redirect_client
+        .head(GITHUB_RELEASES_LATEST_URL)
+        .send()
+        .await
+        .map_err(|e| format!("Update check failed: {e}"))?;
+
+    let location = resp
+        .headers()
+        .get(reqwest::header::LOCATION)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
+
+    let Some(loc) = location else {
+        return Err(format!(
+            "Unexpected releases redirect response (HTTP {})",
+            resp.status().as_u16()
+        ));
+    };
+
+    let Some(raw_tag) = extract_tag_from_release_url(&loc) else {
+        return Ok(None);
+    };
+
+    let version = raw_tag.trim_start_matches('v').to_string();
+    let current = env!("CARGO_PKG_VERSION");
+    if version.is_empty() || !is_newer_version(&version, current) {
+        return Ok(None);
+    }
+
+    let setup_name = format!("diff-{version}-setup.exe");
+    let setup_url = format!(
+        "https://github.com/xKrysti4n/diff/releases/download/{raw_tag}/{setup_name}"
+    );
+    let portable_name = format!("diff-{version}-windows-x86_64-portable.zip");
+    let portable_url = format!(
+        "https://github.com/xKrysti4n/diff/releases/download/{raw_tag}/{portable_name}"
+    );
+
+    // Verify which release asset exists (HEAD follows GitHub's CDN redirect without downloading the file).
+    let (asset_name, download_url, is_installer) =
+        if client.head(&setup_url).send().await.map(|r| r.status().is_success()).unwrap_or(false) {
+            (Some(setup_name), Some(setup_url), true)
+        } else if client
+            .head(&portable_url)
+            .send()
+            .await
+            .map(|r| r.status().is_success())
+            .unwrap_or(false)
+        {
+            (Some(portable_name), Some(portable_url), false)
+        } else {
+            // Release might still be uploading assets; don't claim an installable asset yet.
+            (None, None, false)
+        };
+
+    Ok(Some(ReleaseInfo {
+        version,
+        notes: None,
+        html_url: Some(loc),
+        download_url,
+        asset_name,
+        is_installer,
+    }))
+}
+
 pub async fn check_latest_release() -> Result<Option<ReleaseInfo>, String> {
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(10))
         .user_agent(format!("diff-desktop/{}", env!("CARGO_PKG_VERSION")))
         .build()
         .map_err(|e| format!("Failed to initialize HTTP client: {e}"))?;
+
+    // Prefer the rate-limit-free web redirect first; fall back to GitHub REST API only if needed.
+    match check_latest_via_redirect(&client).await {
+        Ok(res) => return Ok(res),
+        Err(err) => {
+            tracing::debug!(error = %err, "Redirect release check failed, falling back to GitHub API");
+        }
+    }
 
     let resp = client
         .get(GITHUB_LATEST_RELEASE_API)
@@ -62,6 +157,9 @@ pub async fn check_latest_release() -> Result<Option<ReleaseInfo>, String> {
 
     if resp.status() == reqwest::StatusCode::NOT_FOUND {
         return Ok(None);
+    }
+    if resp.status() == reqwest::StatusCode::FORBIDDEN {
+        return Err("GitHub API rate limit reached — try again in a few minutes.".into());
     }
     if !resp.status().is_success() {
         return Err(format!(
