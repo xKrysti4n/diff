@@ -9,7 +9,7 @@ on:
       - "Cargo.lock"
       - "Cargo.toml"
       - "rust-toolchain.toml"
-      - ".cargo/config.toml"
+      - ".github/workflows/cache-warmup.yml"
 
 concurrency:
   group: warmup-rust-release-cache
@@ -35,9 +35,4 @@ jobs:
 
       - name: Build release dependencies (diff-desktop + diff-overlay)
         shell: pwsh
-        run: |
-          if (Test-Path "C:\Program Files\LLVM\bin\lld-link.exe") {
-            $env:PATH = "C:\Program Files\LLVM\bin;$env:PATH"
-            $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER = "lld-link"
-          }
-          cargo build --release -p diff-desktop -p diff-overlay
+        run: cargo build --release -p diff-desktop -p diff-overlay
