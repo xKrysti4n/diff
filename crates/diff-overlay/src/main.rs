@@ -20,7 +20,7 @@ use egui_winit::winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 #[cfg(windows)]
 use egui_winit::winit::platform::windows::WindowAttributesExtWindows;
 use egui_winit::winit::window::{Window, WindowAttributes, WindowId, WindowLevel};
-use tracing::info;
+use tracing::{error, info, warn};
 
 use crate::state::{AugmentBannerPlacement, OverlayEvent, OverlayState};
 use crate::vision::{normalize_name, AugmentCandidate, SharedVisionContext, VisionContext};
@@ -43,34 +43,110 @@ struct GpuState {
 }
 
 impl GpuState {
-    fn new(window: Arc<Window>) -> Result<Self> {
-        let size = window.inner_size();
+    fn try_create_gpu(
+        window: Arc<Window>,
+        backends: wgpu::Backends,
+        dxgi_from_visual: bool,
+        power: wgpu::PowerPreference,
+        label: &str,
+    ) -> Result<(
+        wgpu::Surface<'static>,
+        wgpu::Adapter,
+        wgpu::Device,
+        wgpu::Queue,
+    )> {
         let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
+        desc.backends = backends;
         #[cfg(windows)]
-        {
-            desc.backends = wgpu::Backends::DX12;
+        if dxgi_from_visual {
             desc.backend_options.dx12.presentation_system =
                 wgpu::Dx12SwapchainKind::DxgiFromVisual;
         }
-        #[cfg(not(windows))]
-        {
-            desc.backends = wgpu::Backends::PRIMARY;
-        }
         let instance = wgpu::Instance::new(desc);
-
-        let surface = instance.create_surface(window.clone())?;
+        let surface = instance
+            .create_surface(window)
+            .map_err(|e| anyhow::anyhow!("[{label}] create_surface failed: {e}"))?;
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::LowPower,
+            power_preference: power,
             compatible_surface: Some(&surface),
             force_fallback_adapter: false,
             apply_limit_buckets: false,
-        }))?;
-
+        }))
+        .map_err(|e| anyhow::anyhow!("[{label}] request_adapter failed: {e}"))?;
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("diff-overlay-device"),
             ..Default::default()
-        }))?;
+        }))
+        .map_err(|e| anyhow::anyhow!("[{label}] request_device failed: {e}"))?;
+        Ok((surface, adapter, device, queue))
+    }
 
+    fn new(window: Arc<Window>) -> Result<Self> {
+        let size = window.inner_size();
+        let scale_factor = window.scale_factor();
+        info!(
+            width = size.width,
+            height = size.height,
+            scale_factor,
+            "Initializing wgpu overlay renderer"
+        );
+
+        #[cfg(windows)]
+        let attempts: &[(&str, wgpu::Backends, bool, wgpu::PowerPreference)] = &[
+            (
+                "DX12+DxgiFromVisual+LowPower",
+                wgpu::Backends::DX12,
+                true,
+                wgpu::PowerPreference::LowPower,
+            ),
+            (
+                "DX12+DxgiFromVisual+HighPerf",
+                wgpu::Backends::DX12,
+                true,
+                wgpu::PowerPreference::HighPerformance,
+            ),
+            (
+                "DX12+DefaultSwapchain",
+                wgpu::Backends::DX12,
+                false,
+                wgpu::PowerPreference::None,
+            ),
+            (
+                "PRIMARY+Fallback",
+                wgpu::Backends::PRIMARY,
+                false,
+                wgpu::PowerPreference::None,
+            ),
+        ];
+        #[cfg(not(windows))]
+        let attempts: &[(&str, wgpu::Backends, bool, wgpu::PowerPreference)] = &[(
+            "PRIMARY",
+            wgpu::Backends::PRIMARY,
+            false,
+            wgpu::PowerPreference::None,
+        )];
+
+        let mut last_err = None;
+        let mut chosen = None;
+        for &(label, backends, dxgi_visual, power) in attempts {
+            match Self::try_create_gpu(window.clone(), backends, dxgi_visual, power, label) {
+                Ok(res) => {
+                    info!(attempt = label, "Selected GPU backend");
+                    chosen = Some(res);
+                    break;
+                }
+                Err(err) => {
+                    warn!(attempt = label, error = %err, "GPU backend attempt failed, trying fallback");
+                    last_err = Some(err);
+                }
+            }
+        }
+
+        let (surface, adapter, device, queue) = chosen.ok_or_else(|| {
+            last_err.unwrap_or_else(|| anyhow::anyhow!("No compatible GPU adapter found"))
+        })?;
+
+        let adapter_info = adapter.get_info();
         let caps = surface.get_capabilities(&adapter);
         let format = caps
             .formats
@@ -87,13 +163,30 @@ impl GpuState {
             caps.alpha_modes[0]
         };
 
+        let present_mode = if caps.present_modes.contains(&wgpu::PresentMode::Mailbox) {
+            wgpu::PresentMode::Mailbox
+        } else {
+            wgpu::PresentMode::Fifo
+        };
+
+        info!(
+            adapter = %adapter_info.name,
+            backend = ?adapter_info.backend,
+            driver = %adapter_info.driver,
+            ?format,
+            ?alpha_mode,
+            ?present_mode,
+            available_alpha_modes = ?caps.alpha_modes,
+            "Configured overlay swapchain"
+        );
+
         let surface_config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             format,
             color_space: wgpu::SurfaceColorSpace::Auto,
             width: size.width.max(1),
             height: size.height.max(1),
-            present_mode: wgpu::PresentMode::Fifo,
+            present_mode,
             alpha_mode,
             view_formats: vec![],
             desired_maximum_frame_latency: 1,
@@ -107,7 +200,7 @@ impl GpuState {
             egui_ctx.clone(),
             egui::ViewportId::ROOT,
             &window,
-            Some(window.scale_factor() as f32),
+            Some(scale_factor as f32),
             None,
             None,
         );
@@ -176,6 +269,16 @@ impl GpuState {
             self.queue.submit(Some(encoder.finish()));
             self.queue.present(frame);
             return None;
+        }
+
+        // Sample the exact live Win32 coordinates right before building this frame so fast
+        // window drags never render stale coordinates queued from earlier in the frame.
+        let (live_client, live_game) = win32::sample_tracked_bounds();
+        if live_client.is_some() || state.league_client_bounds.is_some() {
+            state.league_client_bounds = live_client;
+        }
+        if live_game.is_some() || state.league_game_bounds.is_some() {
+            state.league_game_bounds = live_game;
         }
 
         let raw_input = self.egui_state.take_egui_input(&self.window);
@@ -284,6 +387,12 @@ impl OverlayApp {
         }
     }
 
+    fn sync_vision_bounds(&self) {
+        if let Ok(mut guard) = self.vision_ctx.lock() {
+            guard.game_bounds = self.state.league_game_bounds;
+        }
+    }
+
     fn sync_vision_context(&self) {
         if let Ok(mut guard) = self.vision_ctx.lock() {
             guard.phase = self.state.payload.snapshot.phase;
@@ -355,18 +464,28 @@ impl ApplicationHandler<OverlayEvent> for OverlayApp {
             .with_no_redirection_bitmap(true)
             .with_skip_taskbar(true);
 
-        let window = Arc::new(
-            event_loop
-                .create_window(attrs)
-                .expect("failed to create overlay window"),
-        );
+        let window = match event_loop.create_window(attrs) {
+            Ok(w) => Arc::new(w),
+            Err(err) => {
+                error!(error = %err, "Failed to create overlay window");
+                event_loop.exit();
+                return;
+            }
+        };
 
         win32::apply_overlay_styles(&window, self.state.click_through);
 
-        let gpu = GpuState::new(window).expect("failed to initialize wgpu overlay renderer");
-        gpu.window.request_redraw();
-        self.gpu = Some(gpu);
-        info!("Native wgpu + egui overlay initialized (zero-ShowWindow mode)");
+        match GpuState::new(window) {
+            Ok(gpu) => {
+                gpu.window.request_redraw();
+                self.gpu = Some(gpu);
+                info!("Native wgpu + egui overlay initialized (zero-ShowWindow mode)");
+            }
+            Err(err) => {
+                error!(error = %err, "Failed to initialize wgpu overlay renderer");
+                event_loop.exit();
+            }
+        }
     }
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: OverlayEvent) {
@@ -414,7 +533,7 @@ impl ApplicationHandler<OverlayEvent> for OverlayApp {
                 let was_visible = self.state.is_visible();
                 self.state.league_client_bounds = league_client;
                 self.state.league_game_bounds = league_game;
-                self.sync_vision_context();
+                self.sync_vision_bounds();
                 if was_visible || self.state.is_visible() {
                     self.request_redraw();
                 }
