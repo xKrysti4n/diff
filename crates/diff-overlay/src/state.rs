@@ -31,11 +31,11 @@ pub enum OverlayEvent {
         league_game: Option<WindowBounds>,
     },
     LiveAugmentsDetected {
-        /// Up to 3 slot-ordered detected augment IDs (`None` if a slot couldn't be read).
-        slots: [Option<AugmentId>; 3],
+        /// Slot-ordered detected augment IDs (3 or 4 cards; `None` if a slot couldn't be read).
+        slots: Vec<Option<AugmentId>>,
     },
     LiveAugmentsCleared {
-        /// Which card slot (0, 1, 2) the cursor was over when cards vanished, if any.
+        /// Which card slot (0..count) the cursor was over when cards vanished, if any.
         picked_slot: Option<usize>,
     },
 }
@@ -51,7 +51,7 @@ pub struct OverlayState {
     pub selected_bench_idx: Option<usize>,
     pub league_client_bounds: Option<WindowBounds>,
     pub league_game_bounds: Option<WindowBounds>,
-    pub live_detected_slots: [Option<AugmentId>; 3],
+    pub live_detected_slots: Vec<Option<AugmentId>>,
     pub picked_augments: Vec<OverlaySelectedAugment>,
     pub payload: OverlayPayload,
 }
@@ -113,7 +113,7 @@ impl Default for OverlayState {
             selected_bench_idx: None,
             league_client_bounds: None,
             league_game_bounds: None,
-            live_detected_slots: [None, None, None],
+            live_detected_slots: Vec::new(),
             picked_augments: Vec::new(),
             payload: OverlayPayload {
                 snapshot: StateSnapshot {

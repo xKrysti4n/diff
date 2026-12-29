@@ -31,22 +31,31 @@ impl OverlayWidget for AugmentCardsWidget {
             return;
         }
 
-        let slots: [Option<&OverlayAugmentEntry>; 3] = if state.has_live_detected_augments() {
-            state.live_detected_slots.map(|opt_id| {
-                opt_id.and_then(|id| state.payload.augments.iter().find(|a| a.id == id))
-            })
+        let slots: Vec<Option<&OverlayAugmentEntry>> = if state.has_live_detected_augments() {
+            state
+                .live_detected_slots
+                .iter()
+                .map(|opt_id| {
+                    opt_id.and_then(|id| state.payload.augments.iter().find(|a| a.id == id))
+                })
+                .collect()
         } else {
-            let mut found = [None, None, None];
-            for (slot, aug) in found
-                .iter_mut()
-                .zip(state.payload.augments.iter().filter(|a| a.detected_now).take(3))
-            {
+            let detected: Vec<&OverlayAugmentEntry> = state
+                .payload
+                .augments
+                .iter()
+                .filter(|a| a.detected_now)
+                .take(4)
+                .collect();
+            let count = if detected.len() > 3 { 4 } else { 3 };
+            let mut found = vec![None; count];
+            for (slot, aug) in found.iter_mut().zip(detected) {
                 *slot = Some(aug);
             }
             found
         };
 
-        if slots.iter().all(|s| s.is_none()) {
+        if slots.is_empty() || slots.iter().all(|s| s.is_none()) {
             return;
         }
 
@@ -70,7 +79,7 @@ impl OverlayWidget for AugmentCardsWidget {
                 foreground: true,
             });
 
-        let card_rects = augment_card_rects(win);
+        let card_rects = augment_card_rects(win, slots.len());
         let show_dither = state.banner_placement == AugmentBannerPlacement::OnCard;
         let anim_frame = if show_dither {
             ctx.request_repaint_after(Duration::from_millis(95));

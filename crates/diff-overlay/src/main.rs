@@ -544,7 +544,13 @@ impl ApplicationHandler<OverlayEvent> for OverlayApp {
             }
             OverlayEvent::LiveAugmentsCleared { picked_slot } => {
                 if let Some(slot_idx) = picked_slot {
-                    if let Some(aug_id) = self.state.live_detected_slots[slot_idx] {
+                    if let Some(aug_id) = self
+                        .state
+                        .live_detected_slots
+                        .get(slot_idx)
+                        .copied()
+                        .flatten()
+                    {
                         if self.state.picked_augments.len() < 4
                             && !self.state.picked_augments.iter().any(|a| a.id == aug_id)
                         {
@@ -560,7 +566,7 @@ impl ApplicationHandler<OverlayEvent> for OverlayApp {
                         }
                     }
                 }
-                self.state.live_detected_slots = [None, None, None];
+                self.state.live_detected_slots.clear();
                 self.request_redraw();
             }
             OverlayEvent::Command(cmd) => match cmd {
@@ -568,7 +574,7 @@ impl ApplicationHandler<OverlayEvent> for OverlayApp {
                     let was_visible = self.state.is_visible();
                     if matches!(snap.phase, AppPhase::Disconnected | AppPhase::ChampSelect) {
                         self.state.picked_augments.clear();
-                        self.state.live_detected_slots = [None, None, None];
+                        self.state.live_detected_slots.clear();
                     }
                     self.state.payload.snapshot = snap;
                     self.sync_vision_context();
@@ -583,7 +589,7 @@ impl ApplicationHandler<OverlayEvent> for OverlayApp {
                         AppPhase::Disconnected | AppPhase::ChampSelect
                     ) {
                         self.state.picked_augments.clear();
-                        self.state.live_detected_slots = [None, None, None];
+                        self.state.live_detected_slots.clear();
                     }
                     if payload.snapshot.phase != AppPhase::ChampSelect {
                         self.state.selected_bench_idx = None;

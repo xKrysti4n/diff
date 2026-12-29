@@ -45,43 +45,53 @@ pub struct CardSlotRect {
     pub height: f32,
 }
 
-/// Computes the 3 card bounding rectangles in screen coordinates given the game window bounds.
-/// Pixel-calibrated against real 1920x1080 ARAM Mayhem captures:
+/// Computes `count` (3 or 4) card bounding rectangles in screen coordinates given the game window bounds.
+/// Pixel-calibrated against real 1920x1080 ARAM Mayhem captures (both 3-card and 4-card layouts):
 /// - Inner dark card interior width = 254px / 1079px = 0.2354 * H
 /// - Outer card width ≈ 0.294 * H
-/// - Center-to-center spacing = 368px / 1079px = 0.3410 * H
-/// - Middle card center X = 0.5018 * W (+0.0018 * W from geometric center)
+/// - Center-to-center spacing = 368px / 1079px = 0.3410 * H (identical for 3 and 4 cards!)
+/// - 3-card center X = 0.5018 * W, offsets = [-1.0, 0.0, 1.0]
+/// - 4-card center X = 0.5001 * W, offsets = [-1.5, -0.5, 0.5, 1.5]
 /// - Inner bottom edge Y = 699px / 1079px = 0.6478 * H
-pub fn augment_card_rects(win: WindowBounds) -> [CardSlotRect; 3] {
-    let cx = win.left + win.width * 0.5018;
+pub fn augment_card_rects(win: WindowBounds, count: usize) -> Vec<CardSlotRect> {
+    let count = count.clamp(1, 4);
+    let center_ratio = if count == 4 { 0.5001 } else { 0.5018 };
+    let cx = win.left + win.width * center_ratio;
     let card_w = win.height * 0.294;
     let spacing = win.height * 0.341;
     let card_top = win.top + win.height * 0.166;
     let card_h = win.height * 0.489;
+    let half = (count as f32 - 1.0) * 0.5;
 
-    [-1.0_f32, 0.0, 1.0].map(|offset| {
-        let center_x = cx + offset * spacing;
-        CardSlotRect {
-            left: center_x - card_w * 0.5,
-            top: card_top,
-            width: card_w,
-            height: card_h,
-        }
-    })
+    (0..count)
+        .map(|i| {
+            let offset = i as f32 - half;
+            let center_x = cx + offset * spacing;
+            CardSlotRect {
+                left: center_x - card_w * 0.5,
+                top: card_top,
+                width: card_w,
+                height: card_h,
+            }
+        })
+        .collect()
 }
 
-/// Title strip inside each card (Y: 37.0%..45.8% of window height) — tall enough to capture
-/// both 1-line and 2-line Polish titles (e.g. "Ulepszenie Ostrza\nNieskończoności").
-fn title_strip_rects(win: WindowBounds) -> [(i32, i32, i32, i32); 3] {
-    let cards = augment_card_rects(win);
+/// Title strips inside each card (Y: 37.0%..45.8% of window height) — tall enough to capture
+/// both 1-line and 2-line Polish titles (e.g. "Wyższa Szkoła\nBłaznowania").
+fn title_strip_rects(win: WindowBounds, count: usize) -> Vec<(i32, i32, i32, i32)> {
+    let cards = augment_card_rects(win, count);
     let y0 = (win.top + win.height * 0.370).round() as i32;
     let h = (win.height * 0.088).round().max(24.0) as i32;
-    cards.map(|c| {
-        let pad = c.width * 0.05;
-        let x0 = (c.left + pad).round() as i32;
-        let w = (c.width - pad * 2.0).round().max(40.0) as i32;
-        (x0, y0, w, h)
-    })
+    cards
+        .into_iter()
+        .map(|c| {
+            let pad = c.width * 0.05;
+            let x0 = (c.left + pad).round() as i32;
+            let w = (c.width - pad * 2.0).round().max(40.0) as i32;
+            (x0, y0, w, h)
+        })
+        .collect()
 }
 
 pub fn normalize_name(s: &str) -> String {
@@ -321,8 +331,9 @@ mod imp {
                 }
             };
 
-            let mut last_fps: Option<[[u8; 64]; 3]> = None;
-            let mut active_slots: [Option<AugmentId>; 3] = [None, None, None];
+            let mut last_fps: Option<[[u8; 64]; 7]> = None;
+            let mut active_slots: Vec<Option<AugmentId>> = Vec::new();
+            let mut preferred_layout: usize = 3;
             let mut misses: u8 = 0;
 
             loop {
@@ -338,7 +349,7 @@ mod imp {
 
                 if !should_scan {
                     if active_slots.iter().any(|s| s.is_some()) {
-                        active_slots = [None, None, None];
+                        active_slots.clear();
                         let _ = proxy.send_event(OverlayEvent::LiveAugmentsCleared {
                             picked_slot: None,
                         });
@@ -350,12 +361,17 @@ mod imp {
                 }
 
                 let win = game_bounds.unwrap();
-                let rects = title_strip_rects(win);
-                let mut captures: Vec<(Vec<u8>, i32, i32)> = Vec::with_capacity(3);
-                let mut fps = [[0u8; 64]; 3];
+                let rects_3 = title_strip_rects(win, 3);
+                let rects_4 = title_strip_rects(win, 4);
+                let mut all_rects = Vec::with_capacity(7);
+                all_rects.extend_from_slice(&rects_3);
+                all_rects.extend_from_slice(&rects_4);
+
+                let mut captures: Vec<(Vec<u8>, i32, i32)> = Vec::with_capacity(7);
+                let mut fps = [[0u8; 64]; 7];
                 let mut capture_ok = true;
 
-                for (i, &(x, y, w, h)) in rects.iter().enumerate() {
+                for (i, &(x, y, w, h)) in all_rects.iter().enumerate() {
                     if let Some(bgra) = capture_bgra(x, y, w, h) {
                         fps[i] = strip_fingerprint(&bgra, w, h);
                         captures.push((bgra, w, h));
@@ -370,12 +386,10 @@ mod imp {
                     continue;
                 }
 
-                // Frame-diff gate: skip OCR completely if all 3 title strips are static
+                // Frame-diff gate: skip OCR completely if all 3-card & 4-card strips are static
                 let unchanged = last_fps
                     .as_ref()
-                    .map(|prev| {
-                        (0..3).all(|i| mean_abs_diff(&prev[i], &fps[i]) < 2.5)
-                    })
+                    .map(|prev| (0..7).all(|i| mean_abs_diff(&prev[i], &fps[i]) < 2.5))
                     .unwrap_or(false);
 
                 if unchanged {
@@ -384,23 +398,46 @@ mod imp {
                 }
                 last_fps = Some(fps);
 
-                let mut detected = [None, None, None];
-                let mut matched_count = 0usize;
-                for (i, (bgra, w, h)) in captures.iter().enumerate() {
-                    if let Some(txt) = ocr_strip(&engine, bgra, *w, *h) {
-                        if let Some(id) = match_augment_text(&txt, &candidates) {
-                            detected[i] = Some(id);
-                            matched_count += 1;
+                let scan_layout = |count: usize| -> (Vec<Option<AugmentId>>, usize) {
+                    let slice = if count == 3 {
+                        &captures[0..3]
+                    } else {
+                        &captures[3..7]
+                    };
+                    let mut detected = vec![None; count];
+                    let mut matched = 0usize;
+                    for (i, (bgra, w, h)) in slice.iter().enumerate() {
+                        if let Some(txt) = ocr_strip(&engine, bgra, *w, *h) {
+                            if let Some(id) = match_augment_text(&txt, &candidates) {
+                                detected[i] = Some(id);
+                                matched += 1;
+                            }
                         }
                     }
-                }
+                    (detected, matched)
+                };
 
-                if matched_count >= 2 {
+                let alt_layout = if preferred_layout == 4 { 3 } else { 4 };
+                let (first_slots, first_matched) = scan_layout(preferred_layout);
+                let (best_slots, best_matched) = if first_matched >= preferred_layout {
+                    // Full match on preferred layout — no need to OCR the alternate layout
+                    (first_slots, first_matched)
+                } else {
+                    let (alt_slots, alt_matched) = scan_layout(alt_layout);
+                    if alt_matched > first_matched {
+                        preferred_layout = alt_layout;
+                        (alt_slots, alt_matched)
+                    } else {
+                        (first_slots, first_matched)
+                    }
+                };
+
+                if best_matched >= 2 {
                     misses = 0;
-                    if detected != active_slots {
-                        active_slots = detected;
+                    if best_slots != active_slots {
+                        active_slots = best_slots.clone();
                         if proxy
-                            .send_event(OverlayEvent::LiveAugmentsDetected { slots: detected })
+                            .send_event(OverlayEvent::LiveAugmentsDetected { slots: best_slots })
                             .is_err()
                         {
                             break;
@@ -410,8 +447,9 @@ mod imp {
                     misses += 1;
                     // Require 2 consecutive misses (~500ms) before clearing to prevent flicker during reroll
                     if misses >= 2 {
+                        let slot_count = active_slots.len().clamp(3, 4);
                         let picked_slot = crate::win32::cursor_position().and_then(|(mx, my)| {
-                            let cards = augment_card_rects(win);
+                            let cards = augment_card_rects(win, slot_count);
                             cards.iter().position(|c| {
                                 mx >= c.left
                                     && mx <= c.left + c.width
@@ -419,7 +457,7 @@ mod imp {
                                     && my <= c.top + c.height
                             })
                         });
-                        active_slots = [None, None, None];
+                        active_slots.clear();
                         misses = 0;
                         if proxy
                             .send_event(OverlayEvent::LiveAugmentsCleared { picked_slot })
@@ -457,8 +495,17 @@ mod tests {
             height: 1080.0,
             foreground: true,
         };
-        let c16 = augment_card_rects(win_16_9);
+        let c16 = augment_card_rects(win_16_9, 3);
+        assert_eq!(c16.len(), 3);
         assert!((c16[1].left + c16[1].width * 0.5 - 1920.0 * 0.5018).abs() < 0.5);
+
+        let c16_4 = augment_card_rects(win_16_9, 4);
+        assert_eq!(c16_4.len(), 4);
+        // 4-card centers at 1920x1080: ~407.7, ~776.0, ~1144.3, ~1512.5
+        let c0 = c16_4[0].left + c16_4[0].width * 0.5;
+        let c3 = c16_4[3].left + c16_4[3].width * 0.5;
+        assert!(((c0 + c3) * 0.5 - 1920.0 * 0.5001).abs() < 0.5);
+        assert!(((c16_4[1].left - c16_4[0].left) - 1080.0 * 0.341).abs() < 0.5);
 
         let win_21_9 = WindowBounds {
             left: 0.0,
@@ -467,7 +514,7 @@ mod tests {
             height: 1440.0,
             foreground: true,
         };
-        let c21 = augment_card_rects(win_21_9);
+        let c21 = augment_card_rects(win_21_9, 3);
         assert!((c21[1].left + c21[1].width * 0.5 - 3440.0 * 0.5018).abs() < 0.5);
         // Spacing scales strictly by H, not W
         let spacing_21 = (c21[2].left - c21[0].left) * 0.5;
