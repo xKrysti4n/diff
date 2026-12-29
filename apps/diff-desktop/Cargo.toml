@@ -40,6 +40,9 @@ windows = { version = "0.62", features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 
+[target.'cfg(windows)'.build-dependencies]
+tauri-winres = "0.3"
+
 [dev-dependencies]
 gpui = { version = "=0.3.0", features = ["test-support"] }
 gpui-base = { version = "1.1.0", default-features = false, features = ["gpui-pre", "test-support"] }

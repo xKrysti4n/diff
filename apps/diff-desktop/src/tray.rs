@@ -118,12 +118,13 @@ mod imp {
     use windows::Win32::UI::WindowsAndMessaging::{
         AppendMenuW, CreateIconFromResourceEx, CreatePopupMenu, CreateWindowExW, DefWindowProcW,
         DestroyIcon, DestroyMenu, DestroyWindow, DispatchMessageW, EVENT_SYSTEM_MINIMIZESTART,
-        GetCursorPos, GetMessageW, HICON, IDI_APPLICATION, LR_DEFAULTCOLOR, MF_SEPARATOR,
-        MF_STRING, MSG, PostMessageW, PostQuitMessage, RegisterClassW, SW_HIDE, SW_RESTORE,
-        SW_SHOW, SetForegroundWindow, ShowWindow, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RIGHTBUTTON,
-        TrackPopupMenu, TranslateMessage, WINDOW_EX_STYLE, WINDOW_STYLE, WINEVENT_OUTOFCONTEXT,
-        WM_APP, WM_CLOSE, WM_COMMAND, WM_CONTEXTMENU, WM_DESTROY, WM_LBUTTONDBLCLK, WM_LBUTTONUP,
-        WM_RBUTTONUP, WNDCLASSW, LoadIconW,
+        GetCursorPos, GetMessageW, HICON, ICON_BIG, ICON_SMALL, IDI_APPLICATION, LR_DEFAULTCOLOR,
+        LoadIconW, MF_SEPARATOR, MF_STRING, MSG, PostMessageW, PostQuitMessage, RegisterClassW,
+        SW_HIDE, SW_RESTORE, SW_SHOW, SendMessageW, SetForegroundWindow, ShowWindow,
+        TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage,
+        WINDOW_EX_STYLE, WINDOW_STYLE, WINEVENT_OUTOFCONTEXT, WM_APP, WM_CLOSE, WM_COMMAND,
+        WM_CONTEXTMENU, WM_DESTROY, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_RBUTTONUP, WM_SETICON,
+        WNDCLASSW,
     };
     use windows::core::PCWSTR;
 
@@ -173,8 +174,8 @@ mod imp {
         }
     }
 
-    /// Parses an embedded `.ico` file and creates a 32x32 Win32 `HICON` from the best image entry.
-    unsafe fn load_embedded_icon() -> Option<HICON> {
+    /// Parses an embedded `.ico` file and creates a Win32 `HICON` closest to `target_px`.
+    unsafe fn load_embedded_icon_sized(target_px: i32) -> Option<HICON> {
         let data = APP_ICON_ICO;
         if data.len() < 6 {
             return None;
@@ -184,13 +185,12 @@ mod imp {
             return None;
         }
 
-        // Pick the entry closest to 32px (preferring >= 16px).
         let mut best_idx = 0usize;
         let mut best_score = i32::MAX;
         for i in 0..count {
             let entry = 6 + i * 16;
             let w = if data[entry] == 0 { 256 } else { data[entry] as i32 };
-            let score = (w - 32).abs();
+            let score = (w - target_px).abs();
             if score < best_score {
                 best_score = score;
                 best_idx = i;
@@ -213,7 +213,44 @@ mod imp {
         }
 
         let slice = &data[image_offset..image_offset + bytes_in_res];
-        unsafe { CreateIconFromResourceEx(slice, true, 0x0003_0000, 32, 32, LR_DEFAULTCOLOR).ok() }
+        unsafe {
+            CreateIconFromResourceEx(
+                slice,
+                true,
+                0x0003_0000,
+                target_px,
+                target_px,
+                LR_DEFAULTCOLOR,
+            )
+            .ok()
+        }
+    }
+
+    unsafe fn apply_window_icons(main_raw: isize) {
+        if main_raw == 0 {
+            return;
+        }
+        let main_hwnd = HWND(main_raw as *mut c_void);
+        if let Some(big) = unsafe { load_embedded_icon_sized(32) } {
+            unsafe {
+                SendMessageW(
+                    main_hwnd,
+                    WM_SETICON,
+                    Some(WPARAM(ICON_BIG as usize)),
+                    Some(LPARAM(big.0 as isize)),
+                );
+            }
+        }
+        if let Some(small) = unsafe { load_embedded_icon_sized(16) } {
+            unsafe {
+                SendMessageW(
+                    main_hwnd,
+                    WM_SETICON,
+                    Some(WPARAM(ICON_SMALL as usize)),
+                    Some(LPARAM(small.0 as isize)),
+                );
+            }
+        }
     }
 
     unsafe extern "system" fn minimize_event_proc(
@@ -381,7 +418,9 @@ mod imp {
                     .tray_hwnd
                     .store(tray_hwnd.0 as isize, Ordering::Relaxed);
 
-                let custom_icon = load_embedded_icon();
+                apply_window_icons(handle.main_hwnd.load(Ordering::Relaxed));
+
+                let custom_icon = load_embedded_icon_sized(32);
                 let icon = custom_icon
                     .or_else(|| LoadIconW(None, IDI_APPLICATION).ok())
                     .unwrap_or_default();

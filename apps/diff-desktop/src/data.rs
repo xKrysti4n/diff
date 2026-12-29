@@ -480,7 +480,13 @@ impl DesktopBackend for LocalCoreDataService {
             .filter(|p| p.is_file())
             .unwrap_or_else(|| std::path::PathBuf::from(exe_name));
 
-        let child = Command::new(&binary).spawn().map_err(|e| {
+        let mut cmd = Command::new(&binary);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        }
+        let child = cmd.spawn().map_err(|e| {
             format!(
                 "Failed to launch {} ({e}). Build it first with `cargo build -p diff-overlay`.",
                 binary.display()
