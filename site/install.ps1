@@ -902,7 +902,11 @@ namespace DiffReleaseVerifier
     }
 }
 '@
-    Add-Type -TypeDefinition $source -ReferencedAssemblies 'System.Numerics'
+    if ($PSVersionTable.PSEdition -eq 'Core') {
+        Add-Type -TypeDefinition $source
+    } else {
+        Add-Type -TypeDefinition $source -ReferencedAssemblies 'System.Numerics'
+    }
 }
 
 function Read-DiffSignatureEnvelope {
