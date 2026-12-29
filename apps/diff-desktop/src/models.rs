@@ -290,9 +290,16 @@ pub fn filter_and_sort_matchups(
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DraftPhaseTab {
-    Pick,
     Ban,
+    Pick,
     Build,
+    InGame,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DraftSetupTab {
+    Overview,
+    Items,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -334,6 +341,7 @@ pub struct DraftCandidate {
     pub champion_id: ChampionId,
     pub tier: Tier,
     pub win_rate: f32,
+    pub ban_rate: f32,
     pub delta: f32,
     pub in_pool: bool,
     pub reason: String,
@@ -546,15 +554,15 @@ pub fn build_draft_candidates(
             {
                 continue;
             }
-            let tier = tier_entries
+            let tier_entry = tier_entries
                 .iter()
-                .find(|e| e.champion_id == rec.champion_id)
-                .map(|e| e.tier)
-                .unwrap_or(Tier::A);
+                .find(|e| e.champion_id == rec.champion_id);
+            let tier = tier_entry.map(|e| e.tier).unwrap_or(Tier::A);
             out.push(DraftCandidate {
                 champion_id: rec.champion_id,
                 tier,
                 win_rate: rec.predicted_win_rate,
+                ban_rate: tier_entry.map(|e| e.ban_rate).unwrap_or(0.0),
                 delta: rec.predicted_win_rate - draft.win_probability.unwrap_or(50.0),
                 in_pool: rec.in_champion_pool || pinned_set.contains(&rec.champion_id),
                 reason: rec
@@ -605,6 +613,7 @@ pub fn build_draft_candidates(
             champion_id: entry.champion_id,
             tier: entry.tier,
             win_rate: entry.win_rate,
+            ban_rate: entry.ban_rate,
             delta: if for_ban {
                 -(entry.win_rate - 50.0)
             } else {
@@ -896,6 +905,7 @@ pub fn draft_view_candidates(
                     .map(|t| t.tier)
                     .unwrap_or_else(|| infer_fallback_tier(pred_wr)),
                 win_rate: pred_wr,
+                ban_rate: te.map(|t| t.ban_rate).unwrap_or(0.0),
                 delta: est_delta,
                 in_pool: rec.in_champion_pool || pinned_set.contains(&rec.champion_id),
                 reason: if !rec.reasons.is_empty() {
@@ -939,6 +949,7 @@ pub fn draft_view_candidates(
                     champion_id: te.champion_id,
                     tier: te.tier,
                     win_rate: wr,
+                    ban_rate: te.ban_rate,
                     delta: est_delta,
                     in_pool: pinned_set.contains(&te.champion_id),
                     reason: if let Some(r) = rec.filter(|r| !r.reasons.is_empty()) {
@@ -985,6 +996,7 @@ pub fn draft_view_candidates(
                 champion_id: e.champion_id,
                 tier: e.tier,
                 win_rate: threat_wr,
+                ban_rate: e.ban_rate,
                 delta: your_expected,
                 in_pool: false,
                 reason: format!(
@@ -1235,4 +1247,114 @@ pub fn draft_slot_items(build: &ChampionBuild, slot_idx: usize) -> Vec<diff_type
 
 pub fn strip_html_opt(raw: Option<&str>) -> Option<String> {
     raw.map(crate::data::strip_html).filter(|s| !s.is_empty())
+}
+
+#[cfg(test)]
+mod draft_v4_tests {
+    use super::*;
+    use diff_types::{ChampionSummary, DraftRecommendation, TierListEntry};
+
+    fn test_catalog() -> CatalogIndex {
+        let mut catalog = CatalogIndex::default();
+        for (id, key, name) in [
+            (103, "Ahri", "Ahri"),
+            (711, "Vex", "Vex"),
+            (157, "Yasuo", "Yasuo"),
+            (105, "Fizz", "Fizz"),
+            (134, "Syndra", "Syndra"),
+        ] {
+            let summary = ChampionSummary {
+                id: ChampionId(id),
+                key: key.into(),
+                name: name.into(),
+                title: String::new(),
+                icon_url: String::new(),
+                tags: Vec::new(),
+            };
+            catalog.champions.insert(ChampionId(id), summary.clone());
+            catalog.champion_list.push(summary);
+        }
+        catalog
+    }
+
+    fn tier_entry(id: u32, tier: Tier, wr: f32, pr: f32, br: f32) -> TierListEntry {
+        TierListEntry {
+            champion_id: ChampionId(id),
+            role: Some(Role::Mid),
+            tier,
+            win_rate: wr,
+            pick_rate: pr,
+            ban_rate: br,
+            matches: 5000,
+            counters: Vec::new(),
+            trend: 0,
+        }
+    }
+
+    #[test]
+    fn draft_view_candidates_bans_carry_ban_rate_and_exclude_unavailable() {
+        let catalog = test_catalog();
+        let mut draft = create_empty_draft(GameMode::RankedSolo);
+        draft.ally_bans.push(ChampionId(105)); // Fizz already banned
+        draft.enemies[2].champion_id = Some(ChampionId(134)); // Syndra picked
+
+        let entries = vec![
+            tier_entry(157, Tier::SPlus, 51.8, 11.2, 18.4),
+            tier_entry(105, Tier::A, 52.1, 6.0, 12.0),
+            tier_entry(134, Tier::S, 51.2, 9.0, 10.5),
+            tier_entry(711, Tier::S, 51.5, 5.4, 4.2),
+        ];
+
+        let bans = draft_view_candidates(&draft, &entries, &[], &catalog, "", true, Role::Mid);
+        assert_eq!(bans.len(), 2);
+        assert_eq!(bans[0].champion_id, ChampionId(157));
+        assert!((bans[0].ban_rate - 18.4).abs() < f32::EPSILON);
+        assert!(!bans.iter().any(|c| c.champion_id == ChampionId(105)));
+        assert!(!bans.iter().any(|c| c.champion_id == ChampionId(134)));
+    }
+
+    #[test]
+    fn draft_view_candidates_picks_preserve_pool_tier_and_delta_order() {
+        let catalog = test_catalog();
+        let mut draft = create_empty_draft(GameMode::RankedSolo);
+        draft.ally_bans.push(ChampionId(157));
+        draft.recommendations = vec![
+            DraftRecommendation {
+                champion_id: ChampionId(711),
+                score: 0.72,
+                predicted_win_rate: 51.4,
+                in_champion_pool: false,
+                reasons: vec!["Anti-dive fear".into()],
+            },
+            DraftRecommendation {
+                champion_id: ChampionId(103),
+                score: 0.85,
+                predicted_win_rate: 52.4,
+                in_champion_pool: true,
+                reasons: vec!["Follow-up for Vi".into()],
+            },
+        ];
+
+        let entries = vec![
+            tier_entry(103, Tier::SPlus, 52.4, 14.0, 6.1),
+            tier_entry(711, Tier::S, 51.4, 6.2, 3.2),
+            tier_entry(157, Tier::A, 50.5, 11.0, 18.4),
+        ];
+
+        let picks = draft_view_candidates(
+            &draft,
+            &entries,
+            &[ChampionId(103)],
+            &catalog,
+            "",
+            false,
+            Role::Mid,
+        );
+        assert_eq!(picks.len(), 2);
+        assert_eq!(picks[0].champion_id, ChampionId(103));
+        assert_eq!(picks[0].tier, Tier::SPlus);
+        assert!(picks[0].in_pool);
+        assert!(picks[0].delta > picks[1].delta);
+        assert!(!picks.iter().any(|c| c.champion_id == ChampionId(157)));
+    }
 }

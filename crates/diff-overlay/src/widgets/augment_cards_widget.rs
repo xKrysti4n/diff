@@ -1,21 +1,15 @@
 use std::time::Duration;
 
-use diff_types::{OverlayAugmentEntry, Tier};
-use egui_winit::egui::{self, Color32, FontFamily, FontId, Pos2, Rect, Stroke, Vec2};
+use diff_types::OverlayAugmentEntry;
+use egui_winit::egui::{self, Color32, FontId, Pos2, Rect, Vec2};
 
 use crate::state::{AugmentBannerPlacement, OverlayState, WindowBounds};
-use crate::vision::augment_card_rects;
 use crate::widgets::OverlayWidget;
-use crate::widgets::dither::{DITHER_FRAMES, DitherTextureCache, tier_visual};
+use crate::widgets::dither::{
+    CARD_INNER_BOTTOM, CARD_WIDTH, DITHER_FRAMES, DitherTextureCache, tier_visual,
+};
 
-/// Pure Diegetic Bayer 4x4 Augment Card Overlay (no tier letters — color rarity + win rate %):
-/// - Renders strictly INSIDE each card's inner dark bottom frame, flush with the chamfered
-///   gold bottom border (pixel-calibrated against 1920x1080 LoL captures:
-///   inner width = 0.2354 * H, inner bottom Y = 0.6478 * H, spacing = 0.341 * H).
-/// - Uses the 6-tier RPG rarity palette (Common Grey -> Uncommon Green -> Rare Blue ->
-///   Epic Purple -> Legendary Orange -> Mythic Red for the best pick).
-/// - Displays the crisp win rate percentage in Segoe UI Semibold flanked by subtle hairlines.
-/// - Press `Ctrl + Shift + P` to toggle the Bayer dithering effect on/off.
+/// Keep the score inside the chamfered footer, clear of descriptions and rerolls.
 #[derive(Default)]
 pub struct AugmentCardsWidget {
     dither_cache: DitherTextureCache,
@@ -83,48 +77,35 @@ impl OverlayWidget for AugmentCardsWidget {
                 foreground: true,
             });
 
-        let card_rects = augment_card_rects(win, slots.len());
+        let rects = crate::vision::augment_card_rects(win, slots.len());
+        let middle = (rects[0].left + rects[rects.len() - 1].left) * 0.5;
+        let best = best_slot(slots.iter().map(|slot| slot.map(display_score)));
         let show_dither = state.banner_placement == AugmentBannerPlacement::OnCard;
         let anim_frame = if show_dither {
-            ctx.request_repaint_after(Duration::from_millis(95));
-            ((ctx.input(|i| i.time) * 10.5) as usize) % DITHER_FRAMES
+            ctx.request_repaint_after(Duration::from_millis(85));
+            ((ctx.input(|i| i.time) * 11.76) as usize) % DITHER_FRAMES
         } else {
             0
         };
 
-        // Promote the single highest blended-score card among the 3 (if above average, >= 60.0)
-        // to Mythic Red so the true best pick on screen always stands out unmistakably.
-        let detected_count = slots.iter().filter(|s| s.is_some()).count();
-        let best_slot_idx = if detected_count >= 2 {
-            slots
-                .iter()
-                .enumerate()
-                .filter_map(|(i, s)| s.map(|a| (i, a.score)))
-                .max_by(|a, b| a.1.total_cmp(&b.1))
-                .and_then(|(i, sc)| if sc >= 60.0 { Some(i) } else { None })
-        } else {
-            None
-        };
-
-        // Exact pixel-calibrated inner card geometry (254px / 1079px width, 699px / 1079px bottom)
-        let inner_w = win.height * 0.2354;
-        let inner_bottom = win.top + win.height * 0.6478;
-        let text_y = inner_bottom - inner_w * 0.092;
+        let unit = win.height / 1080.0;
+        let inner_w = CARD_WIDTH * unit;
+        let inner_bottom = win.top + CARD_INNER_BOTTOM * unit;
+        let text_y = inner_bottom - 24.0 * unit;
 
         let painter = ctx.layer_painter(egui::LayerId::new(
             egui::Order::Foreground,
             egui::Id::unique("augment_diegetic_dither_layer"),
         ));
 
-        for (idx, slot) in slots.iter().enumerate() {
+        for (idx, slot) in slots.iter().take(rects.len()).enumerate() {
             let Some(aug) = slot else {
                 continue;
             };
-            let rect = card_rects[idx];
-            let cx = rect.left + rect.width * 0.5;
-
-            let visual_tier = if aug.tier == Tier::SPlus || best_slot_idx == Some(idx) {
-                Tier::SPlus
+            // The OCR crop is offset slightly to the right of the ornamental axis.
+            let cx = win.left + win.width * 0.5 + rects[idx].left - middle;
+            let visual_tier = if best == Some(idx) {
+                diff_types::Tier::SPlus
             } else {
                 aug.tier
             };
@@ -146,78 +127,57 @@ impl OverlayWidget for AugmentCardsWidget {
                 );
             }
 
-            // 2. Centered MetaSRC-style blended score (0..100, no tier letters) + fading 1px hairlines
-            let sc_font_size = (inner_w * 0.084).clamp(12.0, 18.0);
-            let display_score = if aug.score > 0.0 {
-                aug.score
-            } else {
-                (50.0 + aug.delta_pp * 5.0).clamp(10.0, 99.0)
-            };
-            let sc_txt = if aug.low_sample {
-                format!("~{display_score:.1}")
-            } else {
-                format!("{display_score:.1}")
-            };
-
+            let score = display_score(aug);
+            let prefix = if aug.low_sample { "~" } else { "" };
+            let sc_txt = format!("{prefix}{score:.1}");
+            let sc_font_size = (18. * unit).clamp(11. / ppp, 28. / ppp);
             let iv_color = Color32::from_rgb(242, 236, 220); // #f2ecdc
             let shadow_col = Color32::from_rgba_unmultiplied(0, 8, 14, 245);
-            let stat_font = FontId::new(sc_font_size, FontFamily::Name("hex_stat".into()));
+            let stat_font = FontId::proportional(sc_font_size);
 
             let g_sc = painter.layout_no_wrap(sc_txt.clone(), stat_font.clone(), iv_color);
             let g_sc_shadow = painter.layout_no_wrap(sc_txt, stat_font, shadow_col);
 
             let sc_w = g_sc.size().x;
             let sc_h = g_sc.size().y;
-            let gap = (inner_w * 0.042).clamp(6.0, 11.0);
-            let line_len = (inner_w * 0.16).clamp(18.0, 38.0);
-            let content_left = cx - sc_w * 0.5;
-            let content_right = cx + sc_w * 0.5;
-
-            draw_faded_hairline(
-                &painter,
-                content_left - gap - line_len,
-                content_left - gap,
-                text_y,
-                vis.tone,
-                true,
-            );
-            draw_faded_hairline(
-                &painter,
-                content_right + gap,
-                content_right + gap + line_len,
-                text_y,
-                vis.tone,
-                false,
-            );
-
-            let sc_pos = Pos2::new(content_left, text_y - sc_h * 0.50);
-            painter.galley(sc_pos + Vec2::new(0.0, 1.5), g_sc_shadow, shadow_col);
+            let sc_pos = Pos2::new(cx - sc_w * 0.5, text_y - sc_h * 0.5);
+            painter.galley(sc_pos + Vec2::new(0.0, 1.5 * unit), g_sc_shadow, shadow_col);
             painter.galley(sc_pos, g_sc, iv_color);
         }
     }
 }
 
-/// Draws a 1px horizontal hairline that fades smoothly across 6 segments.
-fn draw_faded_hairline(
-    painter: &egui::Painter,
-    x0: f32,
-    x1: f32,
-    y: f32,
-    tone: Color32,
-    fade_in_right: bool,
-) {
-    const STEPS: usize = 6;
-    let dx = (x1 - x0) / STEPS as f32;
-    for s in 0..STEPS {
-        let t = (s as f32 + 0.5) / STEPS as f32;
-        let strength = if fade_in_right { t } else { 1.0 - t };
-        let alpha = (strength * strength * 155.0) as u8;
-        let col = Color32::from_rgba_unmultiplied(tone.r(), tone.g(), tone.b(), alpha);
-        let sx0 = x0 + dx * s as f32;
-        let sx1 = sx0 + dx;
-        painter.line_segment(
-            [Pos2::new(sx0, y), Pos2::new(sx1, y)],
-            Stroke::new(1.0, col),
-        );
+fn display_score(aug: &OverlayAugmentEntry) -> f32 {
+    if aug.score > 0.0 {
+        aug.score
+    } else {
+        (50.0 + aug.delta_pp * 5.0).clamp(10.0, 99.0)
     }
+}
+
+fn best_slot(scores: impl Iterator<Item = Option<f32>>) -> Option<usize> {
+    let mut ranked = scores
+        .enumerate()
+        .filter_map(|(i, s)| Some((i, (s? * 10.0).round())));
+    let (mut index, mut high) = ranked.next()?;
+    let mut unique = true;
+    let mut comparable = false;
+    for (i, score) in ranked {
+        comparable = true;
+        if score > high {
+            (index, high, unique) = (i, score, true);
+        } else if score == high {
+            unique = false;
+        }
+    }
+    (comparable && unique && high >= 600.0).then_some(index)
+}
+
+#[test]
+fn recommendation_preserves_slots_and_avoids_visible_ties() {
+    let best = |scores: [Option<f32>; 3]| best_slot(scores.into_iter());
+    assert_eq!(best([None, Some(41.3), Some(84.9)]), Some(2));
+    assert_eq!(best([Some(85.0), None, None]), None);
+    assert_eq!(best([Some(85.0), Some(85.01), None]), None);
+    assert_eq!(best([Some(59.9), Some(41.3), None]), None);
 }

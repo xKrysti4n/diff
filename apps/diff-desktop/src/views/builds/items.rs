@@ -1,7 +1,7 @@
 use super::*;
 
 impl DiffDesktopShell {
-    pub(super) fn bv_render_items_tab(
+    pub(crate) fn bv_render_items_tab(
         &self,
         build: &ChampionBuild,
         compact: bool,
@@ -213,7 +213,12 @@ impl DiffDesktopShell {
                                     Some(slots[5]),
                                 ];
                                 this.champ_sets_list_open = false;
-                                this.champ_tab = ChampionTab::Overview;
+                                if this.nav.current().tab == crate::models::AppTab::Draft {
+                                    this.draft_setup_tab = crate::models::DraftSetupTab::Overview;
+                                    this.draft_sheet_synced = false;
+                                } else {
+                                    this.champ_tab = ChampionTab::Overview;
+                                }
                                 this.champ_synced_runes = false;
                                 this.champ_imported_build = false;
                                 this.show_toast("Item set applied", cx);

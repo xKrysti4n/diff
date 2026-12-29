@@ -84,7 +84,10 @@ impl DiffDesktopShell {
     }
 
     pub(super) fn sync_patyna_motion(&self, window: &Window, cx: &mut Context<Self>) {
-        let on_patyna = matches!(self.nav.current().tab, AppTab::TierList | AppTab::Champion);
+        let on_patyna = matches!(
+            self.nav.current().tab,
+            AppTab::TierList | AppTab::Champion | AppTab::Draft
+        );
         self.patyna_backdrop.update(cx, |backdrop, cx| {
             backdrop.sync_activity(on_patyna, window, cx);
         });

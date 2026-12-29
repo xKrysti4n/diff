@@ -308,23 +308,31 @@ impl DiffDesktopShell {
     }
 
     pub fn load_draft_build(&mut self, cid: ChampionId, cx: &mut Context<Self>) {
-        self.draft_selected_champ = Some(cid);
+        let same_champ = self.draft_local_build_champ == Some(cid)
+            && self
+                .draft_build
+                .as_ref()
+                .is_some_and(|b| b.champion_id == cid);
+        self.draft_local_build_champ = Some(cid);
         self.draft_build_loading = true;
-        // Reset per-champion build-sheet selections (same as DraftBuildSheet effect)
-        self.draft_sheet_custom_slots = [None; 6];
-        self.draft_sheet_contains = None;
-        self.draft_sheet_selected_set = 0;
-        self.draft_sheet_spell_idx = 0;
-        self.draft_sheet_rune_idx = 0;
-        self.draft_sheet_rune_tab = crate::models::DraftRuneTab::Recommended;
-        self.draft_sheet_custom_perks = None;
-        self.draft_sheet_start_idx = 0;
-        self.draft_sheet_focused_early = None;
-        self.draft_sheet_synced = false;
-        self.draft_sheet_sort = crate::models::DraftSheetSort::Pick;
-        self.draft_sheet_explorer = crate::models::DraftExplorerMode::Slots;
+        if !same_champ {
+            // Reset per-champion build customizations only when switching to a different champion
+            self.champ_selected_core_idx = 0;
+            self.champ_custom_perks = None;
+            self.champ_selected_spell_idx = 0;
+            self.champ_custom_route = [None; 6];
+            self.champ_sets_list_open = false;
+            self.champ_preview_slot = None;
+            self.champ_skill_popup_pinned = false;
+            self.champ_skill_popup_hovered = false;
+            self.champ_skill_hovered_level = None;
+            self.champ_synced_runes = false;
+            self.champ_imported_build = false;
+            self.draft_sheet_synced = false;
+            self.draft_setup_tab = crate::models::DraftSetupTab::Overview;
+        }
         let mode = self.draft.mode;
-        let role = Some(self.draft_active_role);
+        let role = Some(self.draft_local_role);
         let backend = Arc::clone(&self.backend);
         let rt = self.rt.clone();
         cx.spawn(async move |this, cx| {
@@ -335,6 +343,57 @@ impl DiffDesktopShell {
                 view.draft_build_loading = false;
                 if let Ok(Ok(build)) = res {
                     view.draft_build = Some(build);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn sync_draft_setup(&mut self, cx: &mut Context<Self>) {
+        if self.draft_sheet_syncing {
+            return;
+        }
+        let Some(build) = self.draft_build.clone() else {
+            return;
+        };
+        let mut setup = build.runes.clone();
+        if let Some(custom) = &self.champ_custom_perks {
+            setup.selected_perk_ids = custom.clone();
+        }
+        let spell_options = crate::views::builds::model::spell_pair_options(&build);
+        let spell_idx = if self.champ_selected_spell_idx < spell_options.len() {
+            self.champ_selected_spell_idx
+        } else {
+            0
+        };
+        let raw_spells = spell_options
+            .get(spell_idx)
+            .map(|s| s.spells)
+            .unwrap_or(build.summoner_spells);
+        let spells = Some(crate::views::builds::model::ordered_spell_pair(
+            raw_spells,
+            self.champ_swap_spells_df,
+        ));
+        let cid = build.champion_id;
+        self.draft_sheet_syncing = true;
+        cx.notify();
+        let backend = Arc::clone(&self.backend);
+        let rt = self.rt.clone();
+        cx.spawn(async move |this, cx| {
+            let res = rt
+                .spawn(async move { backend.import_custom_setup(cid, setup, spells).await })
+                .await
+                .unwrap_or_else(|e| Err(e.to_string()));
+            let _ = this.update(cx, |view, cx| {
+                view.draft_sheet_syncing = false;
+                match res {
+                    Ok(msg) => {
+                        view.draft_sheet_synced = true;
+                        view.champ_synced_runes = true;
+                        view.show_toast(msg, cx);
+                    }
+                    Err(err) => view.show_toast(format!("Sync failed: {err}"), cx),
                 }
                 cx.notify();
             });
@@ -1097,22 +1156,41 @@ impl DiffDesktopShell {
         self.champ_preview_slot = None;
     }
 
+    pub(crate) fn active_build_for_editor(&self) -> Option<&diff_types::ChampionBuild> {
+        if self.nav.current().tab == AppTab::Draft {
+            self.draft_build.as_ref()
+        } else {
+            self.champ_build.as_ref()
+        }
+    }
+
     pub(crate) fn select_build_variant(&mut self, idx: usize, cx: &mut Context<Self>) {
-        let Some(build) = self.champ_build.as_ref() else {
+        let on_draft = self.nav.current().tab == AppTab::Draft;
+        let Some(build) = self.active_build_for_editor() else {
             return;
         };
         let choices = build_choices(build);
         if idx >= choices.len() {
             return;
         }
-        if self.champ_selected_core_idx == idx && self.champ_tab == ChampionTab::Overview {
+        let on_overview = if on_draft {
+            self.draft_setup_tab == crate::models::DraftSetupTab::Overview
+        } else {
+            self.champ_tab == ChampionTab::Overview
+        };
+        if self.champ_selected_core_idx == idx && on_overview {
             return;
         }
         self.champ_push_undo();
         self.champ_remember_route();
         self.champ_selected_core_idx = idx;
         self.champ_recall_route();
-        self.champ_tab = ChampionTab::Overview;
+        if on_draft {
+            self.draft_setup_tab = crate::models::DraftSetupTab::Overview;
+            self.draft_sheet_synced = false;
+        } else {
+            self.champ_tab = ChampionTab::Overview;
+        }
         self.champ_synced_runes = false;
         self.champ_imported_build = false;
         cx.notify();

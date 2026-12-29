@@ -32,48 +32,29 @@ pub mod theme {
     pub const VIOLET: Color32 = Color32::from_rgb(167, 139, 250);
 }
 
-/// Applies the calm matte graphite palette (`#111114` / `#18181C`) and loads crisp native
-/// League-aligned fonts (Georgia Bold for tier letters, Segoe UI Semibold for stats/UI).
 pub fn configure_theme(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
-
+    let mut serif = fonts.families[&egui::FontFamily::Proportional].clone();
     #[cfg(windows)]
-    {
-        if let Ok(bytes) = std::fs::read(r"C:\Windows\Fonts\georgiab.ttf") {
+    for (name, path) in [
+        ("serif", r"C:\Windows\Fonts\georgiab.ttf"),
+        ("body", r"C:\Windows\Fonts\seguisb.ttf"),
+    ] {
+        if let Ok(bytes) = std::fs::read(path) {
             fonts.font_data.insert(
-                "hex_serif".into(),
+                name.into(),
                 std::sync::Arc::new(egui::FontData::from_owned(bytes)),
             );
-            fonts.families.insert(
-                egui::FontFamily::Name("hex_serif".into()),
-                vec!["hex_serif".into()],
-            );
-        }
-        if let Ok(bytes) = std::fs::read(r"C:\Windows\Fonts\seguisb.ttf") {
-            fonts.font_data.insert(
-                "hex_ui".into(),
-                std::sync::Arc::new(egui::FontData::from_owned(bytes)),
-            );
-            if let Some(prop) = fonts.families.get_mut(&egui::FontFamily::Proportional) {
-                prop.insert(0, "hex_ui".into());
+            if name == "serif" {
+                serif.insert(0, name.into());
+            } else if let Some(prop) = fonts.families.get_mut(&egui::FontFamily::Proportional) {
+                prop.insert(0, name.into());
             }
-            fonts.families.insert(
-                egui::FontFamily::Name("hex_stat".into()),
-                vec!["hex_ui".into()],
-            );
         }
     }
-
-    // Ensure named families always exist even on non-Windows or missing font files
     fonts
         .families
-        .entry(egui::FontFamily::Name("hex_serif".into()))
-        .or_insert_with(|| vec!["Ubuntu-Light".into()]);
-    fonts
-        .families
-        .entry(egui::FontFamily::Name("hex_stat".into()))
-        .or_insert_with(|| vec!["Ubuntu-Light".into()]);
-
+        .insert(egui::FontFamily::Name("serif".into()), serif);
     ctx.set_fonts(fonts);
 
     let mut visuals = egui::Visuals::dark();
@@ -89,3 +70,6 @@ pub fn configure_theme(ctx: &egui::Context) {
     visuals.selection.stroke = Stroke::new(1.0, theme::TEXT_PRIMARY);
     ctx.set_visuals(visuals);
 }
+
+#[cfg(test)]
+mod tests;

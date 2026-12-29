@@ -1,2 +1,4 @@
 /install /install.ps1 200
 /install/ /install.ps1 200
+/wrapped/ /wrapped 200
+/wrapped/:year/:region/:riotId /wrapped 200

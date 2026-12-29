@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+## 0.5.1
+
+### Changed
+- ARAM Mayhem overlay now fits an animated rising-embers Bayer 4×4 dither cleanly inside the beveled edges and bottom notch of each augment card, and integrates recommendations and team damage into the lobby edge.
+- Updated `diff-desktop` draft deck layout, `diff-server` Riot collector, and web portal (`site/` and Cloudflare Pages functions).
+
 ## 0.5.0
 
 ### Added

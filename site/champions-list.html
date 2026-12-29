@@ -1,0 +1,470 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Champion Tier List — diff</title>
+    <meta name="description" content="League of Legends champion tier list, win rates, pick rates, ban rates, and counters powered by diff." />
+    <meta name="theme-color" content="#09090b" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="icon" href="/favicon.png" type="image/png" sizes="32x32" />
+    <style>
+      :root {
+        --surface-0: #09090b;
+        --surface-1: #0e0f14;
+        --surface-2: #14151c;
+        --surface-3: #1c1e28;
+        --border-subtle: rgba(255, 255, 255, 0.06);
+        --border-default: rgba(255, 255, 255, 0.1);
+        --border-strong: rgba(255, 255, 255, 0.18);
+        --text-primary: #f4f4f6;
+        --text-secondary: #a1a1aa;
+        --text-muted: #71717a;
+        --accent: #4ade80;
+        --accent-sky: #60a5fa;
+        --accent-gold: #e6b968;
+        --accent-red: #f87171;
+        --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        --sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+      }
+      * { box-sizing: border-box; }
+      html { color-scheme: dark; }
+      body {
+        margin: 0; min-height: 100vh; color: var(--text-primary); font-family: var(--sans);
+        background:
+          radial-gradient(680px 340px at 14% -8%, rgba(74, 222, 128, 0.09), transparent 70%),
+          radial-gradient(640px 320px at 88% 4%, rgba(230, 185, 104, 0.08), transparent 72%),
+          var(--surface-0);
+        -webkit-font-smoothing: antialiased;
+      }
+      a { color: var(--text-secondary); text-decoration: none; }
+      a:hover { color: var(--text-primary); }
+      button, input { font: inherit; color: inherit; }
+
+      .wrap { width: min(1140px, calc(100% - 32px)); margin: 0 auto; padding-bottom: 64px; }
+      .nav {
+        display: flex; align-items: center; justify-content: space-between;
+        gap: 16px; padding: 20px 0; flex-wrap: wrap;
+      }
+      .brand { display: inline-flex; align-items: center; gap: 10px; color: var(--text-primary); font-weight: 700; font-size: 18px; }
+      .brand-mark {
+        width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center;
+        background: linear-gradient(135deg, var(--accent), #22c55e); color: #052e16;
+        font-weight: 800; font-family: var(--mono);
+      }
+      .nav-links { display: flex; align-items: center; gap: 18px; font-size: 14px; }
+      .nav-links a.active { color: var(--text-primary); font-weight: 600; }
+
+      .hero-bar {
+        display: flex; justify-content: space-between; align-items: flex-end;
+        gap: 16px; flex-wrap: wrap; margin-bottom: 18px;
+      }
+      h1 { margin: 0; font-size: 28px; letter-spacing: -0.02em; }
+      .meta-pills { display: flex; gap: 8px; flex-wrap: wrap; }
+      .pill {
+        display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px;
+        border-radius: 999px; background: var(--surface-2); border: 1px solid var(--border-default);
+        font-size: 12px; font-family: var(--mono); color: var(--text-secondary);
+      }
+
+      .controls {
+        display: flex; justify-content: space-between; align-items: center; gap: 12px;
+        flex-wrap: wrap; background: var(--surface-1); border: 1px solid var(--border-default);
+        border-radius: 14px; padding: 12px; margin-bottom: 16px;
+      }
+      .pill-group { display: flex; gap: 6px; flex-wrap: wrap; }
+      .filter-btn {
+        border: 1px solid var(--border-subtle); background: var(--surface-2);
+        border-radius: 9px; padding: 7px 12px; font-size: 13px; font-weight: 600;
+        color: var(--text-secondary); cursor: pointer; transition: all 120ms ease;
+      }
+      .filter-btn:hover { color: var(--text-primary); border-color: var(--border-strong); }
+      .filter-btn.active {
+        background: rgba(74, 222, 128, 0.14); color: var(--accent);
+        border-color: rgba(74, 222, 128, 0.35);
+      }
+      .search-input {
+        background: var(--surface-2); border: 1px solid var(--border-default);
+        border-radius: 9px; padding: 8px 12px; min-width: 210px; font-size: 14px; outline: none;
+      }
+      .search-input:focus { border-color: var(--accent); }
+
+      .table-card {
+        background: var(--surface-1); border: 1px solid var(--border-default);
+        border-radius: 14px; overflow-x: auto;
+      }
+      table { width: 100%; border-collapse: collapse; min-width: 720px; }
+      thead th {
+        text-align: left; padding: 12px 14px; font-size: 12px; text-transform: uppercase;
+        letter-spacing: 0.06em; color: var(--text-muted); border-bottom: 1px solid var(--border-default);
+        user-select: none; cursor: pointer;
+      }
+      thead th:hover { color: var(--text-primary); }
+      tbody tr {
+        border-bottom: 1px solid var(--border-subtle); cursor: pointer;
+        transition: background 100ms ease;
+      }
+      tbody tr:last-child { border-bottom: none; }
+      tbody tr:hover { background: var(--surface-2); }
+      tbody td { padding: 10px 14px; font-size: 14px; vertical-align: middle; }
+
+      .rank-num { font-family: var(--mono); color: var(--text-muted); width: 48px; }
+      .champ-cell { display: flex; align-items: center; gap: 12px; font-weight: 600; }
+      .champ-icon {
+        width: 36px; height: 36px; border-radius: 9px; background: var(--surface-2);
+        border: 1px solid var(--border-default); object-fit: cover;
+      }
+      .role-tag {
+        display: inline-block; padding: 2px 8px; border-radius: 6px; font-size: 12px;
+        background: var(--surface-2); border: 1px solid var(--border-subtle);
+        color: var(--text-secondary); text-transform: capitalize;
+      }
+      .tier-badge {
+        display: inline-flex; align-items: center; justify-content: center;
+        min-width: 32px; padding: 3px 8px; border-radius: 7px; font-family: var(--mono);
+        font-weight: 800; font-size: 13px;
+      }
+      .tier-Splus { background: rgba(230, 185, 104, 0.18); color: var(--accent-gold); border: 1px solid rgba(230, 185, 104, 0.45); }
+      .tier-S { background: rgba(74, 222, 128, 0.16); color: var(--accent); border: 1px solid rgba(74, 222, 128, 0.4); }
+      .tier-A { background: rgba(96, 165, 250, 0.15); color: var(--accent-sky); border: 1px solid rgba(96, 165, 250, 0.35); }
+      .tier-B { background: rgba(161, 161, 170, 0.14); color: #d4d4d8; border: 1px solid rgba(161, 161, 170, 0.3); }
+      .tier-C, .tier-D { background: rgba(248, 113, 113, 0.12); color: var(--accent-red); border: 1px solid rgba(248, 113, 113, 0.3); }
+
+      .num { font-family: var(--mono); }
+      .wr-high { color: var(--accent); font-weight: 700; }
+      .wr-low { color: var(--accent-red); }
+      .counters-cell { display: flex; gap: 5px; }
+      .counter-icon {
+        width: 26px; height: 26px; border-radius: 6px;
+        border: 1px solid var(--border-default); background: var(--surface-2);
+      }
+      .empty { text-align: center; padding: 40px 16px; color: var(--text-secondary); }
+      footer {
+        margin-top: 40px; padding-top: 18px; border-top: 1px solid var(--border-subtle);
+        font-size: 12px; color: var(--text-muted); display: flex; justify-content: space-between;
+        gap: 12px; flex-wrap: wrap;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <header class="nav">
+        <a class="brand" href="/"><span class="brand-mark">d</span> diff</a>
+        <nav class="nav-links" aria-label="Links">
+          <a href="/">Download</a>
+          <a href="/champions" class="active">Champions</a>
+          <a href="/summoners">Profiles</a>
+          <a href="/privacy">Privacy</a>
+          <a href="https://github.com/xKrysti4n/diff">GitHub</a>
+        </nav>
+      </header>
+
+      <div class="hero-bar">
+        <div>
+          <h1>Champion Tier List</h1>
+        </div>
+        <div class="meta-pills" id="meta-pills">
+          <span class="pill" id="patch-pill">Patch …</span>
+          <span class="pill" id="matches-pill">… matches</span>
+        </div>
+      </div>
+
+      <section class="controls" aria-label="Filters">
+        <div class="pill-group" id="mode-tabs"></div>
+        <div class="pill-group" id="role-tabs"></div>
+        <input class="search-input" id="search-input" type="search" placeholder="Filter champion…" autocomplete="off" />
+      </section>
+
+      <main class="table-card">
+        <table>
+          <thead>
+            <tr>
+              <th>#</th>
+              <th data-sort="name">Champion</th>
+              <th>Role</th>
+              <th data-sort="tier">Tier</th>
+              <th data-sort="winRate">Win Rate</th>
+              <th data-sort="pickRate">Pick Rate</th>
+              <th data-sort="banRate">Ban Rate</th>
+              <th>Counters</th>
+              <th data-sort="matches">Matches</th>
+            </tr>
+          </thead>
+          <tbody id="tier-tbody">
+            <tr><td colspan="9" class="empty">Loading tier list from R2…</td></tr>
+          </tbody>
+        </table>
+      </main>
+
+      <footer>
+        <span>Served directly from Cloudflare R2 cache (0 Riot API calls per view).</span>
+        <a href="/privacy">Privacy Policy</a>
+      </footer>
+    </div>
+
+    <script>
+      (() => {
+        const MODE_LABELS = {
+          rankedSolo: "Ranked Solo",
+          aram: "ARAM",
+          arena: "Arena",
+          normal: "Normal",
+          aramMayhem: "ARAM: Mayhem",
+        };
+        const ROLES = [
+          { key: "all", label: "All Roles" },
+          { key: "top", label: "Top" },
+          { key: "jungle", label: "Jungle" },
+          { key: "mid", label: "Mid" },
+          { key: "adc", label: "ADC" },
+          { key: "support", label: "Support" },
+        ];
+        const TIER_RANK = { "S+": 6, S: 5, A: 4, B: 3, C: 2, D: 1 };
+
+        let ddragonVersion = "15.24.1";
+        let champById = new Map();
+        let metaData = null;
+        let activeMode = "rankedSolo";
+        let activeRole = "all";
+        let searchTerm = "";
+        let sortKey = "tier";
+        let sortDir = -1;
+
+        function el(tag, attrs = {}, children = []) {
+          const node = document.createElement(tag);
+          for (const [k, v] of Object.entries(attrs)) {
+            if (k === "className") node.className = v;
+            else if (k === "textContent") node.textContent = v;
+            else if (k.startsWith("on") && typeof v === "function") node.addEventListener(k.slice(2), v);
+            else if (v !== undefined && v !== null) node.setAttribute(k, String(v));
+          }
+          for (const c of children) {
+            if (c !== null && c !== undefined) {
+              node.appendChild(typeof c === "string" ? document.createTextNode(c) : c);
+            }
+          }
+          return node;
+        }
+
+        async function loadChampionCatalog() {
+          const cached = sessionStorage.getItem("diff_ddragon_champs_v1");
+          if (cached) {
+            try {
+              const parsed = JSON.parse(cached);
+              ddragonVersion = parsed.version;
+              champById = new Map(parsed.entries);
+              return;
+            } catch {
+              // ignore stale cache
+            }
+          }
+          try {
+            const vRes = await fetch("https://ddragon.leagueoflegends.com/api/versions.json");
+            if (vRes.ok) {
+              const versions = await vRes.json();
+              if (Array.isArray(versions) && versions[0]) ddragonVersion = versions[0];
+            }
+            const cRes = await fetch(
+              `https://ddragon.leagueoflegends.com/cdn/${ddragonVersion}/data/en_US/champion.json`,
+            );
+            if (cRes.ok) {
+              const data = await cRes.json();
+              const entries = [];
+              for (const c of Object.values(data.data || {})) {
+                const id = Number(c.key);
+                entries.push([id, { id, slug: c.id, name: c.name }]);
+              }
+              champById = new Map(entries);
+              sessionStorage.setItem(
+                "diff_ddragon_champs_v1",
+                JSON.stringify({ version: ddragonVersion, entries }),
+              );
+            }
+          } catch {
+            // fallback to numeric IDs
+          }
+        }
+
+        function champInfo(id) {
+          return champById.get(Number(id)) || { id: Number(id), slug: String(id), name: `Champion #${id}` };
+        }
+
+        function champIcon(slug) {
+          return `https://ddragon.leagueoflegends.com/cdn/${ddragonVersion}/img/champion/${encodeURIComponent(slug)}.png`;
+        }
+
+        function tierClass(tier) {
+          return tier === "S+" ? "tier-Splus" : `tier-${tier}`;
+        }
+
+        function renderControls() {
+          const modeTabs = document.getElementById("mode-tabs");
+          modeTabs.innerHTML = "";
+          const availableModes = Object.keys(metaData?.tierLists || {}).filter(
+            (k) => Array.isArray(metaData.tierLists[k]) && metaData.tierLists[k].length > 0,
+          );
+          if (availableModes.length > 0 && !availableModes.includes(activeMode)) {
+            activeMode = availableModes[0];
+          }
+          for (const mode of availableModes.length ? availableModes : ["rankedSolo"]) {
+            modeTabs.appendChild(
+              el("button", {
+                type: "button",
+                className: `filter-btn ${mode === activeMode ? "active" : ""}`,
+                textContent: MODE_LABELS[mode] || mode,
+                onclick: () => {
+                  activeMode = mode;
+                  renderControls();
+                  renderTable();
+                },
+              }),
+            );
+          }
+
+          const roleTabs = document.getElementById("role-tabs");
+          roleTabs.innerHTML = "";
+          const showRoles = activeMode === "rankedSolo" || activeMode === "normal";
+          roleTabs.hidden = !showRoles;
+          if (showRoles) {
+            for (const r of ROLES) {
+              roleTabs.appendChild(
+                el("button", {
+                  type: "button",
+                  className: `filter-btn ${r.key === activeRole ? "active" : ""}`,
+                  textContent: r.label,
+                  onclick: () => {
+                    activeRole = r.key;
+                    renderControls();
+                    renderTable();
+                  },
+                }),
+              );
+            }
+          }
+        }
+
+        function renderTable() {
+          const tbody = document.getElementById("tier-tbody");
+          tbody.innerHTML = "";
+
+          const rawList = (metaData?.tierLists?.[activeMode] || []).slice();
+          const showRoles = activeMode === "rankedSolo" || activeMode === "normal";
+          const q = searchTerm.trim().toLowerCase();
+
+          const filtered = rawList.filter((entry) => {
+            if (showRoles && activeRole !== "all" && entry.role !== activeRole) return false;
+            if (q) {
+              const info = champInfo(entry.championId);
+              if (!info.name.toLowerCase().includes(q) && !info.slug.toLowerCase().includes(q)) {
+                return false;
+              }
+            }
+            return true;
+          });
+
+          filtered.sort((a, b) => {
+            if (sortKey === "name") {
+              return champInfo(a.championId).name.localeCompare(champInfo(b.championId).name) * sortDir;
+            }
+            if (sortKey === "tier") {
+              const td = ((TIER_RANK[a.tier] || 0) - (TIER_RANK[b.tier] || 0)) * sortDir;
+              if (td !== 0) return td;
+              return (a.winRate - b.winRate) * sortDir;
+            }
+            return ((Number(a[sortKey]) || 0) - (Number(b[sortKey]) || 0)) * sortDir;
+          });
+
+          if (filtered.length === 0) {
+            tbody.appendChild(
+              el("tr", {}, [el("td", { colspan: "9", className: "empty", textContent: "No champions match the current filter." })]),
+            );
+            return;
+          }
+
+          filtered.forEach((entry, idx) => {
+            const info = champInfo(entry.championId);
+            const countersWrap = el("div", { className: "counters-cell" });
+            for (const cid of (entry.counters || []).slice(0, 3)) {
+              const ci = champInfo(cid);
+              countersWrap.appendChild(
+                el("img", {
+                  className: "counter-icon",
+                  src: champIcon(ci.slug),
+                  alt: ci.name,
+                  title: `Counter: ${ci.name}`,
+                  loading: "lazy",
+                }),
+              );
+            }
+
+            const wrClass = entry.winRate >= 52 ? "wr-high" : entry.winRate < 48 ? "wr-low" : "";
+            const targetParams = new URLSearchParams({ mode: activeMode });
+            if (entry.role) targetParams.set("role", entry.role);
+
+            tbody.appendChild(
+              el(
+                "tr",
+                {
+                  onclick: () => {
+                    window.location.href = `/champions/${encodeURIComponent(info.slug.toLowerCase())}?${targetParams.toString()}`;
+                  },
+                },
+                [
+                  el("td", { className: "rank-num", textContent: String(idx + 1) }),
+                  el("td", {}, [
+                    el("div", { className: "champ-cell" }, [
+                      el("img", { className: "champ-icon", src: champIcon(info.slug), alt: info.name, loading: "lazy" }),
+                      el("span", { textContent: info.name }),
+                    ]),
+                  ]),
+                  el("td", {}, [el("span", { className: "role-tag", textContent: entry.role || "Any" })]),
+                  el("td", {}, [el("span", { className: `tier-badge ${tierClass(entry.tier)}`, textContent: entry.tier })]),
+                  el("td", { className: `num ${wrClass}`, textContent: `${Number(entry.winRate).toFixed(1)}%` }),
+                  el("td", { className: "num", textContent: `${Number(entry.pickRate).toFixed(1)}%` }),
+                  el("td", { className: "num", textContent: `${Number(entry.banRate).toFixed(1)}%` }),
+                  el("td", {}, [countersWrap]),
+                  el("td", { className: "num", textContent: String(entry.matches) }),
+                ],
+              ),
+            );
+          });
+        }
+
+        document.querySelectorAll("thead th[data-sort]").forEach((th) => {
+          th.addEventListener("click", () => {
+            const key = th.getAttribute("data-sort");
+            if (sortKey === key) sortDir *= -1;
+            else {
+              sortKey = key;
+              sortDir = key === "name" ? 1 : -1;
+            }
+            renderTable();
+          });
+        });
+
+        document.getElementById("search-input").addEventListener("input", (event) => {
+          searchTerm = event.target.value;
+          renderTable();
+        });
+
+        async function init() {
+          await loadChampionCatalog();
+          try {
+            const res = await fetch("/v1/meta/tierlist");
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            metaData = await res.json();
+            document.getElementById("patch-pill").textContent = `Patch ${metaData.patch || "?"}`;
+            document.getElementById("matches-pill").textContent = `${metaData.totalMatches || 0} matches`;
+            renderControls();
+            renderTable();
+          } catch {
+            document.getElementById("tier-tbody").innerHTML =
+              '<tr><td colspan="9" class="empty">Tier list not published yet. Run diff-server --sync and publish to /v1/meta/publish.</td></tr>';
+          }
+        }
+
+        init();
+      })();
+    </script>
+  </body>
+</html>

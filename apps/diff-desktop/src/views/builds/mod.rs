@@ -14,7 +14,7 @@ mod augments;
 mod items;
 mod matchups;
 pub mod model;
-mod overview;
+pub(crate) mod overview;
 
 use std::sync::Arc;
 
@@ -2139,7 +2139,7 @@ pub(super) fn make_rune_listener(
         if this.champ_comparing_original {
             return;
         }
-        let Some(b) = this.champ_build.as_ref() else {
+        let Some(b) = this.active_build_for_editor() else {
             return;
         };
         let base = b.runes.selected_perk_ids.clone();
@@ -2154,6 +2154,7 @@ pub(super) fn make_rune_listener(
         this.champ_custom_perks = Some(next);
         this.champ_synced_runes = false;
         this.champ_imported_build = false;
+        this.draft_sheet_synced = false;
         cx.notify();
     })
 }

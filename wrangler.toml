@@ -1,0 +1,17 @@
+# Cloudflare Pages configuration for diff (`getdiff.pages.dev`).
+# Never put secrets (RIOT_API_KEY, DISCORD_WEBHOOK_URL, META_PUBLISH_TOKEN)
+# in this file. Store them via `npx wrangler pages secret put` or `.dev.vars`.
+
+name = "getdiff"
+compatibility_date = "2026-01-01"
+pages_build_output_dir = "site"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "diff-db"
+database_id = "df72d872-181f-44bd-b41c-fe50854fa73c"
+migrations_dir = "migrations"
+
+[[r2_buckets]]
+binding = "STORAGE"
+bucket_name = "diff-storage"

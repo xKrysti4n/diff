@@ -1,0 +1,683 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Summoner Profile — diff</title>
+    <meta name="description" content="League of Legends player profile, match history, rank progress, and season stats powered by diff." />
+    <meta name="theme-color" content="#09090b" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="icon" href="/favicon.png" type="image/png" sizes="32x32" />
+    <style>
+      :root {
+        --surface-0: #09090b;
+        --surface-1: #0e0f14;
+        --surface-2: #14151c;
+        --surface-3: #1c1e28;
+        --border-subtle: rgba(255, 255, 255, 0.06);
+        --border-default: rgba(255, 255, 255, 0.1);
+        --border-strong: rgba(255, 255, 255, 0.16);
+        --text-primary: #f4f4f6;
+        --text-secondary: #a1a1aa;
+        --text-muted: #71717a;
+        --accent: #4ade80;
+        --accent-sky: #60a5fa;
+        --accent-gold: #e6b968;
+        --accent-red: #f87171;
+        --win-bg: rgba(74, 222, 128, 0.07);
+        --win-border: rgba(74, 222, 128, 0.28);
+        --loss-bg: rgba(248, 113, 113, 0.07);
+        --loss-border: rgba(248, 113, 113, 0.28);
+        --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        --sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+      }
+      * { box-sizing: border-box; }
+      html { color-scheme: dark; }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        background:
+          radial-gradient(640px 320px at 14% -8%, rgba(74, 222, 128, 0.09), transparent 70%),
+          radial-gradient(640px 320px at 88% 4%, rgba(96, 165, 250, 0.08), transparent 72%),
+          var(--surface-0);
+        color: var(--text-primary);
+        font-family: var(--sans);
+        -webkit-font-smoothing: antialiased;
+      }
+      a { color: var(--text-secondary); text-decoration: none; }
+      a:hover { color: var(--text-primary); }
+      button, input, select { font: inherit; color: inherit; }
+
+      .wrap { width: min(1120px, calc(100% - 32px)); margin: 0 auto; padding-bottom: 64px; }
+      .nav {
+        display: flex; align-items: center; justify-content: space-between;
+        gap: 16px; padding: 20px 0; flex-wrap: wrap;
+      }
+      .brand {
+        display: inline-flex; align-items: center; gap: 10px;
+        color: var(--text-primary); font-weight: 700; font-size: 18px;
+      }
+      .brand-mark {
+        width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center;
+        background: linear-gradient(135deg, var(--accent), #22c55e); color: #052e16;
+        font-weight: 800; font-family: var(--mono);
+      }
+      .nav-links { display: flex; align-items: center; gap: 18px; font-size: 14px; }
+
+      .search-bar {
+        display: flex; gap: 8px; background: var(--surface-1);
+        border: 1px solid var(--border-default); border-radius: 12px;
+        padding: 8px; margin-bottom: 24px; flex-wrap: wrap;
+      }
+      .search-bar select {
+        background: var(--surface-2); border: 1px solid var(--border-subtle);
+        border-radius: 8px; padding: 10px 12px; font-weight: 600; cursor: pointer;
+      }
+      .search-bar input {
+        flex: 1; min-width: 220px; background: transparent; border: none;
+        outline: none; padding: 10px 12px; font-size: 15px;
+      }
+      .btn {
+        display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+        border: 1px solid var(--border-default); background: var(--surface-2);
+        border-radius: 9px; padding: 10px 16px; font-weight: 600; font-size: 14px;
+        cursor: pointer; transition: border-color 120ms ease, background 120ms ease;
+      }
+      .btn:hover:not(:disabled) { border-color: var(--border-strong); background: var(--surface-3); }
+      .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+      .btn-primary {
+        background: var(--accent); color: #052e16; border-color: transparent;
+      }
+      .btn-primary:hover:not(:disabled) { background: #6ee7a0; }
+      .btn-gold {
+        background: rgba(230, 185, 104, 0.14); color: var(--accent-gold);
+        border-color: rgba(230, 185, 104, 0.35);
+      }
+
+      .card {
+        background: var(--surface-1); border: 1px solid var(--border-default);
+        border-radius: 14px; padding: 18px;
+      }
+      .profile-header {
+        display: flex; align-items: center; justify-content: space-between;
+        gap: 20px; flex-wrap: wrap; margin-bottom: 20px;
+      }
+      .profile-identity { display: flex; align-items: center; gap: 16px; }
+      .avatar-box { position: relative; width: 76px; height: 76px; flex-shrink: 0; }
+      .avatar-box img {
+        width: 76px; height: 76px; border-radius: 14px;
+        border: 2px solid var(--border-strong); background: var(--surface-2);
+        object-fit: cover;
+      }
+      .level-pill {
+        position: absolute; bottom: -8px; left: 50%; transform: translateX(-50%);
+        background: var(--surface-0); border: 1px solid var(--border-strong);
+        border-radius: 999px; padding: 1px 8px; font-size: 11px; font-family: var(--mono);
+      }
+      .riot-title { margin: 0; font-size: 26px; letter-spacing: -0.02em; }
+      .riot-tag { color: var(--text-muted); font-weight: 500; }
+      .profile-meta { color: var(--text-secondary); font-size: 13px; margin-top: 6px; display: flex; gap: 10px; flex-wrap: wrap; }
+      .pill {
+        display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px;
+        border-radius: 999px; background: var(--surface-2); border: 1px solid var(--border-subtle);
+        font-size: 12px; font-family: var(--mono); color: var(--text-secondary);
+      }
+      .profile-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+
+      .grid { display: grid; grid-template-columns: 320px 1fr; gap: 20px; align-items: start; }
+      @media (max-width: 880px) { .grid { grid-template-columns: 1fr; } }
+
+      .stack { display: flex; flex-direction: column; gap: 16px; }
+      .section-title {
+        margin: 0 0 12px; font-size: 13px; text-transform: uppercase;
+        letter-spacing: 0.08em; color: var(--text-muted);
+      }
+
+      .rank-row {
+        display: flex; justify-content: space-between; align-items: center;
+        padding: 10px 0; border-top: 1px solid var(--border-subtle);
+      }
+      .rank-row:first-of-type { border-top: none; padding-top: 0; }
+      .rank-tier { font-weight: 700; font-size: 16px; }
+      .rank-sub { font-size: 12px; color: var(--text-secondary); margin-top: 2px; }
+      .wr-good { color: var(--accent); }
+      .wr-bad { color: var(--accent-red); }
+
+      .champ-row {
+        display: grid; grid-template-columns: 34px 1fr auto; gap: 10px; align-items: center;
+        padding: 8px 0; border-top: 1px solid var(--border-subtle); font-size: 13px;
+      }
+      .champ-row:first-of-type { border-top: none; padding-top: 0; }
+      .champ-icon {
+        width: 34px; height: 34px; border-radius: 8px; background: var(--surface-2);
+        object-fit: cover; border: 1px solid var(--border-subtle);
+      }
+      .champ-name { font-weight: 600; }
+      .champ-sub { font-size: 12px; color: var(--text-muted); font-family: var(--mono); }
+      .champ-wr { text-align: right; font-family: var(--mono); }
+
+      .match-list { display: flex; flex-direction: column; gap: 10px; }
+      .match-card {
+        border-radius: 12px; border: 1px solid var(--border-default);
+        background: var(--surface-1); overflow: hidden;
+      }
+      .match-card.win { background: var(--win-bg); border-color: var(--win-border); }
+      .match-card.loss { background: var(--loss-bg); border-color: var(--loss-border); }
+      .match-row {
+        display: grid; grid-template-columns: 96px 52px 130px 1fr auto;
+        gap: 14px; align-items: center; padding: 12px 14px; cursor: pointer;
+      }
+      @media (max-width: 680px) {
+        .match-row { grid-template-columns: 1fr auto; }
+      }
+      .match-result { font-weight: 700; font-size: 13px; }
+      .match-card.win .match-result { color: var(--accent); }
+      .match-card.loss .match-result { color: var(--accent-red); }
+      .match-meta { font-size: 12px; color: var(--text-secondary); margin-top: 2px; }
+      .match-champ-img {
+        width: 48px; height: 48px; border-radius: 10px;
+        border: 1px solid var(--border-strong); background: var(--surface-2);
+      }
+      .kda-main { font-family: var(--mono); font-weight: 700; font-size: 15px; }
+      .kda-sub { font-size: 12px; color: var(--text-secondary); margin-top: 2px; }
+      .items-row { display: flex; gap: 4px; flex-wrap: wrap; }
+      .item-slot {
+        width: 28px; height: 28px; border-radius: 6px;
+        background: rgba(0, 0, 0, 0.35); border: 1px solid var(--border-subtle);
+        overflow: hidden;
+      }
+      .item-slot img { width: 100%; height: 100%; display: block; }
+      .match-stats { text-align: right; font-size: 12px; color: var(--text-secondary); font-family: var(--mono); }
+
+      .match-detail {
+        border-top: 1px solid var(--border-subtle);
+        background: rgba(9, 9, 11, 0.65); padding: 12px 14px; font-size: 12px;
+      }
+      .team-table { width: 100%; border-collapse: collapse; margin-top: 6px; }
+      .team-table th, .team-table td {
+        text-align: left; padding: 5px 6px; border-bottom: 1px solid var(--border-subtle);
+      }
+      .team-table th { color: var(--text-muted); font-weight: 600; }
+
+      .banner {
+        padding: 14px 16px; border-radius: 12px; border: 1px solid var(--border-default);
+        background: var(--surface-1); margin-bottom: 18px; font-size: 14px; color: var(--text-secondary);
+      }
+      .banner.error { border-color: var(--loss-border); color: #fecaca; background: var(--loss-bg); }
+      .banner.ok { border-color: var(--win-border); color: #bbf7d0; background: var(--win-bg); }
+      .empty-state { text-align: center; padding: 48px 20px; color: var(--text-secondary); }
+      footer {
+        margin-top: 48px; padding-top: 20px; border-top: 1px solid var(--border-subtle);
+        font-size: 12px; color: var(--text-muted); display: flex; justify-content: space-between;
+        gap: 12px; flex-wrap: wrap;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <header class="nav">
+        <a class="brand" href="/">
+          <span class="brand-mark">d</span>
+          diff
+        </a>
+        <nav class="nav-links" aria-label="Links">
+          <a href="/">Download</a>
+          <a href="/champions">Champions</a>
+          <a href="/summoners">Profiles</a>
+          <a href="/privacy">Privacy</a>
+          <a href="https://github.com/xKrysti4n/diff">GitHub</a>
+        </nav>
+      </header>
+
+      <form class="search-bar" id="search-form">
+        <select id="region-select" aria-label="Region">
+          <option value="eune">EUNE</option>
+          <option value="euw">EUW</option>
+          <option value="na">NA</option>
+          <option value="kr">KR</option>
+          <option value="jp">JP</option>
+          <option value="br">BR</option>
+          <option value="lan">LAN</option>
+          <option value="las">LAS</option>
+          <option value="oce">OCE</option>
+          <option value="tr">TR</option>
+          <option value="ru">RU</option>
+          <option value="me">ME</option>
+        </select>
+        <input
+          id="riotid-input"
+          type="text"
+          placeholder="Search Riot ID, e.g. Krysti4n#2137"
+          autocomplete="off"
+          required
+        />
+        <button class="btn btn-primary" type="submit">Search</button>
+      </form>
+
+      <div id="status-banner" class="banner" hidden></div>
+
+      <main id="content">
+        <div class="card empty-state">
+          <h2 style="margin-top:0; color: var(--text-primary);">Search a League of Legends Summoner</h2>
+          <p>Enter a region and Riot ID (<code>GameName#Tag</code>) above to view cached stats, rank history, match history, and yearly Wrapped.</p>
+        </div>
+      </main>
+
+      <footer>
+        <span>diff is not endorsed by Riot Games and does not reflect the views or opinions of Riot Games.</span>
+        <a href="/privacy">Privacy Policy</a>
+      </footer>
+    </div>
+
+    <script>
+      (() => {
+        const QUEUE_NAMES = {
+          420: "Ranked Solo",
+          440: "Ranked Flex",
+          450: "ARAM",
+          400: "Normal Draft",
+          490: "Quickplay",
+          1700: "Arena",
+          2400: "ARAM: Mayhem",
+        };
+        const RANK_QUEUE_LABELS = {
+          RANKED_SOLO_5x5: "Ranked Solo/Duo",
+          RANKED_FLEX_SR: "Ranked Flex",
+        };
+
+        let ddragonVersion = "15.24.1";
+        let cooldownTimer = null;
+
+        async function loadDdragonVersion() {
+          try {
+            const res = await fetch("https://ddragon.leagueoflegends.com/api/versions.json");
+            if (res.ok) {
+              const versions = await res.json();
+              if (Array.isArray(versions) && versions[0]) ddragonVersion = versions[0];
+            }
+          } catch {
+            // Keep default version
+          }
+        }
+
+        function ddragonIcon(iconId) {
+          return `https://ddragon.leagueoflegends.com/cdn/${ddragonVersion}/img/profileicon/${iconId}.png`;
+        }
+        function ddragonChamp(champName) {
+          const normalized = champName === "FiddleSticks" ? "Fiddlesticks" : champName;
+          return `https://ddragon.leagueoflegends.com/cdn/${ddragonVersion}/img/champion/${encodeURIComponent(normalized)}.png`;
+        }
+        function ddragonItem(itemId) {
+          return `https://ddragon.leagueoflegends.com/cdn/${ddragonVersion}/img/item/${itemId}.png`;
+        }
+
+        function setBanner(text, kind = "") {
+          const el = document.getElementById("status-banner");
+          if (!text) {
+            el.hidden = true;
+            return;
+          }
+          el.textContent = text;
+          el.className = `banner ${kind}`.trim();
+          el.hidden = false;
+        }
+
+        function formatRelative(unixSecOrMs) {
+          if (!unixSecOrMs) return "never";
+          const ms = unixSecOrMs > 1e12 ? unixSecOrMs : unixSecOrMs * 1000;
+          const diffSec = Math.max(0, Math.floor((Date.now() - ms) / 1000));
+          if (diffSec < 60) return `${diffSec}s ago`;
+          if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`;
+          if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h ago`;
+          return `${Math.floor(diffSec / 86400)}d ago`;
+        }
+
+        function formatDuration(sec) {
+          const m = Math.floor(sec / 60);
+          const s = sec % 60;
+          return `${m}m ${String(s).padStart(2, "0")}s`;
+        }
+
+        function el(tag, attrs = {}, children = []) {
+          const node = document.createElement(tag);
+          for (const [k, v] of Object.entries(attrs)) {
+            if (k === "className") node.className = v;
+            else if (k === "textContent") node.textContent = v;
+            else if (k.startsWith("on") && typeof v === "function") node.addEventListener(k.slice(2), v);
+            else if (v !== undefined && v !== null) node.setAttribute(k, String(v));
+          }
+          for (const child of children) {
+            if (child !== null && child !== undefined) {
+              node.appendChild(typeof child === "string" ? document.createTextNode(child) : child);
+            }
+          }
+          return node;
+        }
+
+        function parseRoute() {
+          const path = window.location.pathname.replace(/\/+$/, "");
+          const match = path.match(/^\/(?:lol\/)?summoners\/([^/]+)\/([^/]+)$/i);
+          if (!match) return null;
+          return {
+            region: decodeURIComponent(match[1]).toLowerCase(),
+            riotIdSlug: decodeURIComponent(match[2]),
+          };
+        }
+
+        function renderProfile(profile, route) {
+          const root = document.getElementById("content");
+          root.innerHTML = "";
+          const s = profile.summoner;
+          const year = new Date().getUTCFullYear();
+          const slug = `${s.gameName}-${s.tagLine}`;
+          document.title = `${s.gameName}#${s.tagLine} (${s.region.toUpperCase()}) — diff`;
+
+          const refreshBtn = el("button", {
+            className: "btn btn-primary",
+            type: "button",
+            id: "refresh-btn",
+            textContent: "Update",
+          });
+          const wrappedLink = el("a", {
+            className: "btn btn-gold",
+            href: `/wrapped/${year}/${encodeURIComponent(s.region)}/${encodeURIComponent(slug)}`,
+            textContent: `${year} Wrapped`,
+          });
+
+          function startCooldown(seconds) {
+            if (cooldownTimer) clearInterval(cooldownTimer);
+            let rem = Math.max(0, Math.floor(seconds));
+            const tick = () => {
+              if (rem <= 0) {
+                refreshBtn.disabled = false;
+                refreshBtn.textContent = "Update";
+                clearInterval(cooldownTimer);
+                cooldownTimer = null;
+                return;
+              }
+              refreshBtn.disabled = true;
+              refreshBtn.textContent = `Update (${rem}s)`;
+              rem -= 1;
+            };
+            tick();
+            if (rem > 0) cooldownTimer = setInterval(tick, 1000);
+          }
+
+          refreshBtn.addEventListener("click", async () => {
+            refreshBtn.disabled = true;
+            refreshBtn.textContent = "Updating…";
+            setBanner("Fetching latest matches from Riot API…");
+            try {
+              const res = await fetch(
+                `/v1/profile/${encodeURIComponent(route.region)}/${encodeURIComponent(route.riotIdSlug)}/refresh`,
+                { method: "POST" },
+              );
+              const data = await res.json();
+              if (res.status === 429 && data.profile) {
+                setBanner(`Cooldown active — try again in ${data.retryAfterSec}s.`, "");
+                renderProfile(data.profile, route);
+                return;
+              }
+              if (!res.ok) {
+                setBanner(data.error || `Refresh failed (HTTP ${res.status})`, "error");
+                refreshBtn.disabled = false;
+                refreshBtn.textContent = "Update";
+                return;
+              }
+              setBanner(`Updated! Fetched ${data.newMatchesFetched} new match(es).`, "ok");
+              renderProfile(data.profile, route);
+            } catch {
+              setBanner("Network error while refreshing profile.", "error");
+              refreshBtn.disabled = false;
+              refreshBtn.textContent = "Update";
+            }
+          });
+
+          if (profile.cooldownRemainingSec > 0) {
+            startCooldown(profile.cooldownRemainingSec);
+          }
+
+          const header = el("section", { className: "card profile-header" }, [
+            el("div", { className: "profile-identity" }, [
+              el("div", { className: "avatar-box" }, [
+                el("img", { src: ddragonIcon(s.profileIconId), alt: s.gameName }),
+                el("span", { className: "level-pill", textContent: String(s.summonerLevel) }),
+              ]),
+              el("div", {}, [
+                el("h1", { className: "riot-title" }, [
+                  s.gameName,
+                  el("span", { className: "riot-tag", textContent: ` #${s.tagLine}` }),
+                ]),
+                el("div", { className: "profile-meta" }, [
+                  el("span", { className: "pill", textContent: s.region.toUpperCase() }),
+                  el("span", { className: "pill", textContent: `${profile.totalStoredMatches} matches stored` }),
+                  el("span", { textContent: `Last updated ${formatRelative(s.lastRefreshedAt)}` }),
+                ]),
+              ]),
+            ]),
+            el("div", { className: "profile-actions" }, [refreshBtn, wrappedLink]),
+          ]);
+
+          // Sidebar: Ranks + Champion Stats
+          const rankCard = el("section", { className: "card" }, [
+            el("h2", { className: "section-title", textContent: "Ranked" }),
+          ]);
+          if (profile.ranks.length === 0) {
+            rankCard.appendChild(el("div", { className: "rank-sub", textContent: "Unranked" }));
+          } else {
+            for (const r of profile.ranks) {
+              const wrClass = r.winRate >= 52 ? "wr-good" : r.winRate < 48 ? "wr-bad" : "";
+              rankCard.appendChild(
+                el("div", { className: "rank-row" }, [
+                  el("div", {}, [
+                    el("div", { className: "rank-sub", textContent: RANK_QUEUE_LABELS[r.queueType] || r.queueType }),
+                    el("div", { className: "rank-tier", textContent: `${r.tier} ${r.rank} · ${r.lp} LP` }),
+                  ]),
+                  el("div", { style: "text-align:right;" }, [
+                    el("div", { className: `rank-tier ${wrClass}`, textContent: `${r.winRate}%` }),
+                    el("div", { className: "rank-sub", textContent: `${r.wins}W ${r.losses}L` }),
+                  ]),
+                ]),
+              );
+            }
+          }
+
+          const champCard = el("section", { className: "card" }, [
+            el("h2", { className: "section-title", textContent: "Champions (Stored)" }),
+          ]);
+          if (profile.championStats.length === 0) {
+            champCard.appendChild(el("div", { className: "rank-sub", textContent: "No matches stored yet." }));
+          } else {
+            for (const c of profile.championStats) {
+              const kda = ((c.avgKills + c.avgAssists) / Math.max(1, c.avgDeaths)).toFixed(2);
+              const wrClass = c.winRate >= 55 ? "wr-good" : c.winRate < 45 ? "wr-bad" : "";
+              champCard.appendChild(
+                el("div", { className: "champ-row" }, [
+                  el("img", { className: "champ-icon", src: ddragonChamp(c.championName), alt: c.championName }),
+                  el("div", {}, [
+                    el("div", { className: "champ-name", textContent: c.championName || `#${c.championId}` }),
+                    el("div", { className: "champ-sub", textContent: `${c.avgKills}/${c.avgDeaths}/${c.avgAssists} (${kda} KDA)` }),
+                  ]),
+                  el("div", { className: "champ-wr" }, [
+                    el("div", { className: wrClass, textContent: `${c.winRate}%` }),
+                    el("div", { className: "champ-sub", textContent: `${c.games}g` }),
+                  ]),
+                ]),
+              );
+            }
+          }
+
+          // Match History
+          const matchesCol = el("section", { className: "match-list" });
+          if (profile.recentMatches.length === 0) {
+            matchesCol.appendChild(
+              el("div", { className: "card empty-state", textContent: "No recent matches cached yet. Click Update to fetch." }),
+            );
+          } else {
+            for (const m of profile.recentMatches) {
+              const card = el("article", { className: `match-card ${m.win ? "win" : "loss"}` });
+              const detailBox = el("div", { className: "match-detail", hidden: "" });
+              let loadedDetail = false;
+
+              const kdaRatio = ((m.kills + m.assists) / Math.max(1, m.deaths)).toFixed(2);
+              const csPerMin = m.gameDuration > 0 ? ((m.cs * 60) / m.gameDuration).toFixed(1) : "0.0";
+              const itemsRow = el("div", { className: "items-row" });
+              for (const itemId of m.items.slice(0, 7)) {
+                const slot = el("div", { className: "item-slot" });
+                if (itemId > 0) {
+                  slot.appendChild(el("img", { src: ddragonItem(itemId), alt: `Item ${itemId}`, loading: "lazy" }));
+                }
+                itemsRow.appendChild(slot);
+              }
+
+              const row = el(
+                "div",
+                {
+                  className: "match-row",
+                  onclick: async () => {
+                    detailBox.hidden = !detailBox.hidden;
+                    if (!detailBox.hidden && !loadedDetail) {
+                      loadedDetail = true;
+                      detailBox.textContent = "Loading full scoreboard…";
+                      try {
+                        const res = await fetch(`/v1/match/${encodeURIComponent(m.matchId)}`);
+                        if (!res.ok) throw new Error();
+                        const detail = await res.json();
+                        renderScoreboard(detailBox, detail);
+                      } catch {
+                        detailBox.textContent = "Could not load match scoreboard.";
+                      }
+                    }
+                  },
+                },
+                [
+                  el("div", {}, [
+                    el("div", { className: "match-result", textContent: m.win ? "Victory" : "Defeat" }),
+                    el("div", { className: "match-meta", textContent: QUEUE_NAMES[m.queueId] || `Queue ${m.queueId}` }),
+                    el("div", { className: "match-meta", textContent: `${formatDuration(m.gameDuration)} · ${formatRelative(m.gameCreation)}` }),
+                  ]),
+                  el("img", { className: "match-champ-img", src: ddragonChamp(m.championName), alt: m.championName }),
+                  el("div", {}, [
+                    el("div", { className: "kda-main", textContent: `${m.kills} / ${m.deaths} / ${m.assists}` }),
+                    el("div", { className: "kda-sub", textContent: `${kdaRatio} KDA · ${m.cs} CS (${csPerMin}/m)` }),
+                  ]),
+                  itemsRow,
+                  el("div", { className: "match-stats" }, [
+                    el("div", { textContent: `${(m.damageDealt / 1000).toFixed(1)}k dmg` }),
+                    el("div", { textContent: `${m.visionScore} vis` }),
+                    m.pingsMissing > 0 ? el("div", { textContent: `${m.pingsMissing} ? pings` }) : null,
+                  ]),
+                ],
+              );
+
+              card.appendChild(row);
+              card.appendChild(detailBox);
+              matchesCol.appendChild(card);
+            }
+          }
+
+          const grid = el("div", { className: "grid" }, [
+            el("aside", { className: "stack" }, [rankCard, champCard]),
+            matchesCol,
+          ]);
+
+          root.appendChild(header);
+          root.appendChild(grid);
+        }
+
+        function renderScoreboard(container, detail) {
+          container.innerHTML = "";
+          const participants = detail?.info?.participants || [];
+          if (participants.length === 0) {
+            container.textContent = "No scoreboard data available.";
+            return;
+          }
+          const table = el("table", { className: "team-table" }, [
+            el("thead", {}, [
+              el("tr", {}, [
+                el("th", { textContent: "Team" }),
+                el("th", { textContent: "Player" }),
+                el("th", { textContent: "Champion" }),
+                el("th", { textContent: "K / D / A" }),
+                el("th", { textContent: "DMG" }),
+              ]),
+            ]),
+          ]);
+          const tbody = el("tbody");
+          for (const p of participants) {
+            const name = p.riotIdGameName
+              ? `${p.riotIdGameName}#${p.riotIdTagline || ""}`
+              : p.riot_id_name
+                ? `${p.riot_id_name}#${p.riot_id_tag || ""}`
+                : p.summonerName || "Player";
+            const dmg = p.totalDamageDealtToChampions ?? p.damage_dealt ?? 0;
+            const champ = p.championName ?? p.champion_name ?? "";
+            const team = (p.teamId ?? p.team_id) === 100 ? "Blue" : "Red";
+            tbody.appendChild(
+              el("tr", {}, [
+                el("td", { textContent: team }),
+                el("td", { textContent: name }),
+                el("td", { textContent: champ }),
+                el("td", { textContent: `${p.kills}/${p.deaths}/${p.assists}` }),
+                el("td", { textContent: `${(dmg / 1000).toFixed(1)}k` }),
+              ]),
+            );
+          }
+          table.appendChild(tbody);
+          container.appendChild(table);
+        }
+
+        document.getElementById("search-form").addEventListener("submit", (event) => {
+          event.preventDefault();
+          const region = document.getElementById("region-select").value;
+          const raw = document.getElementById("riotid-input").value.trim();
+          const normalized = raw.includes("#") ? raw.replace("#", "-") : raw;
+          if (!normalized.includes("-")) {
+            setBanner("Enter a full Riot ID including tag, e.g. Krysti4n#2137.", "error");
+            return;
+          }
+          window.location.href = `/lol/summoners/${encodeURIComponent(region)}/${encodeURIComponent(normalized)}`;
+        });
+
+        async function init() {
+          await loadDdragonVersion();
+          const route = parseRoute();
+          if (!route) return;
+
+          const select = document.getElementById("region-select");
+          if (select.querySelector(`option[value="${route.region}"]`)) {
+            select.value = route.region;
+          }
+          const dashIdx = route.riotIdSlug.lastIndexOf("-");
+          if (dashIdx > 0) {
+            document.getElementById("riotid-input").value =
+              `${route.riotIdSlug.slice(0, dashIdx)}#${route.riotIdSlug.slice(dashIdx + 1)}`;
+          }
+
+          setBanner("Loading profile…");
+          try {
+            const res = await fetch(
+              `/v1/profile/${encodeURIComponent(route.region)}/${encodeURIComponent(route.riotIdSlug)}?auto=1`,
+            );
+            const data = await res.json();
+            if (!res.ok || !data.profile) {
+              setBanner(data.error || "Summoner not found.", "error");
+              return;
+            }
+            setBanner(
+              data.cached
+                ? ""
+                : `Indexed new profile (${data.newMatchesFetched || 0} matches loaded).`,
+              data.cached ? "" : "ok",
+            );
+            renderProfile(data.profile, route);
+          } catch {
+            setBanner("Could not reach profile API.", "error");
+          }
+        }
+
+        init();
+      })();
+    </script>
+  </body>
+</html>

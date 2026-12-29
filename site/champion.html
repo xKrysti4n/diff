@@ -1,0 +1,542 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Champion Build — diff</title>
+    <meta name="description" content="Optimal League of Legends builds, runes, skill order, and matchups powered by diff." />
+    <meta name="theme-color" content="#09090b" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="icon" href="/favicon.png" type="image/png" sizes="32x32" />
+    <style>
+      :root {
+        --surface-0: #09090b;
+        --surface-1: #0e0f14;
+        --surface-2: #14151c;
+        --surface-3: #1c1e28;
+        --border-subtle: rgba(255, 255, 255, 0.06);
+        --border-default: rgba(255, 255, 255, 0.1);
+        --border-strong: rgba(255, 255, 255, 0.18);
+        --text-primary: #f4f4f6;
+        --text-secondary: #a1a1aa;
+        --text-muted: #71717a;
+        --accent: #4ade80;
+        --accent-sky: #60a5fa;
+        --accent-gold: #e6b968;
+        --accent-red: #f87171;
+        --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        --sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+      }
+      * { box-sizing: border-box; }
+      html { color-scheme: dark; }
+      body {
+        margin: 0; min-height: 100vh; color: var(--text-primary); font-family: var(--sans);
+        background:
+          radial-gradient(680px 340px at 14% -8%, rgba(74, 222, 128, 0.09), transparent 70%),
+          radial-gradient(640px 320px at 88% 4%, rgba(96, 165, 250, 0.08), transparent 72%),
+          var(--surface-0);
+        -webkit-font-smoothing: antialiased;
+      }
+      a { color: var(--text-secondary); text-decoration: none; }
+      a:hover { color: var(--text-primary); }
+      button { font: inherit; color: inherit; }
+
+      .wrap { width: min(1120px, calc(100% - 32px)); margin: 0 auto; padding-bottom: 64px; }
+      .nav {
+        display: flex; align-items: center; justify-content: space-between;
+        gap: 16px; padding: 20px 0; flex-wrap: wrap;
+      }
+      .brand { display: inline-flex; align-items: center; gap: 10px; color: var(--text-primary); font-weight: 700; font-size: 18px; }
+      .brand-mark {
+        width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center;
+        background: linear-gradient(135deg, var(--accent), #22c55e); color: #052e16;
+        font-weight: 800; font-family: var(--mono);
+      }
+      .nav-links { display: flex; align-items: center; gap: 18px; font-size: 14px; }
+
+      .card {
+        background: var(--surface-1); border: 1px solid var(--border-default);
+        border-radius: 14px; padding: 18px;
+      }
+      .hero {
+        display: flex; justify-content: space-between; align-items: center;
+        gap: 20px; flex-wrap: wrap; margin-bottom: 18px;
+      }
+      .champ-head { display: flex; align-items: center; gap: 16px; }
+      .champ-avatar {
+        width: 76px; height: 76px; border-radius: 14px;
+        border: 2px solid var(--border-strong); background: var(--surface-2);
+      }
+      h1 { margin: 0; font-size: 28px; letter-spacing: -0.02em; }
+      .subtitle { color: var(--text-secondary); margin: 4px 0 8px; font-size: 14px; }
+      .pills { display: flex; gap: 8px; flex-wrap: wrap; }
+      .pill {
+        display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px;
+        border-radius: 999px; background: var(--surface-2); border: 1px solid var(--border-default);
+        font-size: 12px; font-family: var(--mono); color: var(--text-secondary);
+      }
+      .tab-btn {
+        border: 1px solid var(--border-default); background: var(--surface-2);
+        border-radius: 9px; padding: 7px 12px; font-size: 13px; font-weight: 600;
+        cursor: pointer; text-transform: capitalize;
+      }
+      .tab-btn.active {
+        background: rgba(74, 222, 128, 0.14); color: var(--accent);
+        border-color: rgba(74, 222, 128, 0.4);
+      }
+
+      .kpi-row {
+        display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+        gap: 12px; margin-bottom: 18px;
+      }
+      .kpi { background: var(--surface-1); border: 1px solid var(--border-default); border-radius: 12px; padding: 14px; }
+      .kpi-label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--text-muted); }
+      .kpi-val { font-size: 22px; font-weight: 800; font-family: var(--mono); margin-top: 4px; }
+      .wr-good { color: var(--accent); }
+      .wr-bad { color: var(--accent-red); }
+
+      .grid { display: grid; grid-template-columns: 1.3fr 1fr; gap: 18px; align-items: start; }
+      @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+      .stack { display: flex; flex-direction: column; gap: 16px; }
+      .section-title {
+        margin: 0 0 12px; font-size: 12px; text-transform: uppercase;
+        letter-spacing: 0.08em; color: var(--text-muted);
+      }
+
+      .item-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+      .item-group { margin-bottom: 14px; }
+      .item-group:last-child { margin-bottom: 0; }
+      .group-label { font-size: 12px; color: var(--text-secondary); margin-bottom: 6px; }
+      .icon-tile {
+        width: 40px; height: 40px; border-radius: 9px; overflow: hidden;
+        border: 1px solid var(--border-default); background: var(--surface-2);
+        display: grid; place-items: center; font-family: var(--mono); font-size: 11px;
+      }
+      .icon-tile img { width: 100%; height: 100%; display: block; }
+      .arrow { color: var(--text-muted); font-family: var(--mono); }
+
+      .rune-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+      .rune-chip {
+        display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px;
+        border-radius: 10px; background: var(--surface-2); border: 1px solid var(--border-subtle);
+        font-size: 12px;
+      }
+      .rune-chip img { width: 22px; height: 22px; }
+
+      .skill-priority { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+      .skill-key {
+        width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center;
+        font-family: var(--mono); font-weight: 800; font-size: 13px;
+        background: var(--surface-2); border: 1px solid var(--border-default);
+      }
+      .skill-key.Q { color: var(--accent-sky); border-color: rgba(96, 165, 250, 0.4); }
+      .skill-key.W { color: var(--accent); border-color: rgba(74, 222, 128, 0.4); }
+      .skill-key.E { color: var(--accent-gold); border-color: rgba(230, 185, 104, 0.4); }
+      .skill-key.R { color: var(--accent-red); border-color: rgba(248, 113, 113, 0.4); }
+      .skill-seq { display: flex; gap: 4px; flex-wrap: wrap; }
+      .skill-step {
+        width: 24px; height: 24px; border-radius: 5px; display: grid; place-items: center;
+        font-size: 11px; font-family: var(--mono); font-weight: 700;
+        background: var(--surface-2); border: 1px solid var(--border-subtle);
+      }
+
+      .matchup-row {
+        display: grid; grid-template-columns: 32px 1fr auto; gap: 10px; align-items: center;
+        padding: 8px 0; border-top: 1px solid var(--border-subtle); font-size: 13px;
+        cursor: pointer;
+      }
+      .matchup-row:first-of-type { border-top: none; padding-top: 0; }
+      .matchup-row:hover { color: var(--text-primary); }
+      .matchup-icon { width: 32px; height: 32px; border-radius: 8px; border: 1px solid var(--border-subtle); }
+      .matchup-stat { text-align: right; font-family: var(--mono); font-size: 12px; }
+      .empty { color: var(--text-secondary); padding: 28px; text-align: center; }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <header class="nav">
+        <a class="brand" href="/"><span class="brand-mark">d</span> diff</a>
+        <nav class="nav-links" aria-label="Links">
+          <a href="/">Download</a>
+          <a href="/champions" style="color:var(--text-primary); font-weight:600;">Champions</a>
+          <a href="/summoners">Profiles</a>
+          <a href="/privacy">Privacy</a>
+        </nav>
+      </header>
+
+      <main id="root">
+        <div class="card empty">Loading champion build…</div>
+      </main>
+    </div>
+
+    <script>
+      (() => {
+        const MODE_LABELS = {
+          rankedSolo: "Ranked Solo",
+          aram: "ARAM",
+          arena: "Arena",
+          normal: "Normal",
+          aramMayhem: "ARAM: Mayhem",
+        };
+        const SPELL_KEYS = {
+          1: "SummonerBoost",
+          3: "SummonerExhaust",
+          4: "SummonerFlash",
+          6: "SummonerHaste",
+          7: "SummonerHeal",
+          11: "SummonerSmite",
+          12: "SummonerTeleport",
+          14: "SummonerDot",
+          21: "SummonerBarrier",
+          32: "SummonerSnowball",
+        };
+
+        let ddragonVersion = "15.24.1";
+        let champById = new Map();
+        let champBySlug = new Map();
+        let runeById = new Map();
+
+        function el(tag, attrs = {}, children = []) {
+          const node = document.createElement(tag);
+          for (const [k, v] of Object.entries(attrs)) {
+            if (k === "className") node.className = v;
+            else if (k === "textContent") node.textContent = v;
+            else if (k.startsWith("on") && typeof v === "function") node.addEventListener(k.slice(2), v);
+            else if (v !== undefined && v !== null) node.setAttribute(k, String(v));
+          }
+          for (const c of children) {
+            if (c !== null && c !== undefined) {
+              node.appendChild(typeof c === "string" ? document.createTextNode(c) : c);
+            }
+          }
+          return node;
+        }
+
+        function normalizeSlug(s) {
+          return String(s || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+        }
+
+        async function loadDdragonData() {
+          try {
+            const vRes = await fetch("https://ddragon.leagueoflegends.com/api/versions.json");
+            if (vRes.ok) {
+              const versions = await vRes.json();
+              if (Array.isArray(versions) && versions[0]) ddragonVersion = versions[0];
+            }
+          } catch {
+            // keep default
+          }
+
+          const [cRes, rRes] = await Promise.all([
+            fetch(`https://ddragon.leagueoflegends.com/cdn/${ddragonVersion}/data/en_US/champion.json`).catch(() => null),
+            fetch(`https://ddragon.leagueoflegends.com/cdn/${ddragonVersion}/data/en_US/runesReforged.json`).catch(() => null),
+          ]);
+
+          if (cRes && cRes.ok) {
+            const data = await cRes.json();
+            for (const c of Object.values(data.data || {})) {
+              const info = { id: Number(c.key), slug: c.id, name: c.name, title: c.title };
+              champById.set(info.id, info);
+              champBySlug.set(normalizeSlug(info.slug), info);
+              champBySlug.set(normalizeSlug(info.name), info);
+            }
+          }
+          if (rRes && rRes.ok) {
+            const trees = await rRes.json();
+            for (const tree of trees || []) {
+              runeById.set(Number(tree.id), { name: tree.name, icon: tree.icon });
+              for (const slot of tree.slots || []) {
+                for (const rune of slot.runes || []) {
+                  runeById.set(Number(rune.id), { name: rune.name, icon: rune.icon });
+                }
+              }
+            }
+          }
+        }
+
+        function champIcon(slug) {
+          return `https://ddragon.leagueoflegends.com/cdn/${ddragonVersion}/img/champion/${encodeURIComponent(slug)}.png`;
+        }
+        function itemIcon(itemId) {
+          return `https://ddragon.leagueoflegends.com/cdn/${ddragonVersion}/img/item/${itemId}.png`;
+        }
+        function spellIcon(spellId) {
+          const key = SPELL_KEYS[Number(spellId)] || "SummonerFlash";
+          return `https://ddragon.leagueoflegends.com/cdn/${ddragonVersion}/img/spell/${key}.png`;
+        }
+        function runeIcon(path) {
+          return `https://ddragon.leagueoflegends.com/cdn/img/${path}`;
+        }
+
+        function computeSkillPriority(order) {
+          const counts = { Q: 0, W: 0, E: 0 };
+          const firstMax = [];
+          for (const k of order || []) {
+            if (k in counts) {
+              counts[k] += 1;
+              if (counts[k] === 5 && !firstMax.includes(k)) firstMax.push(k);
+            }
+          }
+          for (const k of ["Q", "W", "E"]) {
+            if (!firstMax.includes(k)) firstMax.push(k);
+          }
+          return firstMax;
+        }
+
+        function renderBuild(root, champ, payload, selectedIdx) {
+          root.innerHTML = "";
+          const builds = payload.builds || [];
+          if (builds.length === 0) {
+            root.appendChild(el("div", { className: "card empty", textContent: `No build data indexed for ${champ.name} yet.` }));
+            return;
+          }
+
+          const build = builds[selectedIdx] || builds[0];
+          const tierEntries = payload.tierEntries?.[build.mode] || [];
+          const tierMatch =
+            tierEntries.find((e) => !build.role || e.role === build.role) || tierEntries[0];
+
+          document.title = `${champ.name} Build (${build.role || MODE_LABELS[build.mode] || build.mode}) — diff`;
+
+          const tabs = el("div", { className: "pills" });
+          builds.forEach((b, idx) => {
+            const label = b.role
+              ? `${MODE_LABELS[b.mode] || b.mode} · ${b.role}`
+              : MODE_LABELS[b.mode] || b.mode;
+            tabs.appendChild(
+              el("button", {
+                type: "button",
+                className: `tab-btn ${idx === selectedIdx ? "active" : ""}`,
+                textContent: label,
+                onclick: () => renderBuild(root, champ, payload, idx),
+              }),
+            );
+          });
+
+          root.appendChild(
+            el("section", { className: "card hero" }, [
+              el("div", { className: "champ-head" }, [
+                el("img", { className: "champ-avatar", src: champIcon(champ.slug), alt: champ.name }),
+                el("div", {}, [
+                  el("h1", { textContent: champ.name }),
+                  el("div", { className: "subtitle", textContent: champ.title || "" }),
+                  el("div", { className: "pills" }, [
+                    el("span", { className: "pill", textContent: `Patch ${build.patch || payload.patch}` }),
+                    tierMatch ? el("span", { className: "pill", textContent: `Tier ${tierMatch.tier}` }) : null,
+                    el("span", { className: "pill", textContent: `${build.analytics?.totalGames || tierMatch?.matches || 0} games` }),
+                  ]),
+                ]),
+              ]),
+              tabs,
+            ]),
+          );
+
+          const wr = Number(build.winRate || tierMatch?.winRate || 0);
+          const pr = Number(build.pickRate || tierMatch?.pickRate || 0);
+          const br = Number(tierMatch?.banRate || 0);
+
+          root.appendChild(
+            el("section", { className: "kpi-row" }, [
+              el("div", { className: "kpi" }, [
+                el("div", { className: "kpi-label", textContent: "Win Rate" }),
+                el("div", { className: `kpi-val ${wr >= 51 ? "wr-good" : wr < 49 ? "wr-bad" : ""}`, textContent: `${wr.toFixed(1)}%` }),
+              ]),
+              el("div", { className: "kpi" }, [
+                el("div", { className: "kpi-label", textContent: "Pick Rate" }),
+                el("div", { className: "kpi-val", textContent: `${pr.toFixed(1)}%` }),
+              ]),
+              el("div", { className: "kpi" }, [
+                el("div", { className: "kpi-label", textContent: "Ban Rate" }),
+                el("div", { className: "kpi-val", textContent: `${br.toFixed(1)}%` }),
+              ]),
+              el("div", { className: "kpi" }, [
+                el("div", { className: "kpi-label", textContent: "Sample Size" }),
+                el("div", { className: "kpi-val", textContent: String(build.analytics?.totalGames || tierMatch?.matches || 0) }),
+              ]),
+            ]),
+          );
+
+          // Items Card
+          const itemsCard = el("section", { className: "card" }, [
+            el("h2", { className: "section-title", textContent: "Recommended Items" }),
+          ]);
+          const itemGroups = [
+            ["Starting Items", build.items?.starter || [], false],
+            ["Boots", build.items?.boots || [], false],
+            ["Core Build", build.items?.core || [], true],
+            ["Situational", build.items?.situational || [], false],
+          ];
+          for (const [label, ids, withArrows] of itemGroups) {
+            if (!ids || ids.length === 0) continue;
+            const row = el("div", { className: "item-row" });
+            ids.forEach((itemId, idx) => {
+              if (withArrows && idx > 0) row.appendChild(el("span", { className: "arrow", textContent: "→" }));
+              row.appendChild(
+                el("div", { className: "icon-tile", title: `Item #${itemId}` }, [
+                  el("img", { src: itemIcon(itemId), alt: `Item ${itemId}`, loading: "lazy" }),
+                ]),
+              );
+            });
+            itemsCard.appendChild(
+              el("div", { className: "item-group" }, [
+                el("div", { className: "group-label", textContent: label }),
+                row,
+              ]),
+            );
+          }
+
+          // Spells + Skill Order Card
+          const spellsRow = el("div", { className: "item-row", style: "margin-bottom:16px;" });
+          for (const sid of build.summonerSpells || []) {
+            spellsRow.appendChild(
+              el("div", { className: "icon-tile", title: SPELL_KEYS[sid] || `Spell ${sid}` }, [
+                el("img", { src: spellIcon(sid), alt: `Spell ${sid}` }),
+              ]),
+            );
+          }
+          const priority = computeSkillPriority(build.skillOrder);
+          const prioRow = el("div", { className: "skill-priority" });
+          priority.forEach((k, idx) => {
+            if (idx > 0) prioRow.appendChild(el("span", { className: "arrow", textContent: ">" }));
+            prioRow.appendChild(el("span", { className: `skill-key ${k}`, textContent: k }));
+          });
+          const seqRow = el("div", { className: "skill-seq" });
+          (build.skillOrder || []).slice(0, 18).forEach((k, idx) => {
+            seqRow.appendChild(
+              el("span", { className: `skill-step ${k}`, title: `Level ${idx + 1}: ${k}`, textContent: k }),
+            );
+          });
+
+          const skillsCard = el("section", { className: "card" }, [
+            el("h2", { className: "section-title", textContent: "Summoner Spells & Skill Order" }),
+            spellsRow,
+            prioRow,
+            seqRow,
+          ]);
+
+          // Runes Card
+          const runesCard = el("section", { className: "card" }, [
+            el("h2", { className: "section-title", textContent: "Runes" }),
+          ]);
+          const runeRow = el("div", { className: "rune-row" });
+          for (const pid of build.runes?.selectedPerkIds || []) {
+            const info = runeById.get(Number(pid));
+            runeRow.appendChild(
+              el("div", { className: "rune-chip" }, [
+                info?.icon ? el("img", { src: runeIcon(info.icon), alt: info.name }) : null,
+                el("span", { textContent: info?.name || `Perk #${pid}` }),
+              ]),
+            );
+          }
+          runesCard.appendChild(runeRow);
+
+          // Matchups Card
+          const matchups = (build.matchups || []).slice();
+          const hard = matchups.slice().sort((a, b) => a.winRate - b.winRate).slice(0, 6);
+          const easy = matchups.slice().sort((a, b) => b.winRate - a.winRate).slice(0, 6);
+
+          function buildMatchupCard(title, list) {
+            const card = el("section", { className: "card" }, [
+              el("h2", { className: "section-title", textContent: title }),
+            ]);
+            if (list.length === 0) {
+              card.appendChild(el("div", { className: "subtitle", textContent: "Not enough matchup samples yet." }));
+              return card;
+            }
+            for (const m of list) {
+              const opp = champById.get(Number(m.opponentId)) || {
+                id: m.opponentId,
+                slug: String(m.opponentId),
+                name: `Champion #${m.opponentId}`,
+              };
+              const wrCls = m.winRate >= 50 ? "wr-good" : "wr-bad";
+              card.appendChild(
+                el(
+                  "div",
+                  {
+                    className: "matchup-row",
+                    onclick: () => {
+                      window.location.href = `/champions/${encodeURIComponent(opp.slug.toLowerCase())}`;
+                    },
+                  },
+                  [
+                    el("img", { className: "matchup-icon", src: champIcon(opp.slug), alt: opp.name, loading: "lazy" }),
+                    el("div", { textContent: opp.name }),
+                    el("div", { className: "matchup-stat" }, [
+                      el("div", { className: wrCls, textContent: `${Number(m.winRate).toFixed(1)}% WR` }),
+                      el("div", { style: "color:var(--text-muted);", textContent: `${m.matches}g` }),
+                    ]),
+                  ],
+                ),
+              );
+            }
+            return card;
+          }
+
+          root.appendChild(
+            el("div", { className: "grid" }, [
+              el("div", { className: "stack" }, [itemsCard, skillsCard, runesCard]),
+              el("div", { className: "stack" }, [
+                buildMatchupCard("Tough Matchups (Counters)", hard),
+                buildMatchupCard("Good Matchups", easy),
+              ]),
+            ]),
+          );
+        }
+
+        async function init() {
+          const root = document.getElementById("root");
+          await loadDdragonData();
+
+          const path = window.location.pathname.replace(/\/+$/, "");
+          const m = path.match(/^\/champions\/([^/]+)$/i);
+          if (!m) {
+            window.location.href = "/champions";
+            return;
+          }
+          const rawSlug = decodeURIComponent(m[1]);
+          const champ =
+            (/^\d+$/.test(rawSlug) ? champById.get(Number(rawSlug)) : null) ||
+            champBySlug.get(normalizeSlug(rawSlug)) || {
+              id: Number(rawSlug) || 0,
+              slug: rawSlug,
+              name: rawSlug,
+              title: "",
+            };
+
+          if (!champ.id) {
+            root.innerHTML = "";
+            root.appendChild(el("div", { className: "card empty", textContent: `Unknown champion "${rawSlug}".` }));
+            return;
+          }
+
+          try {
+            const res = await fetch(`/v1/meta/champions/${champ.id}`);
+            const data = await res.json();
+            if (!res.ok) {
+              root.innerHTML = "";
+              root.appendChild(el("div", { className: "card empty", textContent: data.error || "No build data available yet." }));
+              return;
+            }
+            const params = new URLSearchParams(window.location.search);
+            const wantMode = params.get("mode");
+            const wantRole = params.get("role");
+            let selectedIdx = 0;
+            if (wantMode || wantRole) {
+              const found = (data.builds || []).findIndex(
+                (b) => (!wantMode || b.mode === wantMode) && (!wantRole || b.role === wantRole),
+              );
+              if (found >= 0) selectedIdx = found;
+            }
+            renderBuild(root, champ, data, selectedIdx);
+          } catch {
+            root.innerHTML = "";
+            root.appendChild(el("div", { className: "card empty", textContent: "Failed to load champion build from R2." }));
+          }
+        }
+
+        init();
+      })();
+    </script>
+  </body>
+</html>

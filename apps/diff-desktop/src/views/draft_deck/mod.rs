@@ -1,51 +1,767 @@
-//! Draft view — left/right team rails, Rift hero win-probability band, control strip,
-//! suggestion cards grid, and tactical lead / build-sheet handoff.
+//! Draft / In-Game view — Patyna design system (V4 prototype implemented natively in GPUI).
+//!
+//! Layout structure:
+//! - Unified animated Patyna landscape backdrop (shared with Tier List and Builds)
+//! - Clean Patyna masthead over the landscape (mode/role kicker, phase title, quick actions)
+//! - Framed Patyna `.sheet` card:
+//!   - `.tools` toolbar: Bans | Picks | Setup | In-game + mode/role + practice controls
+//!   - Pinned top 5v5 Team Lineup bar (clickable ally slots to suggest picks, enemy slots, bans)
+//!   - Persistent Win Probability bar (always visible across Bans, Picks, Setup, Items, In-game)
+//!   - Phase content:
+//!     - Bans / Picks / Ally Suggestions: Splash-art Hero card + Blitz-style 4-col candidate cards
+//!     - Setup: Native Patyna Builds Overview (3-col Trio) & Items (6-col Shop) + Sync CTA
+//!     - In-game: Matchup hero plan + customized Runes/Spells + Build Path + Teamfight profile
 
 mod deck;
-mod rails;
+mod lineup;
+mod setup_ingame;
 
-use diff_graphics::{ImageLookup, champion_region_profile, hatched_bar_image};
-use diff_types::{ChampionId, DraftSlot, DraftState, GameMode, Role};
+use diff_graphics::ImageLookup;
+use diff_types::{AppPhase, ChampionId, DraftState, GameMode, Role};
 use diff_ui::{
-    ACCENT_EMERALD, ACCENT_GOLD, FONT_DISPLAY, FONT_MONO, FONT_SANS, SURFACE_0, SURFACE_1,
-    SURFACE_2, SURFACE_3, TEXT_PRIMARY, TEXT_SECONDARY, c, c_alpha, dither_rule, game_icon,
-    tier_hex, white_a,
+    FONT_DISPLAY, FONT_MONO, FONT_SANS, PATYNA_ACCENT, PATYNA_BASE, PATYNA_COAL, PATYNA_GOLD_TEXT,
+    PATYNA_HOVER, PATYNA_IMPORT_BG, PATYNA_RAISED, PATYNA_SELECTED_ROW, PATYNA_SURFACE,
+    PATYNA_TEXT_MUTED, PATYNA_TEXT_PRIMARY, PATYNA_TEXT_SECONDARY, black_a, c, c_alpha, game_icon,
+    patyna_border, patyna_frame, patyna_tier_hex, white_a,
 };
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, Context, MouseButton, SharedString, div, img, linear_color_stop, linear_gradient,
-    px, relative, svg,
+    AnyElement, BoxShadow, Context, MouseButton, ObjectFit, SharedString, div, img,
+    linear_color_stop, linear_gradient, point, px, relative, svg,
 };
 use gpui_component::input::Input;
 use gpui_component::scroll::Scrollbar;
 
-use crate::data::{fmt_delta, fmt_pct, mode_label, role_icon_path, role_label};
+use crate::data::{fmt_delta, fmt_pct, mode_label, role_label, tier_label};
 use crate::models::{
-    DraftDockSection, DraftPhaseTab, DraftPickerTarget, DraftRuneTab, PaletteMode,
+    DraftCandidate, DraftPhaseTab, DraftPickerTarget, DraftSetupTab, PaletteMode,
     create_empty_draft, create_sample_draft, draft_view_candidates,
 };
 use crate::shell::DiffDesktopShell;
+use crate::views::builds::model::{
+    build_choices, default_six_slots, effective_six_slots, ordered_spell_pair, spell_pair_options,
+};
+use crate::views::builds::overview::OverviewRenderCtx;
+use crate::views::tierlist::landscape::patyna_backdrop_geometry;
 
 pub use crate::views::shared::{
     ability_icon_url, fmt_compact_games as fmt_compact_draft, rune_style_meta as draft_style_meta,
     wr_color as wr_color_draft,
 };
 
-const ROLES_FIVE: [Role; 5] = [Role::Top, Role::Jungle, Role::Mid, Role::Adc, Role::Support];
+pub(super) const ROLES_FIVE: [Role; 5] =
+    [Role::Top, Role::Jungle, Role::Mid, Role::Adc, Role::Support];
+pub(super) const BLUE_TEAM_HEX: u32 = 0x88c9ff;
+pub(super) const RED_TEAM_HEX: u32 = 0xffab91;
 
-fn loading_url(key: &str) -> String {
-    format!("https://ddragon.leagueoflegends.com/cdn/img/champion/loading/{key}_0.jpg")
+pub(super) fn splash_url(key: &str) -> String {
+    format!("https://ddragon.leagueoflegends.com/cdn/img/champion/splash/{key}_0.jpg")
+}
+
+pub(super) struct DraftRenderState {
+    pub view_draft: DraftState,
+    pub helping_ally: bool,
+    pub effective_phase: DraftPhaseTab,
+    pub base_win_prob: f32,
+    pub projected_win_prob: f32,
+    pub effective_delta: f32,
+    pub candidates: Vec<DraftCandidate>,
+    pub selected_candidate: Option<DraftCandidate>,
+    pub local_champ_id: ChampionId,
+    pub active_preview_champ: Option<(Role, ChampionId)>,
+    pub enemy_lane_champ: Option<diff_types::ChampionSummary>,
+    pub is_live: bool,
 }
 
 impl DiffDesktopShell {
-    pub(crate) fn draft_phase_tab_is_ban(&self) -> bool {
-        self.draft_phase_tab == DraftPhaseTab::Ban
-    }
-}
+    fn compute_draft_state(&mut self, cx: &mut Context<Self>) -> DraftRenderState {
+        let view_draft: DraftState = self
+            .draft_analyzed
+            .clone()
+            .unwrap_or_else(|| self.draft.clone());
+        let is_live = self.snapshot.draft.is_some();
+        let helping_ally = self.draft_active_role != self.draft_local_role
+            && matches!(
+                self.draft_phase_tab,
+                DraftPhaseTab::Pick | DraftPhaseTab::Build
+            );
 
-fn selected_champ_info(
-    catalog: &crate::data::CatalogIndex,
-    cid: Option<ChampionId>,
-) -> Option<diff_types::ChampionSummary> {
-    cid.and_then(|id| catalog.champions.get(&id).cloned())
+        // When helping an ally, always show the Picks card grid for that ally's role
+        let effective_phase = if helping_ally {
+            DraftPhaseTab::Pick
+        } else {
+            self.draft_phase_tab
+        };
+        let for_ban = effective_phase == DraftPhaseTab::Ban;
+
+        let has_any_locked = self.draft.allies.iter().any(|s| s.champion_id.is_some())
+            || self.draft.enemies.iter().any(|s| s.champion_id.is_some());
+        let base_win_prob = if has_any_locked {
+            view_draft.win_probability.unwrap_or(49.6)
+        } else {
+            49.6
+        };
+
+        let mut candidates = draft_view_candidates(
+            &view_draft,
+            &self.draft_tier_entries,
+            &self.config.favorite_champions,
+            &self.catalog,
+            &self.draft_search,
+            for_ban,
+            self.draft_active_role,
+        );
+        if !for_ban && self.draft_pool_only {
+            candidates.retain(|c| c.in_pool);
+        }
+
+        let local_slot_idx = self
+            .draft
+            .allies
+            .iter()
+            .position(|s| s.assigned_role == Some(self.draft_local_role) || s.is_local_player)
+            .unwrap_or(2);
+        let active_slot_idx = self
+            .draft
+            .allies
+            .iter()
+            .position(|s| s.assigned_role == Some(self.draft_active_role))
+            .unwrap_or(local_slot_idx);
+
+        let local_slot_champ = self
+            .draft
+            .allies
+            .get(local_slot_idx)
+            .and_then(|s| s.champion_id)
+            .or(self.draft.local_champion);
+        let active_slot_champ = self
+            .draft
+            .allies
+            .get(active_slot_idx)
+            .and_then(|s| s.champion_id);
+        let enemy_lane_champ = self
+            .draft
+            .enemies
+            .get(active_slot_idx)
+            .and_then(|s| s.champion_id)
+            .and_then(|cid| self.catalog.champions.get(&cid).cloned());
+
+        let selected_id_pref = if for_ban {
+            self.draft_selected_ban
+        } else if helping_ally {
+            self.draft_ally_selected_champ
+        } else {
+            self.draft_selected_champ
+        };
+
+        let selected_candidate = selected_id_pref
+            .and_then(|cid| candidates.iter().find(|c| c.champion_id == cid).cloned())
+            .or_else(|| candidates.first().cloned());
+
+        // Resolve the local player's champion for Setup / In-game / Quick Setup
+        let local_champ_id = local_slot_champ
+            .or(self.draft_selected_champ)
+            .or_else(|| {
+                if !for_ban && !helping_ally {
+                    selected_candidate.as_ref().map(|c| c.champion_id)
+                } else {
+                    None
+                }
+            })
+            .unwrap_or(ChampionId(103));
+
+        // Keep local player's build loaded (never overwritten by browsing ally suggestions)
+        let needs_build_load = match self.draft_build.as_ref() {
+            Some(b) => {
+                b.champion_id != local_champ_id
+                    || (self.draft.mode == GameMode::RankedSolo
+                        && b.role != Some(self.draft_local_role))
+            }
+            None => self.draft_local_build_champ != Some(local_champ_id),
+        };
+        if needs_build_load && !self.draft_build_loading {
+            self.load_draft_build(local_champ_id, cx);
+        }
+
+        let is_active_locked = !for_ban
+            && active_slot_champ.is_some()
+            && selected_candidate
+                .as_ref()
+                .is_some_and(|c| Some(c.champion_id) == active_slot_champ);
+
+        let effective_delta = match effective_phase {
+            DraftPhaseTab::Ban => 0.0,
+            DraftPhaseTab::Pick => {
+                if is_active_locked {
+                    0.0
+                } else {
+                    selected_candidate.as_ref().map(|c| c.delta).unwrap_or(0.0)
+                }
+            }
+            DraftPhaseTab::Build | DraftPhaseTab::InGame => {
+                // Keep the estimated shift from the selected local pick if not locked in yet
+                if local_slot_champ.is_some() {
+                    0.0
+                } else {
+                    self.draft_selected_champ
+                        .and_then(|cid| candidates.iter().find(|c| c.champion_id == cid))
+                        .map(|c| c.delta)
+                        .unwrap_or(0.0)
+                }
+            }
+        };
+        let projected_win_prob = (base_win_prob + effective_delta).clamp(15.0, 85.0);
+
+        let active_preview_champ = if effective_phase == DraftPhaseTab::Pick && !is_active_locked {
+            selected_candidate
+                .as_ref()
+                .map(|c| (self.draft_active_role, c.champion_id))
+        } else if !helping_ally
+            && local_slot_champ.is_none()
+            && effective_phase != DraftPhaseTab::Ban
+        {
+            Some((self.draft_local_role, local_champ_id))
+        } else {
+            None
+        };
+
+        DraftRenderState {
+            view_draft,
+            helping_ally,
+            effective_phase,
+            base_win_prob,
+            projected_win_prob,
+            effective_delta,
+            candidates,
+            selected_candidate,
+            local_champ_id,
+            active_preview_champ,
+            enemy_lane_champ,
+            is_live,
+        }
+    }
+
+    pub fn render_draft_screen(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let vp_w = self.last_width;
+        let show_valleys = vp_w >= 1400.0;
+        let geom = patyna_backdrop_geometry(vp_w);
+        let pad = if show_valleys {
+            0.0
+        } else if vp_w > 1010.0 {
+            24.0
+        } else if vp_w > 840.0 {
+            18.0
+        } else {
+            14.0
+        };
+        let center_w = if show_valleys {
+            (vp_w * 0.86).round()
+        } else {
+            vp_w
+        };
+        let compact = vp_w < 1080.0;
+        let wide = vp_w >= 1400.0;
+
+        let state = self.compute_draft_state(cx);
+
+        // ── Masthead over Patyna landscape ──
+        let masthead = self.df_render_masthead(&state, geom.mast_h, pad, compact, cx);
+
+        // ── Sheet Toolbar (.tools) ──
+        let toolbar = self.df_render_toolbar(&state, compact, cx);
+
+        // ── Pinned Top Lineup + Persistent Win Probability Bar ──
+        let lineup_bar = self.df_render_lineup_bar(&state, compact, cx);
+        let win_bar = self.df_render_win_bar(&state, compact);
+
+        // ── Phase Body ──
+        let body: AnyElement = match state.effective_phase {
+            DraftPhaseTab::Ban | DraftPhaseTab::Pick => {
+                self.df_render_ban_pick_body(&state, compact, wide, cx)
+            }
+            DraftPhaseTab::Build => self.df_render_setup_body(&state, compact, wide, cx),
+            DraftPhaseTab::InGame => self.df_render_ingame_body(&state, compact, cx),
+        };
+
+        // ── Bottom Action Bar inside Sheet ──
+        let action_bar = self.df_render_action_bar(&state, compact, cx);
+
+        // ── Under-sheet caption ──
+        let under_caption = self.df_render_under_caption(&state);
+
+        let sheet = div()
+            .w_full()
+            .rounded(px(12.0))
+            .bg(c(PATYNA_COAL))
+            .border_1()
+            .border_color(patyna_frame())
+            .overflow_hidden()
+            .shadow(vec![BoxShadow {
+                color: black_a(0.32),
+                offset: point(px(0.0), px(12.0)),
+                blur_radius: px(36.0),
+                spread_radius: px(0.0),
+                inset: false,
+            }])
+            .flex()
+            .flex_col()
+            .child(toolbar)
+            .child(lineup_bar)
+            .child(win_bar)
+            .child(body)
+            .child(action_bar);
+
+        let center_col = div()
+            .w(px(center_w))
+            .px(px(pad))
+            .pb(px(28.0))
+            .flex()
+            .flex_col()
+            .child(masthead)
+            .child(sheet)
+            .child(under_caption);
+
+        div()
+            .relative()
+            .size_full()
+            .overflow_hidden()
+            .bg(c(PATYNA_BASE))
+            // Unified animated Patyna landscape backdrop
+            .child(self.patyna_backdrop.clone())
+            // Scrollable foreground column
+            .child(
+                div()
+                    .id("draft-patyna-scroll")
+                    .relative()
+                    .size_full()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.draft_scroll)
+                    .flex()
+                    .justify_center()
+                    .child(center_col),
+            )
+            // Overlay scrollbar
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .right_0()
+                    .bottom_0()
+                    .w(px(12.0))
+                    .child(Scrollbar::vertical(&self.draft_scroll)),
+            )
+            .into_any_element()
+    }
+
+    fn df_render_masthead(
+        &self,
+        state: &DraftRenderState,
+        mast_h: f32,
+        _pad: f32,
+        compact: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let kicker = if state.helping_ally {
+            let slot_open = self
+                .draft
+                .allies
+                .iter()
+                .find(|s| s.assigned_role == Some(self.draft_active_role))
+                .is_none_or(|s| s.champion_id.is_none());
+            format!(
+                "DRAFT  /  {}  /  {}",
+                role_label(self.draft_active_role).to_uppercase(),
+                if slot_open {
+                    "OPEN ROLE"
+                } else {
+                    "ALTERNATIVE PICKS"
+                }
+            )
+        } else {
+            format!(
+                "{}  /  {}",
+                mode_label(self.draft.mode).to_uppercase(),
+                role_label(self.draft_local_role).to_uppercase()
+            )
+        };
+
+        let title = if state.helping_ally {
+            format!("{} picks", role_label(self.draft_active_role))
+        } else {
+            match state.effective_phase {
+                DraftPhaseTab::Ban => "Choose a ban".to_string(),
+                DraftPhaseTab::Pick => "Your turn to pick".to_string(),
+                DraftPhaseTab::Build => "Prepare for lane".to_string(),
+                DraftPhaseTab::InGame => {
+                    format!("{} lane plan", role_label(self.draft_local_role))
+                }
+            }
+        };
+
+        let local_role = self.draft_local_role;
+        let return_label = if self.draft_phase_tab == DraftPhaseTab::Build {
+            "← My build"
+        } else {
+            "← My pick"
+        };
+
+        let status_pill = if state.helping_ally {
+            div()
+                .id("df-mast-back-mine")
+                .h(px(34.0))
+                .px(px(14.0))
+                .rounded(px(6.0))
+                .bg(c(PATYNA_SURFACE))
+                .border_1()
+                .border_color(patyna_border())
+                .cursor_pointer()
+                .flex()
+                .items_center()
+                .font_family(FONT_SANS)
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_size(px(12.5))
+                .text_color(c(PATYNA_ACCENT))
+                .hover(|s| s.bg(c(PATYNA_HOVER)))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.draft_active_role = local_role;
+                    this.draft_ally_selected_champ = None;
+                    this.draft_pool_only = false;
+                    this.draft_search.clear();
+                    this.draft_search_input
+                        .update(cx, |s, cx| s.set_value("", window, cx));
+                    this.reanalyze_draft(cx);
+                    this.load_draft_tier_list(cx);
+                    cx.notify();
+                }))
+                .child(return_label)
+                .into_any_element()
+        } else {
+            let phase_badge = if state.is_live {
+                match self.snapshot.phase {
+                    AppPhase::ChampSelect => ("LIVE LOBBY", PATYNA_ACCENT),
+                    AppPhase::InGame => ("IN GAME", PATYNA_ACCENT),
+                    _ => ("DRAFT", PATYNA_GOLD_TEXT),
+                }
+            } else {
+                ("PRACTICE", PATYNA_GOLD_TEXT)
+            };
+            div()
+                .h(px(34.0))
+                .px(px(13.0))
+                .rounded(px(6.0))
+                .bg(c_alpha(PATYNA_COAL, 0.86))
+                .border_1()
+                .border_color(patyna_border())
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .child(
+                    div()
+                        .w(px(7.0))
+                        .h(px(7.0))
+                        .rounded_full()
+                        .bg(c(phase_badge.1)),
+                )
+                .child(
+                    div()
+                        .font_family(FONT_MONO)
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_size(px(11.0))
+                        .text_color(c(phase_badge.1))
+                        .child(phase_badge.0),
+                )
+                .into_any_element()
+        };
+
+        div()
+            .h(px(mast_h.clamp(78.0, 128.0)))
+            .w_full()
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(12.0))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.0))
+                    .child(
+                        div()
+                            .font_family(FONT_MONO)
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_size(px(10.5))
+                            .text_color(c(PATYNA_TEXT_SECONDARY))
+                            .child(kicker),
+                    )
+                    .child(
+                        div()
+                            .font_family(FONT_DISPLAY)
+                            .font_weight(gpui::FontWeight::BOLD)
+                            .text_size(px(if compact { 24.0 } else { 30.0 }))
+                            .line_height(px(if compact { 26.0 } else { 33.0 }))
+                            .text_color(c(PATYNA_TEXT_PRIMARY))
+                            .child(title),
+                    ),
+            )
+            .child(status_pill)
+            .into_any_element()
+    }
+
+    fn df_render_toolbar(
+        &self,
+        state: &DraftRenderState,
+        compact: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let tabs = [
+            (DraftPhaseTab::Ban, "Bans"),
+            (DraftPhaseTab::Pick, "Picks"),
+            (DraftPhaseTab::Build, "Setup"),
+            (DraftPhaseTab::InGame, "In-game"),
+        ];
+
+        let active_tab = if state.helping_ally {
+            DraftPhaseTab::Pick
+        } else {
+            self.draft_phase_tab
+        };
+
+        let nav = div()
+            .h_full()
+            .flex()
+            .items_stretch()
+            .gap(px(if compact { 12.0 } else { 20.0 }))
+            .children(tabs.into_iter().map(|(tab, label)| {
+                let active = active_tab == tab;
+                div()
+                    .id(SharedString::from(format!("df-phase-tab-{label}")))
+                    .relative()
+                    .h_full()
+                    .px(px(4.0))
+                    .flex()
+                    .items_center()
+                    .cursor_pointer()
+                    .font_family(FONT_SANS)
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_size(px(13.0))
+                    .text_color(if active {
+                        c(PATYNA_ACCENT)
+                    } else {
+                        c(PATYNA_TEXT_SECONDARY)
+                    })
+                    .hover(|s| s.text_color(c(PATYNA_TEXT_PRIMARY)))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.draft_phase_tab = tab;
+                        this.draft_active_role = this.draft_local_role;
+                        this.draft_ally_selected_champ = None;
+                        this.draft_pool_only = false;
+                        this.draft_search.clear();
+                        this.draft_search_input
+                            .update(cx, |s, cx| s.set_value("", window, cx));
+                        if matches!(tab, DraftPhaseTab::Ban | DraftPhaseTab::Pick) {
+                            this.reanalyze_draft(cx);
+                            this.load_draft_tier_list(cx);
+                        }
+                        cx.notify();
+                    }))
+                    .child(label)
+                    .when(active, |el| {
+                        el.child(
+                            div()
+                                .absolute()
+                                .bottom_0()
+                                .left_0()
+                                .right_0()
+                                .h(px(2.0))
+                                .bg(c(PATYNA_ACCENT)),
+                        )
+                    })
+            }));
+
+        let role_badge = format!(
+            "{} · {}",
+            mode_label(self.draft.mode),
+            role_label(if state.helping_ally {
+                self.draft_active_role
+            } else {
+                self.draft_local_role
+            })
+        );
+
+        div()
+            .h(px(48.0))
+            .w_full()
+            .px(px(18.0))
+            .bg(c(PATYNA_COAL))
+            .border_b_1()
+            .border_color(patyna_border())
+            .flex()
+            .items_center()
+            .gap(px(12.0))
+            .child(nav)
+            .child(div().flex_1())
+            .when(!compact, |el| {
+                el.child(
+                    div()
+                        .font_family(FONT_MONO)
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_size(px(11.0))
+                        .text_color(c(PATYNA_TEXT_SECONDARY))
+                        .child(role_badge),
+                )
+            })
+            .when(!state.is_live, |el| {
+                el.child(
+                    div()
+                        .id("df-tool-sample")
+                        .h(px(30.0))
+                        .px(px(10.0))
+                        .rounded(px(6.0))
+                        .bg(c(PATYNA_SURFACE))
+                        .border_1()
+                        .border_color(patyna_border())
+                        .cursor_pointer()
+                        .flex()
+                        .items_center()
+                        .gap(px(5.0))
+                        .font_family(FONT_SANS)
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_size(px(11.5))
+                        .text_color(c(PATYNA_TEXT_PRIMARY))
+                        .hover(|s| s.bg(c(PATYNA_HOVER)))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.draft = create_sample_draft(&this.catalog);
+                            this.draft_local_role = Role::Mid;
+                            this.draft_active_role = Role::Mid;
+                            this.draft_phase_tab = DraftPhaseTab::Pick;
+                            this.draft_selected_champ = None;
+                            this.draft_ally_selected_champ = None;
+                            this.draft_selected_ban = None;
+                            this.draft_pool_only = false;
+                            this.draft_build = None;
+                            this.draft_local_build_champ = None;
+                            this.draft_search.clear();
+                            this.draft_search_input
+                                .update(cx, |s, cx| s.set_value("", window, cx));
+                            this.reanalyze_draft(cx);
+                            this.load_draft_tier_list(cx);
+                            this.show_toast("Loaded sample practice draft", cx);
+                            cx.notify();
+                        }))
+                        .child(
+                            svg()
+                                .path("diff/icon-sparkles.svg")
+                                .size(px(12.5))
+                                .text_color(c(PATYNA_ACCENT)),
+                        )
+                        .child("Sample"),
+                )
+                .child(
+                    div()
+                        .id("df-tool-reset")
+                        .h(px(30.0))
+                        .px(px(10.0))
+                        .rounded(px(6.0))
+                        .bg(c(PATYNA_SURFACE))
+                        .border_1()
+                        .border_color(patyna_border())
+                        .cursor_pointer()
+                        .flex()
+                        .items_center()
+                        .gap(px(5.0))
+                        .font_family(FONT_SANS)
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_size(px(11.5))
+                        .text_color(c(PATYNA_TEXT_SECONDARY))
+                        .hover(|s| s.bg(c(PATYNA_HOVER)).text_color(c(PATYNA_TEXT_PRIMARY)))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.draft = create_empty_draft(this.draft.mode);
+                            this.draft_active_role = this.draft_local_role;
+                            this.draft_selected_champ = None;
+                            this.draft_ally_selected_champ = None;
+                            this.draft_selected_ban = None;
+                            this.draft_pool_only = false;
+                            this.draft_build = None;
+                            this.draft_local_build_champ = None;
+                            this.draft_search.clear();
+                            this.draft_search_input
+                                .update(cx, |s, cx| s.set_value("", window, cx));
+                            this.reanalyze_draft(cx);
+                            this.load_draft_tier_list(cx);
+                            this.show_toast("Draft cleared", cx);
+                            cx.notify();
+                        }))
+                        .child(
+                            svg()
+                                .path("diff/icon-rotate.svg")
+                                .size(px(12.0))
+                                .text_color(c(PATYNA_TEXT_SECONDARY)),
+                        )
+                        .child("Reset"),
+                )
+            })
+            .into_any_element()
+    }
+
+    fn df_render_under_caption(&self, state: &DraftRenderState) -> AnyElement {
+        let left_text = if state.helping_ally {
+            "Your build edits are saved in this draft. Click your role or press Esc to return."
+                .to_string()
+        } else {
+            match state.effective_phase {
+                DraftPhaseTab::Ban => {
+                    "Ban suggestions rank high-threat champions by ban rate and win rate."
+                        .to_string()
+                }
+                DraftPhaseTab::Pick => {
+                    let cname = state
+                        .selected_candidate
+                        .as_ref()
+                        .and_then(|c| self.catalog.champions.get(&c.champion_id))
+                        .map(|c| c.name.as_str())
+                        .unwrap_or("selection");
+                    format!("Draft estimate with {cname} · pp = estimated percentage-point shift.")
+                }
+                DraftPhaseTab::Build => {
+                    "Customize runes, summoner spells and item path, then sync to League Client."
+                        .to_string()
+                }
+                DraftPhaseTab::InGame => {
+                    "Draft estimate and customized setup carried over from Setup.".to_string()
+                }
+            }
+        };
+
+        let right_hint = if state.helping_ally {
+            "Esc  Back to my role"
+        } else if matches!(
+            state.effective_phase,
+            DraftPhaseTab::Ban | DraftPhaseTab::Pick
+        ) {
+            "/  Filter   ·   Esc  Clear"
+        } else {
+            "Click any ally role above to suggest a pick"
+        };
+
+        div()
+            .pt(px(10.0))
+            .px(px(2.0))
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(12.0))
+            .font_family(FONT_SANS)
+            .text_size(px(11.5))
+            .text_color(c(PATYNA_TEXT_MUTED))
+            .child(left_text)
+            .child(
+                div()
+                    .font_family(FONT_MONO)
+                    .text_size(px(10.5))
+                    .text_color(c(PATYNA_TEXT_MUTED))
+                    .child(right_hint),
+            )
+            .into_any_element()
+    }
 }

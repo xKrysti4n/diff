@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Privacy Policy — diff</title>
+    <meta name="theme-color" content="#09090b" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <style>
+      :root {
+        --surface-0: #09090b;
+        --surface-1: #0e0f14;
+        --border-default: rgba(255, 255, 255, 0.1);
+        --text-primary: #f4f4f6;
+        --text-secondary: #a1a1aa;
+        --text-muted: #71717a;
+        --accent: #4ade80;
+        --sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+      }
+      * { box-sizing: border-box; }
+      html { color-scheme: dark; }
+      body {
+        margin: 0; background: var(--surface-0); color: var(--text-primary);
+        font-family: var(--sans); line-height: 1.65;
+      }
+      a { color: var(--accent); text-decoration: none; }
+      a:hover { text-decoration: underline; }
+      .wrap { width: min(760px, calc(100% - 32px)); margin: 0 auto; padding: 36px 0 64px; }
+      .card {
+        background: var(--surface-1); border: 1px solid var(--border-default);
+        border-radius: 14px; padding: 28px;
+      }
+      h1 { margin-top: 0; font-size: 28px; }
+      h2 { font-size: 18px; margin-top: 24px; }
+      p, li { color: var(--text-secondary); font-size: 15px; }
+      .muted { color: var(--text-muted); font-size: 13px; }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <p><a href="/">← Back to diff</a></p>
+      <article class="card">
+        <h1>Privacy Policy</h1>
+        <p class="muted">Last updated: December 29, 2026</p>
+
+        <h2>1. Data we process</h2>
+        <ul>
+          <li>
+            <strong>Public Riot Games API data:</strong> When a player profile is searched or
+            refreshed, our backend queries the official Riot Games API for public Riot ID,
+            summoner icon/level, ranked entries, champion mastery, and match history, and caches
+            that data in Cloudflare D1 and Cloudflare R2 to respect Riot Games rate limits.
+          </li>
+          <li>
+            <strong>Desktop companion (diff):</strong> The Windows desktop app reads your local
+            League Client (LCU) strictly on your machine to display draft analysis, builds, and the
+            in-game HUD. It does not transmit your LCU credentials, passwords, or private chat logs.
+          </li>
+          <li>
+            <strong>Optional feedback:</strong> If you submit feedback in-app, only the message,
+            optional author name, and basic diagnostic fields (app version, patch, mode) are sent.
+          </li>
+        </ul>
+
+        <h2>2. Cookies and analytics</h2>
+        <p>
+          diff does not sell personal data and does not run third-party ad trackers. Temporary IP
+          rate-limiting counters are kept in Cloudflare edge cache solely to prevent abuse.
+        </p>
+
+        <h2>3. Data removal requests</h2>
+        <p>
+          To request removal of cached profile data or feedback submissions, please open an issue or
+          contact the maintainer via the
+          <a href="https://github.com/xKrysti4n/diff">diff GitHub repository</a>.
+        </p>
+
+        <h2>4. Riot Games legal disclaimer</h2>
+        <p>
+          diff isn't endorsed by Riot Games and doesn't reflect the views or opinions of Riot Games
+          or anyone officially involved in producing or managing Riot Games properties. Riot Games,
+          and all associated properties are trademarks or registered trademarks of Riot Games, Inc.
+        </p>
+      </article>
+    </div>
+  </body>
+</html>

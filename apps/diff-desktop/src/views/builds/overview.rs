@@ -1,6 +1,6 @@
 use super::*;
 
-pub(super) struct OverviewRenderCtx<'a> {
+pub(crate) struct OverviewRenderCtx<'a> {
     pub build: &'a ChampionBuild,
     pub choices: &'a [BuildChoice],
     pub selected_idx: usize,
@@ -71,7 +71,7 @@ impl DiffDesktopShell {
             )
     }
 
-    pub(super) fn bv_render_overview(
+    pub(crate) fn bv_render_overview(
         &self,
         ctx: OverviewRenderCtx<'_>,
         cx: &mut Context<Self>,
@@ -899,7 +899,7 @@ impl DiffDesktopShell {
                                         if this.champ_comparing_original {
                                             return;
                                         }
-                                        let Some(b) = this.champ_build.as_ref() else {
+                                        let Some(b) = this.active_build_for_editor() else {
                                             return;
                                         };
                                         let current = this
@@ -916,6 +916,7 @@ impl DiffDesktopShell {
                                         this.champ_custom_perks = Some(next);
                                         this.champ_synced_runes = false;
                                         this.champ_imported_build = false;
+                                        this.draft_sheet_synced = false;
                                         cx.notify();
                                     }))
                                     .child(inner)
@@ -1368,7 +1369,11 @@ impl DiffDesktopShell {
                 if this.champ_comparing_original {
                     return;
                 }
-                this.champ_tab = ChampionTab::Items;
+                if this.nav.current().tab == crate::models::AppTab::Draft {
+                    this.draft_setup_tab = crate::models::DraftSetupTab::Items;
+                } else {
+                    this.champ_tab = ChampionTab::Items;
+                }
                 cx.notify();
             }))
             .child("All items →");

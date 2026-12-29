@@ -109,6 +109,47 @@ impl DiffDesktopShell {
             .is_focused(window);
 
         // Tier List specific Escape / `/` / Enter behavior (Stage 1 contract)
+        if cur_tab == AppTab::Draft && self.active_dialog.is_none() {
+            let draft_search_focused = self
+                .draft_search_input
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window);
+            if key == "escape" {
+                if !self.draft_search.is_empty() {
+                    self.draft_search.clear();
+                    self.draft_search_input
+                        .update(cx, |s, cx| s.set_value("", window, cx));
+                    cx.stop_propagation();
+                    cx.notify();
+                    return;
+                }
+                if draft_search_focused {
+                    window.focus(&self.root_focus, cx);
+                    cx.stop_propagation();
+                    cx.notify();
+                    return;
+                }
+                if self.draft_active_role != self.draft_local_role {
+                    self.draft_active_role = self.draft_local_role;
+                    self.draft_ally_selected_champ = None;
+                    self.draft_pool_only = false;
+                    self.reanalyze_draft(cx);
+                    self.load_draft_tier_list(cx);
+                    cx.stop_propagation();
+                    cx.notify();
+                    return;
+                }
+            }
+            if key == "/" && !mods.control && !mods.platform && !mods.alt && !draft_search_focused {
+                self.draft_search_input
+                    .update(cx, |s, cx| s.focus(window, cx));
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
+        }
+
         if cur_tab == AppTab::TierList && self.active_dialog.is_none() {
             if key == "escape" {
                 let action = self

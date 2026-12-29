@@ -1,0 +1,19 @@
+# Copy this file to `wrangler.toml` after creating your Cloudflare D1 database
+# and R2 bucket (see docs/cloudflare-setup.md).
+#
+# Never put secrets (RIOT_API_KEY, DISCORD_WEBHOOK_URL, META_PUBLISH_TOKEN)
+# in this file. Store them via `npx wrangler pages secret put` or `.dev.vars`.
+
+name = "getdiff"
+compatibility_date = "2026-01-01"
+pages_build_output_dir = "site"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "diff-db"
+database_id = "REPLACE_WITH_D1_DATABASE_ID"
+migrations_dir = "migrations"
+
+[[r2_buckets]]
+binding = "STORAGE"
+bucket_name = "diff-storage"

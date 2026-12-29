@@ -1,6 +1,40 @@
 use diff_types::{GameMode, Role};
 use serde::{Deserialize, Serialize};
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SeedBracket {
+    #[default]
+    EmeraldPlus,
+    PlatinumPlus,
+    DiamondPlus,
+    MasterPlus,
+    HighElo,
+}
+
+impl SeedBracket {
+    pub fn from_str_lossy(value: &str) -> Self {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "platinum+" | "platinum_plus" | "plat+" | "plat" => Self::PlatinumPlus,
+            "emerald+" | "emerald_plus" | "emerald" => Self::EmeraldPlus,
+            "diamond+" | "diamond_plus" | "diamond" => Self::DiamondPlus,
+            "master+" | "master_plus" | "master" => Self::MasterPlus,
+            "highelo" | "high_elo" | "challenger" | "gm" => Self::HighElo,
+            _ => Self::EmeraldPlus,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::PlatinumPlus => "Platinum+",
+            Self::EmeraldPlus => "Emerald+",
+            Self::DiamondPlus => "Diamond+",
+            Self::MasterPlus => "Master+",
+            Self::HighElo => "Grandmaster/Challenger",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct LeagueListDto {
     #[serde(default)]
@@ -224,5 +258,56 @@ pub fn short_patch(game_version: &str) -> String {
         game_version.to_string()
     } else {
         "15.24.1".into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn seed_bracket_parses_common_aliases() {
+        assert_eq!(
+            SeedBracket::from_str_lossy("emerald+"),
+            SeedBracket::EmeraldPlus
+        );
+        assert_eq!(
+            SeedBracket::from_str_lossy("EMERALD_PLUS"),
+            SeedBracket::EmeraldPlus
+        );
+        assert_eq!(
+            SeedBracket::from_str_lossy("diamond+"),
+            SeedBracket::DiamondPlus
+        );
+        assert_eq!(
+            SeedBracket::from_str_lossy("master+"),
+            SeedBracket::MasterPlus
+        );
+        assert_eq!(
+            SeedBracket::from_str_lossy("plat+"),
+            SeedBracket::PlatinumPlus
+        );
+        assert_eq!(
+            SeedBracket::from_str_lossy("challenger"),
+            SeedBracket::HighElo
+        );
+        assert_eq!(
+            SeedBracket::from_str_lossy("unknown"),
+            SeedBracket::EmeraldPlus
+        );
+    }
+
+    #[test]
+    fn deserializes_division_league_entries_with_puuid() {
+        let json = r#"[
+            {"puuid": "synthetic-puuid-1", "tier": "EMERALD", "rank": "II", "leaguePoints": 64},
+            {"puuid": "synthetic-puuid-2", "tier": "DIAMOND", "rank": "IV", "leaguePoints": 12}
+        ]"#;
+        let entries: Vec<LeagueEntryDto> =
+            serde_json::from_str(json).expect("valid league entries");
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].puuid, "synthetic-puuid-1");
+        assert_eq!(entries[0].league_points, 64);
+        assert_eq!(entries[1].puuid, "synthetic-puuid-2");
     }
 }

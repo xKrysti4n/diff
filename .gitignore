@@ -12,6 +12,7 @@ meta-dataset.json
 # Secrets
 .env
 .env.*
+.dev.vars
 
 # OS / Editor
 .DS_Store

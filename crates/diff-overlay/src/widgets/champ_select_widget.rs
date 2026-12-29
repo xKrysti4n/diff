@@ -2,19 +2,13 @@ use std::time::Duration;
 
 use diff_types::{AugmentRarity, Tier};
 use egui_winit::egui::{
-    self, Color32, CornerRadius, FontFamily, FontId, Margin, Pos2, Rect, RichText, Stroke, Vec2,
+    self, Align2, Color32, CornerRadius, FontFamily, FontId, Pos2, Rect, Stroke, Vec2,
 };
 
 use crate::state::{AugmentBannerPlacement, OverlayState, WindowBounds};
 use crate::widgets::dither::{DITHER_FRAMES, DitherTextureCache, tier_visual};
 use crate::widgets::{OverlayWidget, theme};
 
-/// Astra's Diegetic Bayer 4x4 Lobby / Champ Select HUD:
-/// - Bench portraits: tier letter + win rate nestled cleanly inside the bottom 34% of each
-///   bench portrait with matching B/A/S Bayer 4x4 dithering (never covers champion faces,
-///   never protrudes outside the portrait border).
-/// - Right panel (`<aside>`): translucent dark Hextech obsidian with selected champion header,
-///   recommended Top 3 Augments, team damage profile bar, and borderless ally summary.
 #[derive(Default)]
 pub struct ChampSelectWidget {
     dither_cache: DitherTextureCache,
@@ -63,8 +57,6 @@ impl OverlayWidget for ChampSelectWidget {
             0
         };
 
-        // 1. Bench Portraits: pure animated Bayer 4x4 rarity dithering inside the bottom of each
-        //    portrait (zero letters/text clutter; Mythic Red for the best bench pick).
         // LoL 16:9 client bench geometry (1920x1080 reference):
         // 10 square portraits starting at x=528, step=88, size=72, top y=16
         if !p.champ_select_bench.is_empty() {
@@ -73,24 +65,12 @@ impl OverlayWidget for ChampSelectWidget {
             let start_x = client_win.left + client_win.width * (528.0 / 1920.0);
             let top_y = client_win.top + client_win.height * (16.0 / 1080.0);
 
-            let best_bench_idx = p
-                .champ_select_bench
-                .iter()
-                .take(10)
-                .enumerate()
-                .max_by(|(_, a), (_, b)| a.win_rate.total_cmp(&b.win_rate))
-                .and_then(|(i, b)| if b.win_rate >= 51.0 { Some(i) } else { None });
-
             for (idx, b) in p.champ_select_bench.iter().take(10).enumerate() {
-                let visual_tier = if b.tier == Tier::SPlus || best_bench_idx == Some(idx) {
-                    Tier::SPlus
-                } else {
-                    b.tier
-                };
+                let visual_tier = b.tier;
                 let vis = tier_visual(visual_tier);
                 let is_selected = state.selected_bench_idx == Some(idx);
                 let slot_left = start_x + idx as f32 * step_x;
-                let band_h = (slot_size * 0.44).clamp(18.0, 34.0);
+                let band_h = slot_size * 0.36;
                 let band_top = top_y + slot_size - band_h;
 
                 egui::Area::new(egui::Id::unique(("bench_dither_slot", idx)))
@@ -111,10 +91,10 @@ impl OverlayWidget for ChampSelectWidget {
                         painter.rect_filled(
                             band_rect,
                             CornerRadius::ZERO,
-                            Color32::from_rgba_unmultiplied(3, 10, 16, 145),
+                            Color32::from_rgba_unmultiplied(9, 9, 11, 225),
                         );
 
-                        if show_dither {
+                        if show_dither && b.rank != 0 {
                             let tex = self
                                 .dither_cache
                                 .bench_texture(ctx, visual_tier, anim_frame);
@@ -122,37 +102,28 @@ impl OverlayWidget for ChampSelectWidget {
                                 tex.id(),
                                 band_rect,
                                 Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-                                Color32::WHITE,
+                                Color32::from_white_alpha(50),
                             );
                         }
 
-                        // Centered Win Rate % inside the bottom band (no tier letters)
-                        let wr_size = (slot_size * 0.21).clamp(9.0, 12.0);
-                        let shadow = Color32::from_rgba_unmultiplied(0, 8, 14, 245);
-                        let ivory = Color32::from_rgb(242, 236, 220);
-                        let stat_font = FontId::new(wr_size, FontFamily::Name("hex_stat".into()));
-                        let wr_s = format!("{:.1}%", b.win_rate);
-                        let g_w = painter.layout_no_wrap(wr_s.clone(), stat_font.clone(), ivory);
-                        let g_ws = painter.layout_no_wrap(wr_s, stat_font, shadow);
-                        let wp = Pos2::new(
-                            band_rect.center().x - g_w.size().x * 0.5,
-                            band_rect.center().y - g_w.size().y * 0.5,
+                        painter.text(
+                            band_rect.center(),
+                            Align2::CENTER_CENTER,
+                            rate(b.win_rate, b.rank != 0),
+                            FontId::proportional(slot_size * 0.225),
+                            IVORY,
                         );
-                        painter.galley(wp + Vec2::new(0.0, 1.0), g_ws, shadow);
-                        painter.galley(wp, g_w, ivory);
-
-                        // Subtle highlight frame if selected or Mythic Red best swap
                         if is_selected {
                             painter.rect_stroke(
                                 full_rect,
-                                CornerRadius::same(2),
+                                CornerRadius::ZERO,
                                 Stroke::new(1.5, Color32::from_rgb(242, 236, 220)),
                                 egui::StrokeKind::Inside,
                             );
-                        } else if visual_tier == Tier::SPlus {
+                        } else if b.rank != 0 && visual_tier == Tier::SPlus {
                             painter.rect_stroke(
                                 full_rect,
-                                CornerRadius::same(2),
+                                CornerRadius::ZERO,
                                 Stroke::new(1.2, vis.tone),
                                 egui::StrokeKind::Inside,
                             );
@@ -165,258 +136,248 @@ impl OverlayWidget for ChampSelectWidget {
             }
         }
 
-        // 2. Right Panel (<aside>): Selected Champion + Recommended Augments + Team Damage
-        let rail_w = (client_win.width * 0.175).clamp(205.0, 248.0);
-        let rail_x = (client_win.left + client_win.width - rail_w - 14.0).max(12.0);
-        let rail_y = client_win.top + client_win.height * 0.165;
-
-        let preview_champ = state
+        let preview = state
             .selected_bench_idx
-            .and_then(|i| p.champ_select_bench.get(i))
-            .or_else(|| p.champ_select_allies.iter().find(|a| a.is_local));
-
-        egui::Area::new(egui::Id::unique("champ_select_comp_rail"))
-            .fixed_pos([rail_x, rail_y])
-            .show(ctx, |ui| {
-                egui::Frame::NONE
-                    .fill(Color32::from_rgba_unmultiplied(4, 14, 22, 224))
-                    .stroke(Stroke::new(
-                        1.0,
-                        Color32::from_rgba_unmultiplied(200, 170, 110, 72),
-                    ))
-                    .corner_radius(CornerRadius::same(4))
-                    .inner_margin(Margin::symmetric(11, 9))
-                    .show(ui, |ui| {
-                        ui.set_width(rail_w - 22.0);
-
-                        // Selected / Local Champion Header
-                        if let Some(champ) = preview_champ {
-                            let vis = tier_visual(champ.tier);
-                            ui.horizontal(|ui| {
-                                ui.label(
-                                    RichText::new(&champ.name)
-                                        .strong()
-                                        .size(13.0)
-                                        .color(Color32::from_rgb(242, 236, 220)),
-                                );
-                                ui.with_layout(
-                                    egui::Layout::right_to_left(egui::Align::Center),
-                                    |ui| {
-                                        ui.label(
-                                            RichText::new(format!("{:.1}%", champ.win_rate))
-                                                .monospace()
-                                                .size(11.0)
-                                                .color(Color32::from_rgba_unmultiplied(
-                                                    218, 210, 194, 215,
-                                                )),
-                                        );
-                                        ui.label(
-                                            RichText::new(vis.label)
-                                                .strong()
-                                                .size(13.0)
-                                                .color(vis.tone),
-                                        );
-                                    },
-                                );
-                            });
-
-                            if !champ.top_augments.is_empty() {
-                                ui.add_space(5.0);
-                                draw_brass_divider(ui, rail_w - 24.0);
-                                ui.add_space(5.0);
-
-                                ui.label(
-                                    RichText::new("POLECANE ULEPSZENIA")
-                                        .size(8.5)
-                                        .color(Color32::from_rgba_unmultiplied(200, 170, 110, 185)),
-                                );
-                                ui.add_space(3.0);
-
-                                for aug in &champ.top_augments {
-                                    let rcol = match aug.rarity {
-                                        AugmentRarity::Prismatic => theme::VIOLET,
-                                        AugmentRarity::Gold => theme::GOLD,
-                                        AugmentRarity::Silver => theme::TEXT_SECONDARY,
-                                    };
-                                    let aug_tier = if aug.win_rate >= 56.0 {
-                                        tier_visual(diff_types::Tier::S)
-                                    } else if aug.win_rate >= 52.5 {
-                                        tier_visual(diff_types::Tier::A)
-                                    } else {
-                                        tier_visual(diff_types::Tier::B)
-                                    };
-                                    ui.horizontal(|ui| {
-                                        let (dot_rect, _) = ui.allocate_exact_size(
-                                            Vec2::new(6.0, 6.0),
-                                            egui::Sense::hover(),
-                                        );
-                                        ui.painter().circle_filled(dot_rect.center(), 2.5, rcol);
-                                        ui.label(
-                                            RichText::new(&aug.name)
-                                                .size(10.5)
-                                                .color(Color32::from_rgb(232, 224, 208)),
-                                        );
-                                        ui.with_layout(
-                                            egui::Layout::right_to_left(egui::Align::Center),
-                                            |ui| {
-                                                ui.label(
-                                                    RichText::new(format!("{:.1}%", aug.win_rate))
-                                                        .monospace()
-                                                        .size(9.5)
-                                                        .color(Color32::from_rgba_unmultiplied(
-                                                            210, 204, 192, 195,
-                                                        )),
-                                                );
-                                                ui.label(
-                                                    RichText::new(aug_tier.label)
-                                                        .strong()
-                                                        .size(10.0)
-                                                        .color(aug_tier.tone),
-                                                );
-                                            },
-                                        );
-                                    });
-                                }
-                            }
-                        }
-
-                        // Team Damage Profile
-                        if let Some([ad, ap, tr]) = p.team_damage_profile {
-                            ui.add_space(6.0);
-                            draw_brass_divider(ui, rail_w - 24.0);
-                            ui.add_space(5.0);
-
-                            ui.label(
-                                RichText::new("OBRAZENIA DRUZYNY")
-                                    .size(8.5)
-                                    .color(Color32::from_rgba_unmultiplied(200, 170, 110, 185)),
-                            );
-                            ui.add_space(3.0);
-
-                            let bar_w = rail_w - 24.0;
-                            let (bar_rect, _) =
-                                ui.allocate_exact_size(Vec2::new(bar_w, 4.0), egui::Sense::hover());
-                            let total = (ad + ap + tr).max(1.0);
-                            let ad_w = bar_w * (ad / total);
-                            let ap_w = bar_w * (ap / total);
-                            let tr_w = (bar_w - ad_w - ap_w).max(0.0);
-
-                            ui.painter().rect_filled(
-                                Rect::from_min_size(bar_rect.min, Vec2::new(ad_w, 4.0)),
-                                CornerRadius::same(1),
-                                Color32::from_rgb(230, 175, 92),
-                            );
-                            ui.painter().rect_filled(
-                                Rect::from_min_size(
-                                    Pos2::new(bar_rect.min.x + ad_w, bar_rect.min.y),
-                                    Vec2::new(ap_w, 4.0),
-                                ),
-                                CornerRadius::same(1),
-                                Color32::from_rgb(100, 235, 210),
-                            );
-                            if tr_w > 1.0 {
-                                ui.painter().rect_filled(
-                                    Rect::from_min_size(
-                                        Pos2::new(bar_rect.min.x + ad_w + ap_w, bar_rect.min.y),
-                                        Vec2::new(tr_w, 4.0),
-                                    ),
-                                    CornerRadius::same(1),
-                                    Color32::from_rgb(242, 236, 220),
-                                );
-                            }
-
-                            ui.add_space(2.0);
-                            ui.horizontal(|ui| {
-                                ui.label(
-                                    RichText::new(format!("{:.0}% AD", ad))
-                                        .monospace()
-                                        .size(8.5)
-                                        .color(Color32::from_rgb(230, 175, 92)),
-                                );
-                                ui.with_layout(
-                                    egui::Layout::right_to_left(egui::Align::Center),
-                                    |ui| {
-                                        ui.label(
-                                            RichText::new(format!("{:.0}% AP", ap))
-                                                .monospace()
-                                                .size(8.5)
-                                                .color(Color32::from_rgb(100, 235, 210)),
-                                        );
-                                    },
-                                );
-                            });
-
-                            if let Some(warn) = p.comp_warnings.first() {
-                                ui.add_space(2.0);
-                                ui.label(
-                                    RichText::new(warn)
-                                        .size(8.5)
-                                        .color(Color32::from_rgb(255, 206, 114)),
-                                );
-                            }
-                        }
-
-                        // Compact Borderless Ally Roster
-                        if !p.champ_select_allies.is_empty() {
-                            ui.add_space(5.0);
-                            draw_brass_divider(ui, rail_w - 24.0);
-                            ui.add_space(4.0);
-
-                            for ally in &p.champ_select_allies {
-                                let vis = tier_visual(ally.tier);
-                                egui::Frame::NONE
-                                    .fill(if ally.is_local {
-                                        Color32::from_rgba_unmultiplied(255, 206, 114, 18)
-                                    } else {
-                                        Color32::TRANSPARENT
-                                    })
-                                    .corner_radius(CornerRadius::same(3))
-                                    .inner_margin(Margin::symmetric(4, 2))
-                                    .show(ui, |ui| {
-                                        ui.horizontal(|ui| {
-                                            ui.label(RichText::new(&ally.name).size(10.0).color(
-                                                if ally.is_local {
-                                                    Color32::from_rgb(255, 206, 114)
-                                                } else {
-                                                    Color32::from_rgb(224, 216, 200)
-                                                },
-                                            ));
-                                            ui.with_layout(
-                                                egui::Layout::right_to_left(egui::Align::Center),
-                                                |ui| {
-                                                    ui.label(
-                                                        RichText::new(format!(
-                                                            "{:.1}%",
-                                                            ally.win_rate
-                                                        ))
-                                                        .monospace()
-                                                        .size(9.5)
-                                                        .color(Color32::from_rgba_unmultiplied(
-                                                            205, 198, 186, 195,
-                                                        )),
-                                                    );
-                                                    ui.label(
-                                                        RichText::new(vis.label)
-                                                            .strong()
-                                                            .size(10.0)
-                                                            .color(vis.tone),
-                                                    );
-                                                },
-                                            );
-                                        });
-                                    });
-                            }
-                        }
-                    });
-            });
+            .and_then(|i| p.champ_select_bench.get(i));
+        let champion = preview.or_else(|| p.champ_select_allies.iter().find(|a| a.is_local));
+        let allies = p
+            .champ_select_allies
+            .iter()
+            .filter(|a| preview.is_some() || !a.is_local);
+        let mut rail = Rail::new(ctx, client_win);
+        if let Some(champ) = champion {
+            rail.row(
+                &champ.name,
+                champ.win_rate,
+                (champ.rank != 0).then_some(champ.tier),
+                None,
+                true,
+            );
+            if !champ.top_augments.is_empty() {
+                rail.section("POLECANE ULEPSZENIA");
+                for aug in champ.top_augments.iter().take(3) {
+                    let rarity = match aug.rarity {
+                        AugmentRarity::Prismatic => Color32::from_rgb(196, 181, 253),
+                        AugmentRarity::Gold => theme::GOLD,
+                        AugmentRarity::Silver => Color32::from_rgb(212, 212, 216),
+                    };
+                    let tier = if aug.win_rate >= 56.0 {
+                        Tier::S
+                    } else if aug.win_rate >= 52.5 {
+                        Tier::A
+                    } else {
+                        Tier::B
+                    };
+                    rail.row(
+                        &aug.name,
+                        aug.win_rate,
+                        (aug.win_rate > 0.0).then_some(tier),
+                        Some(rarity),
+                        false,
+                    );
+                }
+            }
+        }
+        if let Some(parts) = p
+            .team_damage_profile
+            .filter(|v| v.iter().sum::<f32>() > 0.0)
+        {
+            rail.section("OBRAŻENIA DRUŻYNY");
+            rail.damage(parts);
+            if let Some(warning) = p.comp_warnings.first() {
+                rail.label(warning, 0., 224., 11., theme::GOLD, false);
+                rail.y += 21.;
+            }
+        }
+        if allies.clone().next().is_some() {
+            rail.section("DRUŻYNA");
+            for ally in allies {
+                rail.row(
+                    &ally.name,
+                    ally.win_rate,
+                    (ally.rank != 0).then_some(ally.tier),
+                    None,
+                    false,
+                );
+            }
+        }
+        rail.finish();
     }
 }
 
-fn draw_brass_divider(ui: &mut egui::Ui, width: f32) {
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 1.0), egui::Sense::hover());
-    ui.painter().rect_filled(
-        rect,
-        CornerRadius::ZERO,
-        Color32::from_rgba_unmultiplied(200, 170, 110, 48),
-    );
+const IVORY: Color32 = Color32::from_rgb(240, 230, 210);
+const BRASS: Color32 = Color32::from_rgb(200, 170, 110);
+
+fn serif(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name("serif".into()))
+}
+
+fn rate(wr: f32, known: bool) -> String {
+    if known {
+        format!("{wr:.1}%")
+    } else {
+        "—".into()
+    }
+}
+
+// All measurements use a 1280 × 720 client. Scale once, including the text,
+// so a change of Windows DPI cannot push the rail onto the selection cards.
+struct Rail {
+    painter: egui::Painter,
+    background: egui::layers::ShapeIdx,
+    origin: Pos2,
+    scale: f32,
+    y: f32,
+}
+
+impl Rail {
+    fn new(ctx: &egui::Context, win: WindowBounds) -> Self {
+        let scale = (win.width / 1280.).min(win.height / 720.);
+        let painter = ctx.layer_painter(egui::LayerId::new(
+            egui::Order::Middle,
+            egui::Id::unique("champ_select_comp_rail"),
+        ));
+        let background = painter.add(egui::Shape::Noop);
+        Self {
+            painter,
+            background,
+            origin: Pos2::new(win.left + win.width - 252. * scale, win.top + 132. * scale),
+            scale,
+            y: 0.,
+        }
+    }
+    fn at(&self, x: f32, y: f32) -> Pos2 {
+        self.origin + Vec2::new(x, self.y + y) * self.scale
+    }
+    fn finish(self) {
+        // A right-anchored scrim mirrors the client's player strip.
+        let mut mesh = egui::Mesh::default();
+        let top = self.origin.y - 12. * self.scale;
+        let bottom = self.at(0., 12.).y;
+        for (x, alpha) in [(-28., 0), (0., 200), (150., 230), (252., 246)] {
+            let color = Color32::from_rgba_unmultiplied(1, 12, 19, alpha);
+            for y in [top, bottom] {
+                mesh.colored_vertex(Pos2::new(self.at(x, 0.).x, y), color);
+            }
+        }
+        for i in [0, 2, 4] {
+            mesh.add_triangle(i, i + 1, i + 2);
+            mesh.add_triangle(i + 1, i + 2, i + 3);
+        }
+        self.painter.set(self.background, egui::Shape::mesh(mesh));
+        for y in [top, bottom] {
+            let edge = |x| Pos2::new(self.at(x, 0.).x, y);
+            let stroke = Stroke::new(self.scale, Color32::from_rgb(110, 84, 38));
+            self.painter.line_segment([edge(-9.), edge(238.)], stroke);
+            let r = 3. * self.scale;
+            self.painter.add(egui::Shape::convex_polygon(
+                vec![
+                    edge(238.),
+                    edge(241.) - Vec2::Y * r,
+                    edge(244.),
+                    edge(241.) + Vec2::Y * r,
+                ],
+                Color32::from_rgb(1, 12, 19),
+                stroke,
+            ));
+        }
+    }
+    fn label(&self, text: &str, x: f32, width: f32, size: f32, color: Color32, bold: bool) {
+        let face = if bold {
+            serif(size * self.scale)
+        } else {
+            FontId::proportional(size * self.scale)
+        };
+        let mut job = egui::text::LayoutJob::simple_singleline(text.to_owned(), face, color);
+        job.wrap = egui::text::TextWrapping::truncate_at_width(width * self.scale);
+        let galley = self.painter.layout_job(job);
+        self.painter.galley(
+            self.at(x, 12.) - Vec2::new(0., galley.size().y / 2.),
+            galley,
+            color,
+        );
+    }
+    fn section(&mut self, title: &str) {
+        self.y += 9.;
+        self.painter.line_segment(
+            [self.at(0., 0.), self.at(224., 0.)],
+            Stroke::new(
+                self.scale,
+                Color32::from_rgba_unmultiplied(200, 170, 110, 62),
+            ),
+        );
+        self.y += 6.;
+        self.label(title, 0., 224., 10.5, BRASS, true);
+        self.y += 24.;
+    }
+    fn row(&mut self, name: &str, wr: f32, tier: Option<Tier>, dot: Option<Color32>, header: bool) {
+        let x = if let Some(color) = dot {
+            self.painter
+                .circle_filled(self.at(3., 12.), 2.5 * self.scale, color);
+            13.
+        } else {
+            0.
+        };
+        self.label(
+            name,
+            x,
+            137. - x,
+            if header { 17. } else { 12.5 },
+            IVORY,
+            header,
+        );
+        if let Some(tier) = tier {
+            let vis = tier_visual(tier);
+            let center = self.at(155., 12.);
+            self.painter.text(
+                center,
+                Align2::CENTER_CENTER,
+                vis.label,
+                serif(12. * self.scale),
+                BRASS,
+            );
+        }
+        self.painter.text(
+            self.at(224., 12.),
+            Align2::RIGHT_CENTER,
+            rate(wr, tier.is_some()),
+            FontId::proportional(if header { 13. } else { 12. } * self.scale),
+            IVORY,
+        );
+        self.y += 25.;
+    }
+    fn damage(&mut self, parts: [f32; 3]) {
+        let total = parts.iter().sum::<f32>();
+        let mut left = 0.;
+        for ((value, color), (x, label)) in parts
+            .into_iter()
+            .zip([BRASS, Color32::from_rgb(64, 188, 196), IVORY])
+            .zip([(0., "AD"), (79., "AP"), (151., "TRUE")])
+        {
+            let pct = value / total * 100.;
+            let width = 224. * value / total;
+            if width > 0. {
+                self.painter.rect_filled(
+                    Rect::from_min_size(self.at(left, 3.), Vec2::new(width, 5.) * self.scale),
+                    0.,
+                    color,
+                );
+            }
+            left += width;
+            self.painter.text(
+                self.at(x, 22.),
+                Align2::LEFT_CENTER,
+                format!("{label} {pct:.0}%"),
+                FontId::proportional(11. * self.scale),
+                color,
+            );
+        }
+        self.y += 32.;
+    }
+}
+
+#[test]
+fn unknown_rank_does_not_display_placeholder_rate() {
+    assert_eq!(rate(50., false), "—");
+    assert_eq!(rate(50., true), "50.0%");
 }

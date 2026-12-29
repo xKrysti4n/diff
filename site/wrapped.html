@@ -1,0 +1,290 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>diff Wrapped — Year in League</title>
+    <meta name="description" content="Your yearly League of Legends Wrapped summary powered by diff." />
+    <meta name="theme-color" content="#09090b" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <style>
+      :root {
+        --surface-0: #09090b;
+        --surface-1: #0e0f14;
+        --surface-2: #14151c;
+        --border-default: rgba(255, 255, 255, 0.1);
+        --text-primary: #f4f4f6;
+        --text-secondary: #a1a1aa;
+        --text-muted: #71717a;
+        --accent: #4ade80;
+        --accent-gold: #e6b968;
+        --accent-sky: #60a5fa;
+        --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        --sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+      }
+      * { box-sizing: border-box; }
+      html { color-scheme: dark; }
+      body {
+        margin: 0; min-height: 100vh; color: var(--text-primary); font-family: var(--sans);
+        background:
+          radial-gradient(700px 400px at 20% 0%, rgba(230, 185, 104, 0.12), transparent 70%),
+          radial-gradient(640px 360px at 85% 15%, rgba(74, 222, 128, 0.1), transparent 70%),
+          var(--surface-0);
+      }
+      a { color: var(--text-secondary); text-decoration: none; }
+      a:hover { color: var(--text-primary); }
+      .wrap { width: min(980px, calc(100% - 32px)); margin: 0 auto; padding: 24px 0 64px; }
+      .nav { display: flex; justify-content: space-between; align-items: center; margin-bottom: 28px; }
+      .brand { display: inline-flex; align-items: center; gap: 10px; color: var(--text-primary); font-weight: 700; }
+      .brand-mark {
+        width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center;
+        background: linear-gradient(135deg, var(--accent), #22c55e); color: #052e16;
+        font-weight: 800; font-family: var(--mono);
+      }
+      .hero {
+        background: var(--surface-1); border: 1px solid rgba(230, 185, 104, 0.3);
+        border-radius: 18px; padding: 28px; margin-bottom: 20px;
+        display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap;
+      }
+      .kicker { font-size: 12px; text-transform: uppercase; letter-spacing: 0.12em; color: var(--accent-gold); font-weight: 700; }
+      h1 { margin: 6px 0 8px; font-size: 32px; letter-spacing: -0.02em; }
+      .sub { color: var(--text-secondary); margin: 0; }
+      .btn {
+        display: inline-flex; align-items: center; gap: 8px; padding: 10px 16px;
+        border-radius: 10px; border: 1px solid var(--border-default); background: var(--surface-2);
+        color: var(--text-primary); font-weight: 600; cursor: pointer; font-size: 14px;
+      }
+      .btn-gold { background: var(--accent-gold); color: #1c1304; border-color: transparent; }
+      .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px; margin-bottom: 20px; }
+      .stat-card {
+        background: var(--surface-1); border: 1px solid var(--border-default);
+        border-radius: 14px; padding: 18px;
+      }
+      .stat-label { font-size: 12px; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.08em; }
+      .stat-val { font-size: 28px; font-weight: 800; margin-top: 6px; font-family: var(--mono); }
+      .stat-note { font-size: 12px; color: var(--text-secondary); margin-top: 4px; }
+      .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 20px; }
+      @media (max-width: 720px) { .two-col { grid-template-columns: 1fr; } }
+      .list-row {
+        display: flex; justify-content: space-between; padding: 8px 0;
+        border-top: 1px solid rgba(255, 255, 255, 0.06); font-size: 14px;
+      }
+      .list-row:first-of-type { border-top: none; }
+      .bars {
+        display: grid; grid-template-columns: repeat(24, 1fr); gap: 4px;
+        align-items: end; height: 92px; margin-top: 12px;
+      }
+      .bar {
+        background: linear-gradient(180deg, var(--accent), rgba(74, 222, 128, 0.25));
+        border-radius: 4px 4px 0 0; min-height: 3px;
+      }
+      .bar-labels {
+        display: flex; justify-content: space-between; margin-top: 6px;
+        font-size: 11px; color: var(--text-muted); font-family: var(--mono);
+      }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <header class="nav">
+        <a class="brand" href="/"><span class="brand-mark">d</span> diff Wrapped</a>
+        <div style="display:flex; gap:16px; font-size:14px;">
+          <a href="/champions">Champions</a>
+          <a href="/summoners">Profiles</a>
+          <a href="/privacy">Privacy</a>
+        </div>
+      </header>
+      <main id="root">
+        <div class="stat-card">Loading Wrapped summary…</div>
+      </main>
+    </div>
+
+    <script>
+      (() => {
+        function el(tag, attrs = {}, children = []) {
+          const node = document.createElement(tag);
+          for (const [k, v] of Object.entries(attrs)) {
+            if (k === "className") node.className = v;
+            else if (k === "textContent") node.textContent = v;
+            else if (k.startsWith("on")) node.addEventListener(k.slice(2), v);
+            else if (v !== undefined && v !== null) node.setAttribute(k, String(v));
+          }
+          for (const c of children) {
+            if (c !== null && c !== undefined) {
+              node.appendChild(typeof c === "string" ? document.createTextNode(c) : c);
+            }
+          }
+          return node;
+        }
+
+        function statCard(label, value, note = "") {
+          return el("div", { className: "stat-card" }, [
+            el("div", { className: "stat-label", textContent: label }),
+            el("div", { className: "stat-val", textContent: String(value) }),
+            note ? el("div", { className: "stat-note", textContent: note }) : null,
+          ]);
+        }
+
+        async function init() {
+          const root = document.getElementById("root");
+          const path = window.location.pathname.replace(/\/+$/, "");
+          const match = path.match(/^\/wrapped\/(\d{4})\/([^/]+)\/([^/]+)$/i);
+          if (!match) {
+            root.innerHTML = "";
+            root.appendChild(
+              el("div", { className: "stat-card" }, [
+                el("h2", { textContent: "Open your diff Wrapped" }),
+                el("p", { className: "sub", textContent: "Search your profile first, then click Wrapped on your profile header." }),
+                el("p", {}, [el("a", { className: "btn btn-gold", href: "/summoners", textContent: "Go to Summoner Search" })]),
+              ]),
+            );
+            return;
+          }
+
+          const [, year, region, riotId] = match;
+          try {
+            const res = await fetch(`/v1/wrapped/${year}/${region}/${riotId}`);
+            const data = await res.json();
+            if (!res.ok) {
+              root.textContent = data.error || "Wrapped summary unavailable.";
+              return;
+            }
+            render(root, data);
+          } catch {
+            root.textContent = "Could not load Wrapped summary.";
+          }
+        }
+
+        function render(root, w) {
+          root.innerHTML = "";
+          const s = w.summoner;
+          const slug = `${s.gameName}-${s.tagLine}`;
+          document.title = `${s.gameName}#${s.tagLine} · ${w.year} diff Wrapped`;
+
+          const copyBtn = el("button", {
+            className: "btn btn-gold",
+            type: "button",
+            textContent: "Copy share link",
+            onclick: async () => {
+              await navigator.clipboard.writeText(window.location.href);
+              copyBtn.textContent = "Copied!";
+              setTimeout(() => { copyBtn.textContent = "Copy share link"; }, 1600);
+            },
+          });
+
+          root.appendChild(
+            el("section", { className: "hero" }, [
+              el("div", {}, [
+                el("div", { className: "kicker", textContent: `${w.year} Year in League · ${s.region.toUpperCase()}` }),
+                el("h1", { textContent: `${s.gameName}#${s.tagLine}` }),
+                el("p", {
+                  className: "sub",
+                  textContent: w.peakRank
+                    ? `Peak stored rank: ${w.peakRank.tier} ${w.peakRank.rank} (${w.peakRank.lp} LP)`
+                    : "Based on matches stored in diff.",
+                }),
+              ]),
+              el("div", { style: "display:flex; gap:10px; flex-wrap:wrap;" }, [
+                el("a", {
+                  className: "btn",
+                  href: `/lol/summoners/${encodeURIComponent(s.region)}/${encodeURIComponent(slug)}`,
+                  textContent: "Back to Profile",
+                }),
+                copyBtn,
+              ]),
+            ]),
+          );
+
+          if (w.totalGames === 0) {
+            root.appendChild(
+              el("div", { className: "stat-card", textContent: `No matches stored for ${w.year} yet. Refresh your profile to start tracking!` }),
+            );
+            return;
+          }
+
+          root.appendChild(
+            el("section", { className: "grid" }, [
+              statCard("Games Stored", w.totalGames, `${w.wins}W · ${w.losses}L (${w.winRate}% WR)`),
+              statCard("Time on the Rift", `${w.totalHoursPlayed}h`, `${w.totals.avgKda} overall KDA`),
+              statCard("? Missing Pings", w.totals.missingPings, `${w.totals.soloKills} solo kills`),
+              statCard("Multikills", `${w.totals.pentas}P / ${w.totals.quadras}Q`, `${w.totals.firstBloods} first bloods`),
+              statCard("Skillshots Dodged", w.totals.skillshotsDodged, `${w.totals.turretPlatesTaken} turret plates`),
+              statCard("Hero Moments", w.totals.alliesSaved, `${w.totals.epicMonsterSteals} epic steals`),
+            ]),
+          );
+
+          const champsCard = el("div", { className: "stat-card" }, [
+            el("div", { className: "stat-label", textContent: "Most Played Champions" }),
+          ]);
+          for (const c of w.topChampions) {
+            champsCard.appendChild(
+              el("div", { className: "list-row" }, [
+                el("span", { textContent: `${c.championName} (${c.games}g)` }),
+                el("span", { style: "font-family:var(--mono);", textContent: `${c.winRate}% WR · ${c.avgKills}/${c.avgDeaths}/${c.avgAssists}` }),
+              ]),
+            );
+          }
+
+          const duosCard = el("div", { className: "stat-card" }, [
+            el("div", { className: "stat-label", textContent: "Favorite Teammates" }),
+          ]);
+          if (w.favoriteDuos.length === 0) {
+            duosCard.appendChild(el("div", { className: "stat-note", textContent: "Play 2+ stored games with a teammate to unlock." }));
+          } else {
+            for (const d of w.favoriteDuos) {
+              duosCard.appendChild(
+                el("div", { className: "list-row" }, [
+                  el("span", { textContent: `${d.gameName}#${d.tagLine}` }),
+                  el("span", { style: "font-family:var(--mono);", textContent: `${d.games}g · ${d.winRate}% WR` }),
+                ]),
+              );
+            }
+          }
+
+          root.appendChild(el("section", { className: "two-col" }, [champsCard, duosCard]));
+
+          if (w.bestGame) {
+            const bg = w.bestGame;
+            root.appendChild(
+              el("div", { className: "stat-card", style: "margin-bottom:20px;" }, [
+                el("div", { className: "stat-label", textContent: "Best Game of the Year" }),
+                el("div", {
+                  style: "font-size:20px; font-weight:700; margin-top:8px;",
+                  textContent: `${bg.championName} · ${bg.kills}/${bg.deaths}/${bg.assists} (${(bg.damageDealt / 1000).toFixed(1)}k dmg)`,
+                }),
+              ]),
+            );
+          }
+
+          const maxHour = Math.max(1, ...(w.hourHistogramUtc || [1]));
+          const bars = el("div", { className: "bars" });
+          (w.hourHistogramUtc || []).forEach((count, hour) => {
+            const pct = Math.max(4, Math.round((count / maxHour) * 100));
+            bars.appendChild(
+              el("div", {
+                className: "bar",
+                style: `height:${pct}%`,
+                title: `${String(hour).padStart(2, "0")}:00 UTC — ${count} game(s)`,
+              }),
+            );
+          });
+          root.appendChild(
+            el("div", { className: "stat-card" }, [
+              el("div", { className: "stat-label", textContent: "When You Play (UTC)" }),
+              bars,
+              el("div", { className: "bar-labels" }, [
+                el("span", { textContent: "00:00" }),
+                el("span", { textContent: "06:00" }),
+                el("span", { textContent: "12:00" }),
+                el("span", { textContent: "18:00" }),
+                el("span", { textContent: "23:00" }),
+              ]),
+            ]),
+          );
+        }
+
+        init();
+      })();
+    </script>
+  </body>
+</html>

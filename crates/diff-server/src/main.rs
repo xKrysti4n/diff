@@ -28,7 +28,8 @@ use tokio::sync::RwLock;
 use tracing::{info, warn};
 
 use crate::aggregator::aggregate_from_db;
-use crate::riot_collector::{RiotCollector, SyncReport};
+use crate::riot_collector::{RiotCollector, SyncOptions, SyncReport};
+use crate::riot_models::SeedBracket;
 
 struct ServerState {
     fallback: LocalJsonMetaProvider,
@@ -62,6 +63,9 @@ struct SyncRequest {
     platform: Option<String>,
     queue_id: Option<u32>,
     max_matches: Option<u32>,
+    seed_tier: Option<String>,
+    reseed: Option<bool>,
+    fetch_timelines: Option<bool>,
 }
 
 fn init_db(path: &str) -> Result<Connection> {
@@ -226,12 +230,21 @@ async fn trigger_sync(
     let collector = RiotCollector::new(&api_key, rate_ms)
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
 
-    let platform = req.platform.unwrap_or_else(|| "EUW1".into());
-    let queue_id = req.queue_id.unwrap_or(420);
-    let max_matches = req.max_matches.unwrap_or(40);
+    let sync_opts = SyncOptions {
+        platform: req.platform.unwrap_or_else(|| "EUW1".into()),
+        queue_id: req.queue_id.unwrap_or(420),
+        max_matches: req.max_matches.unwrap_or(40),
+        bracket: req
+            .seed_tier
+            .as_deref()
+            .map(SeedBracket::from_str_lossy)
+            .unwrap_or_default(),
+        force_reseed: req.reseed.unwrap_or(false),
+        fetch_timelines: req.fetch_timelines.unwrap_or(true),
+    };
 
     let report = collector
-        .sync_matches(&state.db, &platform, queue_id, max_matches)
+        .sync_matches(&state.db, &sync_opts)
         .await
         .map_err(|e| (StatusCode::BAD_GATEWAY, e.to_string()))?;
 
@@ -325,6 +338,19 @@ async fn main() -> Result<()> {
             .ok()
             .and_then(|s| s.parse().ok())
             .unwrap_or(1250);
+        let bracket = std::env::var("RIOT_SEED_TIER")
+            .ok()
+            .map(|s| SeedBracket::from_str_lossy(&s))
+            .unwrap_or_default();
+        let force_reseed = args.iter().any(|a| a == "--reseed")
+            || matches!(
+                std::env::var("RIOT_RESEED").as_deref(),
+                Ok("1" | "true" | "TRUE")
+            );
+        let fetch_timelines = !matches!(
+            std::env::var("RIOT_SKIP_TIMELINES").as_deref(),
+            Ok("1" | "true" | "TRUE")
+        );
 
         let db_mutex = Mutex::new(db);
         let collector = RiotCollector::new(&api_key, rate_ms)?;
@@ -335,9 +361,15 @@ async fn main() -> Result<()> {
                 .seed_by_riot_id(&db_mutex, &platform, &seed_id)
                 .await?;
         }
-        let report = collector
-            .sync_matches(&db_mutex, &platform, queue_id, max_matches)
-            .await?;
+        let sync_opts = SyncOptions {
+            platform: platform.clone(),
+            queue_id,
+            max_matches,
+            bracket,
+            force_reseed,
+            fetch_timelines,
+        };
+        let report = collector.sync_matches(&db_mutex, &sync_opts).await?;
         info!(?report, "CLI Riot Match-V5 snowball sync complete");
 
         let conn = db_mutex.lock().unwrap();

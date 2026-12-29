@@ -62,7 +62,6 @@ pub struct DiffDesktopShell {
     pub(crate) scene: SceneCache,
     pub(crate) patyna_backdrop: Entity<PatynaBackdropView>,
     pub(crate) last_patyna_tab_active: bool,
-    pub(crate) draft_hero_rift: Option<Arc<RenderImage>>,
     pub(crate) region_valleys: HashMap<RuneterraRegion, (Arc<RenderImage>, Arc<RenderImage>)>,
     pub(crate) region_valley_order: Vec<RuneterraRegion>,
     pub(crate) pending_gpu_drops: Vec<Arc<RenderImage>>,
@@ -122,31 +121,20 @@ pub struct DiffDesktopShell {
     pub(crate) draft_analyzed: Option<DraftState>,
     pub(crate) draft_seeded: bool,
     pub(crate) draft_phase_tab: DraftPhaseTab,
+    pub(crate) draft_setup_tab: crate::models::DraftSetupTab,
+    pub(crate) draft_pool_only: bool,
     pub(crate) draft_local_role: Role,
     pub(crate) draft_active_role: Role,
     pub(crate) draft_selected_champ: Option<ChampionId>,
+    pub(crate) draft_ally_selected_champ: Option<ChampionId>,
+    pub(crate) draft_selected_ban: Option<ChampionId>,
     pub(crate) draft_tier_entries: Vec<TierListEntry>,
     pub(crate) draft_build: Option<ChampionBuild>,
     pub(crate) draft_build_loading: bool,
+    pub(crate) draft_local_build_champ: Option<ChampionId>,
     pub(crate) draft_search: String,
     pub(crate) draft_search_input: Entity<InputState>,
     pub(crate) draft_scroll: ScrollHandle,
-    pub(crate) draft_suggested_ally_role: Option<Role>,
-    pub(crate) draft_ally_damage_preview: Option<(f32, f32, f32)>,
-    pub(crate) draft_dock_section: crate::models::DraftDockSection,
-    pub(crate) draft_sheet_sort: crate::models::DraftSheetSort,
-    pub(crate) draft_sheet_explorer: crate::models::DraftExplorerMode,
-    pub(crate) draft_sheet_set_size: usize,
-    pub(crate) draft_sheet_selected_set: usize,
-    /// `None` = untouched slot, `Some(None)` = cleared, `Some(Some(id))` = overridden.
-    pub(crate) draft_sheet_custom_slots: [Option<Option<ItemId>>; 6],
-    pub(crate) draft_sheet_contains: Option<ItemId>,
-    pub(crate) draft_sheet_spell_idx: usize,
-    pub(crate) draft_sheet_rune_idx: usize,
-    pub(crate) draft_sheet_rune_tab: crate::models::DraftRuneTab,
-    pub(crate) draft_sheet_custom_perks: Option<Vec<RuneId>>,
-    pub(crate) draft_sheet_start_idx: usize,
-    pub(crate) draft_sheet_focused_early: Option<ItemId>,
     pub(crate) draft_sheet_syncing: bool,
     pub(crate) draft_sheet_synced: bool,
 
@@ -481,8 +469,10 @@ impl DiffDesktopShell {
             mode: GameMode::RankedSolo,
             scene,
             patyna_backdrop,
-            last_patyna_tab_active: matches!(initial_tab, AppTab::TierList | AppTab::Champion),
-            draft_hero_rift: None,
+            last_patyna_tab_active: matches!(
+                initial_tab,
+                AppTab::TierList | AppTab::Champion | AppTab::Draft
+            ),
             region_valleys: HashMap::new(),
             region_valley_order: Vec::new(),
             pending_gpu_drops: Vec::new(),
@@ -536,30 +526,20 @@ impl DiffDesktopShell {
             draft_analyzed: None,
             draft_seeded: false,
             draft_phase_tab: DraftPhaseTab::Pick,
+            draft_setup_tab: crate::models::DraftSetupTab::Overview,
+            draft_pool_only: false,
             draft_local_role: Role::Mid,
             draft_active_role: Role::Mid,
             draft_selected_champ: None,
+            draft_ally_selected_champ: None,
+            draft_selected_ban: None,
             draft_tier_entries: Vec::new(),
             draft_build: None,
             draft_build_loading: false,
+            draft_local_build_champ: None,
             draft_search: String::new(),
             draft_search_input,
             draft_scroll: ScrollHandle::new(),
-            draft_suggested_ally_role: None,
-            draft_ally_damage_preview: None,
-            draft_dock_section: crate::models::DraftDockSection::Top,
-            draft_sheet_sort: crate::models::DraftSheetSort::Pick,
-            draft_sheet_explorer: crate::models::DraftExplorerMode::Slots,
-            draft_sheet_set_size: 3,
-            draft_sheet_selected_set: 0,
-            draft_sheet_custom_slots: [None; 6],
-            draft_sheet_contains: None,
-            draft_sheet_spell_idx: 0,
-            draft_sheet_rune_idx: 0,
-            draft_sheet_rune_tab: crate::models::DraftRuneTab::Recommended,
-            draft_sheet_custom_perks: None,
-            draft_sheet_start_idx: 0,
-            draft_sheet_focused_early: None,
             draft_sheet_syncing: false,
             draft_sheet_synced: false,
             augments: AugmentsModel::default(),
@@ -602,7 +582,7 @@ impl DiffDesktopShell {
 
     pub fn active_accent_hex(&self) -> u32 {
         let cur = self.nav.current();
-        if matches!(cur.tab, AppTab::TierList | AppTab::Champion) {
+        if matches!(cur.tab, AppTab::TierList | AppTab::Champion | AppTab::Draft) {
             return PATYNA_ACCENT;
         }
         ACCENT_GOLD
@@ -838,7 +818,7 @@ impl Render for DiffDesktopShell {
         self.last_width = vp_w;
 
         let cur = self.nav.current();
-        let on_patyna = matches!(cur.tab, AppTab::TierList | AppTab::Champion);
+        let on_patyna = matches!(cur.tab, AppTab::TierList | AppTab::Champion | AppTab::Draft);
         if on_patyna != self.last_patyna_tab_active {
             self.last_patyna_tab_active = on_patyna;
             if on_patyna {
