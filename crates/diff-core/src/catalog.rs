@@ -5,31 +5,25 @@ use std::time::Duration;
 use async_trait::async_trait;
 use diff_types::{
     AugmentId, AugmentInfo, AugmentRarity, CacheStatus, ChampionId, ChampionRoleRate,
-    ChampionSummary, ItemId, ItemInfo, RecommendedRuneEntry, Role, RuneId, RuneInfo,
-    StaticCatalog, SummonerSpellId, SummonerSpellInfo,
+    ChampionSummary, ItemId, ItemInfo, RecommendedRuneEntry, Role, RuneId, RuneInfo, StaticCatalog,
+    SummonerSpellId, SummonerSpellInfo,
 };
 use serde::Deserialize;
 use tracing::{info, warn};
 
-use crate::{app_data_dir, CoreError, StaticAssetStore};
+use crate::{CoreError, StaticAssetStore, app_data_dir};
 
 const CATALOG_VERSION: u32 = 3;
 const FALLBACK_PATCH: &str = "15.24.1";
 const DDRAGON_BASE: &str = "https://ddragon.leagueoflegends.com";
 const CDRAGON_BASE: &str =
     "https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1";
-const CDRAGON_CHERRY_AUGMENTS_URL: &str =
-    "https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/cherry-augments.json";
-const CDRAGON_CHERRY_AUGMENTS_PL_URL: &str =
-    "https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/pl_pl/v1/cherry-augments.json";
-const CDRAGON_RUNE_RECS_URL: &str =
-    "https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/champion-rune-recommendations.json";
-const CDRAGON_PERKS_URL: &str =
-    "https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/perks.json";
-const CDRAGON_ITEMS_URL: &str =
-    "https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/items.json";
-const CDRAGON_SPELLS_URL: &str =
-    "https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/summoner-spells.json";
+const CDRAGON_CHERRY_AUGMENTS_URL: &str = "https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/cherry-augments.json";
+const CDRAGON_CHERRY_AUGMENTS_PL_URL: &str = "https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/pl_pl/v1/cherry-augments.json";
+const CDRAGON_RUNE_RECS_URL: &str = "https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/champion-rune-recommendations.json";
+const CDRAGON_PERKS_URL: &str = "https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/perks.json";
+const CDRAGON_ITEMS_URL: &str = "https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/items.json";
+const CDRAGON_SPELLS_URL: &str = "https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/summoner-spells.json";
 const MERAKI_CHAMPION_RATES_URL: &str =
     "https://cdn.merakianalytics.com/riot/lol/resources/latest/en-US/championrates.json";
 
@@ -247,9 +241,9 @@ impl DDragonAssetStore {
                     continue;
                 }
                 let id = SummonerSpellId(sp.id);
-                if !by_id.contains_key(&id) {
+                if let std::collections::hash_map::Entry::Vacant(e) = by_id.entry(id) {
                     let icon = cdragon_asset_url(&sp.icon_path);
-                    by_id.insert(id, summoner_spells.len());
+                    e.insert(summoner_spells.len());
                     summoner_spells.push(SummonerSpellInfo {
                         id,
                         key: sp.name.replace(' ', ""),
@@ -302,15 +296,14 @@ impl DDragonAssetStore {
         let parsed: Vec<CDragonCherryAugment> = en_res?.error_for_status()?.json().await?;
 
         let mut pl_names: HashMap<u32, String> = HashMap::new();
-        if let Ok(resp) = pl_res {
-            if let Ok(ok_resp) = resp.error_for_status() {
-                if let Ok(pl_list) = ok_resp.json::<Vec<CDragonCherryAugment>>().await {
-                    for item in pl_list {
-                        let trimmed = item.name_tra.trim();
-                        if !trimmed.is_empty() {
-                            pl_names.insert(item.id, trimmed.to_string());
-                        }
-                    }
+        if let Ok(resp) = pl_res
+            && let Ok(ok_resp) = resp.error_for_status()
+            && let Ok(pl_list) = ok_resp.json::<Vec<CDragonCherryAugment>>().await
+        {
+            for item in pl_list {
+                let trimmed = item.name_tra.trim();
+                if !trimmed.is_empty() {
+                    pl_names.insert(item.id, trimmed.to_string());
                 }
             }
         }
@@ -336,10 +329,10 @@ impl DDragonAssetStore {
                     format!("https://raw.communitydragon.org/latest/game/{icon_path}")
                 };
                 let mut aliases = Vec::new();
-                if let Some(pl) = pl_names.get(&a.id) {
-                    if !pl.eq_ignore_ascii_case(&a.name_tra) {
-                        aliases.push(pl.clone());
-                    }
+                if let Some(pl) = pl_names.get(&a.id)
+                    && !pl.eq_ignore_ascii_case(&a.name_tra)
+                {
+                    aliases.push(pl.clone());
                 }
                 AugmentInfo {
                     id: AugmentId(a.id),
@@ -517,23 +510,23 @@ impl StaticAssetStore for DDragonAssetStore {
         };
 
         let cache_file = self.patch_cache_file(&target_patch);
-        if !force_refresh && cache_file.exists() {
-            if let Ok(raw) = std::fs::read_to_string(&cache_file) {
-                if let Ok(catalog) = serde_json::from_str::<StaticCatalog>(&raw) {
-                    let has_broken_icon = catalog
-                        .augments
-                        .iter()
-                        .any(|a| a.icon_url.contains("/assets/assets/"));
-                    if catalog.catalog_version >= CATALOG_VERSION
-                        && !has_broken_icon
-                        && !catalog.recommended_runes.is_empty()
-                        && catalog.augments.len() >= 400
-                    {
-                        info!(patch = %catalog.patch, "Loaded static catalog from local patch cache");
-                        let status = self.build_status(&catalog, false);
-                        return Ok((catalog, status));
-                    }
-                }
+        if !force_refresh
+            && cache_file.exists()
+            && let Ok(raw) = std::fs::read_to_string(&cache_file)
+            && let Ok(catalog) = serde_json::from_str::<StaticCatalog>(&raw)
+        {
+            let has_broken_icon = catalog
+                .augments
+                .iter()
+                .any(|a| a.icon_url.contains("/assets/assets/"));
+            if catalog.catalog_version >= CATALOG_VERSION
+                && !has_broken_icon
+                && !catalog.recommended_runes.is_empty()
+                && catalog.augments.len() >= 400
+            {
+                info!(patch = %catalog.patch, "Loaded static catalog from local patch cache");
+                let status = self.build_status(&catalog, false);
+                return Ok((catalog, status));
             }
         }
 
@@ -576,10 +569,10 @@ impl DDragonAssetStore {
 
         for dir in dirs {
             let file = dir.join("catalog.json");
-            if let Ok(raw) = std::fs::read_to_string(&file) {
-                if let Ok(catalog) = serde_json::from_str::<StaticCatalog>(&raw) {
-                    return Some(catalog);
-                }
+            if let Ok(raw) = std::fs::read_to_string(&file)
+                && let Ok(catalog) = serde_json::from_str::<StaticCatalog>(&raw)
+            {
+                return Some(catalog);
             }
         }
         None
@@ -777,7 +770,9 @@ fn stat_shard_runes() -> Vec<RuneInfo> {
             style_id: 5000,
             name: "Adaptive Force".into(),
             short_desc: "+9 Adaptive Force".into(),
-            icon_url: format!("{DDRAGON_BASE}/cdn/img/perk-images/StatMods/StatModsAdaptiveForceIcon.png"),
+            icon_url: format!(
+                "{DDRAGON_BASE}/cdn/img/perk-images/StatMods/StatModsAdaptiveForceIcon.png"
+            ),
             is_keystone: false,
         },
         RuneInfo {
@@ -785,7 +780,9 @@ fn stat_shard_runes() -> Vec<RuneInfo> {
             style_id: 5000,
             name: "Attack Speed".into(),
             short_desc: "+10% Attack Speed".into(),
-            icon_url: format!("{DDRAGON_BASE}/cdn/img/perk-images/StatMods/StatModsAttackSpeedIcon.png"),
+            icon_url: format!(
+                "{DDRAGON_BASE}/cdn/img/perk-images/StatMods/StatModsAttackSpeedIcon.png"
+            ),
             is_keystone: false,
         },
         RuneInfo {
@@ -793,7 +790,9 @@ fn stat_shard_runes() -> Vec<RuneInfo> {
             style_id: 5000,
             name: "Ability Haste".into(),
             short_desc: "+8 Ability Haste".into(),
-            icon_url: format!("{DDRAGON_BASE}/cdn/img/perk-images/StatMods/StatModsCDRScalingIcon.png"),
+            icon_url: format!(
+                "{DDRAGON_BASE}/cdn/img/perk-images/StatMods/StatModsCDRScalingIcon.png"
+            ),
             is_keystone: false,
         },
         RuneInfo {
@@ -801,7 +800,9 @@ fn stat_shard_runes() -> Vec<RuneInfo> {
             style_id: 5000,
             name: "Health Scaling".into(),
             short_desc: "+10-180 Health".into(),
-            icon_url: format!("{DDRAGON_BASE}/cdn/img/perk-images/StatMods/StatModsHealthPlusIcon.png"),
+            icon_url: format!(
+                "{DDRAGON_BASE}/cdn/img/perk-images/StatMods/StatModsHealthPlusIcon.png"
+            ),
             is_keystone: false,
         },
         RuneInfo {
@@ -809,7 +810,9 @@ fn stat_shard_runes() -> Vec<RuneInfo> {
             style_id: 5000,
             name: "Health".into(),
             short_desc: "+65 Health".into(),
-            icon_url: format!("{DDRAGON_BASE}/cdn/img/perk-images/StatMods/StatModsHealthScalingIcon.png"),
+            icon_url: format!(
+                "{DDRAGON_BASE}/cdn/img/perk-images/StatMods/StatModsHealthScalingIcon.png"
+            ),
             is_keystone: false,
         },
         RuneInfo {
@@ -817,7 +820,9 @@ fn stat_shard_runes() -> Vec<RuneInfo> {
             style_id: 5000,
             name: "Move Speed".into(),
             short_desc: "+2% Move Speed".into(),
-            icon_url: format!("{DDRAGON_BASE}/cdn/img/perk-images/StatMods/StatModsMovementSpeedIcon.png"),
+            icon_url: format!(
+                "{DDRAGON_BASE}/cdn/img/perk-images/StatMods/StatModsMovementSpeedIcon.png"
+            ),
             is_keystone: false,
         },
         RuneInfo {
@@ -825,7 +830,9 @@ fn stat_shard_runes() -> Vec<RuneInfo> {
             style_id: 5000,
             name: "Tenacity & Slow Resist".into(),
             short_desc: "+10% Tenacity and Slow Resist".into(),
-            icon_url: format!("{DDRAGON_BASE}/cdn/img/perk-images/StatMods/StatModsTenacityIcon.png"),
+            icon_url: format!(
+                "{DDRAGON_BASE}/cdn/img/perk-images/StatMods/StatModsTenacityIcon.png"
+            ),
             is_keystone: false,
         },
     ]
@@ -1014,22 +1021,112 @@ pub fn fallback_catalog() -> StaticCatalog {
 
     let champions = vec![
         champ(266, "Aatrox", "Aatrox", "the Darkin Blade", &["Fighter"]),
-        champ(103, "Ahri", "Ahri", "the Nine-Tailed Fox", &["Mage", "Assassin"]),
-        champ(51, "Caitlyn", "Caitlyn", "the Sheriff of Piltover", &["Marksman"]),
-        champ(122, "Darius", "Darius", "the Hand of Noxus", &["Fighter", "Tank"]),
-        champ(81, "Ezreal", "Ezreal", "the Prodigal Explorer", &["Marksman", "Mage"]),
+        champ(
+            103,
+            "Ahri",
+            "Ahri",
+            "the Nine-Tailed Fox",
+            &["Mage", "Assassin"],
+        ),
+        champ(
+            51,
+            "Caitlyn",
+            "Caitlyn",
+            "the Sheriff of Piltover",
+            &["Marksman"],
+        ),
+        champ(
+            122,
+            "Darius",
+            "Darius",
+            "the Hand of Noxus",
+            &["Fighter", "Tank"],
+        ),
+        champ(
+            81,
+            "Ezreal",
+            "Ezreal",
+            "the Prodigal Explorer",
+            &["Marksman", "Mage"],
+        ),
         champ(222, "Jinx", "Jinx", "the Loose Cannon", &["Marksman"]),
-        champ(145, "Kaisa", "Kai'Sa", "Daughter of the Void", &["Marksman", "Mage"]),
-        champ(55, "Katarina", "Katarina", "the Sinister Blade", &["Assassin", "Mage"]),
-        champ(64, "LeeSin", "Lee Sin", "the Blind Monk", &["Fighter", "Assassin"]),
-        champ(99, "Lux", "Lux", "the Lady of Luminosity", &["Mage", "Support"]),
-        champ(111, "Nautilus", "Nautilus", "the Titan of the Depths", &["Tank", "Support"]),
-        champ(61, "Orianna", "Orianna", "the Lady of Clockwork", &["Mage", "Support"]),
-        champ(517, "Sylas", "Sylas", "the Unshackled", &["Mage", "Assassin"]),
-        champ(412, "Thresh", "Thresh", "the Chain Warden", &["Support", "Tank"]),
-        champ(254, "Vi", "Vi", "the Piltover Enforcer", &["Fighter", "Assassin"]),
-        champ(234, "Viego", "Viego", "The Ruined King", &["Fighter", "Assassin"]),
-        champ(157, "Yasuo", "Yasuo", "the Unforgiven", &["Fighter", "Assassin"]),
+        champ(
+            145,
+            "Kaisa",
+            "Kai'Sa",
+            "Daughter of the Void",
+            &["Marksman", "Mage"],
+        ),
+        champ(
+            55,
+            "Katarina",
+            "Katarina",
+            "the Sinister Blade",
+            &["Assassin", "Mage"],
+        ),
+        champ(
+            64,
+            "LeeSin",
+            "Lee Sin",
+            "the Blind Monk",
+            &["Fighter", "Assassin"],
+        ),
+        champ(
+            99,
+            "Lux",
+            "Lux",
+            "the Lady of Luminosity",
+            &["Mage", "Support"],
+        ),
+        champ(
+            111,
+            "Nautilus",
+            "Nautilus",
+            "the Titan of the Depths",
+            &["Tank", "Support"],
+        ),
+        champ(
+            61,
+            "Orianna",
+            "Orianna",
+            "the Lady of Clockwork",
+            &["Mage", "Support"],
+        ),
+        champ(
+            517,
+            "Sylas",
+            "Sylas",
+            "the Unshackled",
+            &["Mage", "Assassin"],
+        ),
+        champ(
+            412,
+            "Thresh",
+            "Thresh",
+            "the Chain Warden",
+            &["Support", "Tank"],
+        ),
+        champ(
+            254,
+            "Vi",
+            "Vi",
+            "the Piltover Enforcer",
+            &["Fighter", "Assassin"],
+        ),
+        champ(
+            234,
+            "Viego",
+            "Viego",
+            "The Ruined King",
+            &["Fighter", "Assassin"],
+        ),
+        champ(
+            157,
+            "Yasuo",
+            "Yasuo",
+            "the Unforgiven",
+            &["Fighter", "Assassin"],
+        ),
         champ(238, "Zed", "Zed", "the Master of Shadows", &["Assassin"]),
     ];
 
@@ -1042,17 +1139,47 @@ pub fn fallback_catalog() -> StaticCatalog {
     };
 
     let items = vec![
-        item(1055, "Doran's Blade", 450, "Good starting item for attackers"),
+        item(
+            1055,
+            "Doran's Blade",
+            450,
+            "Good starting item for attackers",
+        ),
         item(1056, "Doran's Ring", 400, "Good starting item for casters"),
         item(1054, "Doran's Shield", 450, "Good defensive starting item"),
         item(1101, "Scorchclaw Pup", 450, "Jungle companion"),
         item(3865, "World Atlas", 400, "Support quest item"),
-        item(3006, "Berserker's Greaves", 1100, "Attack Speed & Move Speed"),
-        item(3020, "Sorcerer's Shoes", 1100, "Magic Penetration & Move Speed"),
-        item(3047, "Plated Steelcaps", 1200, "Armor & Auto-Attack Reduction"),
+        item(
+            3006,
+            "Berserker's Greaves",
+            1100,
+            "Attack Speed & Move Speed",
+        ),
+        item(
+            3020,
+            "Sorcerer's Shoes",
+            1100,
+            "Magic Penetration & Move Speed",
+        ),
+        item(
+            3047,
+            "Plated Steelcaps",
+            1200,
+            "Armor & Auto-Attack Reduction",
+        ),
         item(3111, "Mercury's Treads", 1200, "Magic Resist & Tenacity"),
-        item(3158, "Ionian Boots of Lucidity", 900, "Ability Haste & Summoner Haste"),
-        item(3009, "Boots of Swiftness", 1000, "High Move Speed & Slow Resist"),
+        item(
+            3158,
+            "Ionian Boots of Lucidity",
+            900,
+            "Ability Haste & Summoner Haste",
+        ),
+        item(
+            3009,
+            "Boots of Swiftness",
+            1000,
+            "High Move Speed & Slow Resist",
+        ),
         item(6655, "Luden's Companion", 2850, "Burst AP & Mana"),
         item(3118, "Malignance", 2700, "Ultimate Haste & Magic Shred"),
         item(4645, "Shadowflame", 3200, "Magic Pen & Critical Burn"),
@@ -1060,43 +1187,237 @@ pub fn fallback_catalog() -> StaticCatalog {
         item(3157, "Zhonya's Hourglass", 3250, "AP, Armor & Stasis"),
         item(3135, "Void Staff", 3000, "40% Magic Penetration"),
         item(3031, "Infinity Edge", 3600, "Critical Strike Damage"),
-        item(6672, "Kraken Slayer", 3100, "Every 3rd attack deals bonus damage"),
+        item(
+            6672,
+            "Kraken Slayer",
+            3100,
+            "Every 3rd attack deals bonus damage",
+        ),
         item(3085, "Runaan's Hurricane", 2650, "Bolts hit nearby targets"),
-        item(3036, "Lord Dominik's Regards", 3100, "Armor Penetration & Crit"),
-        item(3072, "Bloodthirster", 3400, "AD, Lifesteal & Overheal Shield"),
+        item(
+            3036,
+            "Lord Dominik's Regards",
+            3100,
+            "Armor Penetration & Crit",
+        ),
+        item(
+            3072,
+            "Bloodthirster",
+            3400,
+            "AD, Lifesteal & Overheal Shield",
+        ),
         item(6692, "Eclipse", 2900, "AD, Haste & Dueling Shield"),
         item(6610, "Sundered Sky", 3100, "First attack crits & heals"),
         item(3071, "Black Cleaver", 3000, "Armor Shred & Health"),
         item(3053, "Sterak's Gage", 3200, "Lifeline Shield & Tenacity"),
         item(6333, "Death's Dance", 3300, "Staggers damage taken"),
-        item(3190, "Locket of the Iron Solari", 2200, "Team Shield Active"),
+        item(
+            3190,
+            "Locket of the Iron Solari",
+            2200,
+            "Team Shield Active",
+        ),
         item(3050, "Zeke's Convergence", 2200, "Frostfire Tempest on R"),
         item(3109, "Knight's Vow", 2200, "Redirect ally damage"),
-        item(3142, "Youmuu's Ghostblade", 2800, "Lethality & Out-of-Combat Speed"),
+        item(
+            3142,
+            "Youmuu's Ghostblade",
+            2800,
+            "Lethality & Out-of-Combat Speed",
+        ),
         item(6697, "Hubris", 3000, "Stacking AD on takedowns"),
         item(6694, "Serylda's Grudge", 3000, "Armor Penetration & Slow"),
     ];
 
     let mut runes = vec![
-        RuneInfo { id: RuneId(8112), style_id: 8100, name: "Electrocute".into(), short_desc: "3 hits deal adaptive burst".into(), icon_url: format!("{DDRAGON_BASE}/cdn/img/perk-images/Styles/Domination/Electrocute/Electrocute.png"), is_keystone: true },
-        RuneInfo { id: RuneId(8010), style_id: 8000, name: "Conqueror".into(), short_desc: "Stacking Adaptive Force & healing".into(), icon_url: format!("{DDRAGON_BASE}/cdn/img/perk-images/Styles/Precision/Conqueror/Conqueror.png"), is_keystone: true },
-        RuneInfo { id: RuneId(8008), style_id: 8000, name: "Lethal Tempo".into(), short_desc: "Stacking Attack Speed & on-hit".into(), icon_url: format!("{DDRAGON_BASE}/cdn/img/perk-images/Styles/Precision/LethalTempo/LethalTempoTemp.png"), is_keystone: true },
-        RuneInfo { id: RuneId(8229), style_id: 8200, name: "Arcane Comet".into(), short_desc: "Abilities hurl a damaging comet".into(), icon_url: format!("{DDRAGON_BASE}/cdn/img/perk-images/Styles/Sorcery/ArcaneComet/ArcaneComet.png"), is_keystone: true },
-        RuneInfo { id: RuneId(8439), style_id: 8400, name: "Aftershock".into(), short_desc: "Immobilizing grants resists & blast".into(), icon_url: format!("{DDRAGON_BASE}/cdn/img/perk-images/Styles/Resolve/VeteranAftershock/VeteranAftershock.png"), is_keystone: true },
-        RuneInfo { id: RuneId(8126), style_id: 8100, name: "Cheap Shot".into(), short_desc: "Bonus true damage vs impaired".into(), icon_url: format!("{DDRAGON_BASE}/cdn/img/perk-images/Styles/Domination/CheapShot/CheapShot.png"), is_keystone: false },
-        RuneInfo { id: RuneId(8138), style_id: 8100, name: "Eyeball Collection".into(), short_desc: "Adaptive Force on takedowns".into(), icon_url: format!("{DDRAGON_BASE}/cdn/img/perk-images/Styles/Domination/EyeballCollection/EyeballCollection.png"), is_keystone: false },
-        RuneInfo { id: RuneId(8106), style_id: 8100, name: "Ultimate Hunter".into(), short_desc: "Ultimate Haste per bounty stack".into(), icon_url: format!("{DDRAGON_BASE}/cdn/img/perk-images/Styles/Domination/UltimateHunter/UltimateHunter.png"), is_keystone: false },
-        RuneInfo { id: RuneId(9111), style_id: 8000, name: "Triumph".into(), short_desc: "Takedowns restore health & gold".into(), icon_url: format!("{DDRAGON_BASE}/cdn/img/perk-images/Styles/Precision/Triumph.png"), is_keystone: false },
-        RuneInfo { id: RuneId(9104), style_id: 8000, name: "Legend: Alacrity".into(), short_desc: "Permanent Attack Speed stacks".into(), icon_url: format!("{DDRAGON_BASE}/cdn/img/perk-images/Styles/Precision/LegendAlacrity/LegendAlacrity.png"), is_keystone: false },
-        RuneInfo { id: RuneId(9105), style_id: 8000, name: "Legend: Haste".into(), short_desc: "Permanent Basic Ability Haste".into(), icon_url: format!("{DDRAGON_BASE}/cdn/img/perk-images/Styles/Precision/LegendHaste/LegendHaste.png"), is_keystone: false },
-        RuneInfo { id: RuneId(8014), style_id: 8000, name: "Coup de Grace".into(), short_desc: "More damage to low HP enemies".into(), icon_url: format!("{DDRAGON_BASE}/cdn/img/perk-images/Styles/Precision/CoupDeGrace/CoupDeGrace.png"), is_keystone: false },
-        RuneInfo { id: RuneId(8299), style_id: 8200, name: "Last Stand".into(), short_desc: "More damage when low HP".into(), icon_url: format!("{DDRAGON_BASE}/cdn/img/perk-images/Styles/Sorcery/LastStand/LastStand.png"), is_keystone: false },
-        RuneInfo { id: RuneId(8226), style_id: 8200, name: "Manaflow Band".into(), short_desc: "Max Mana & Mana regen".into(), icon_url: format!("{DDRAGON_BASE}/cdn/img/perk-images/Styles/Sorcery/ManaflowBand/ManaflowBand.png"), is_keystone: false },
-        RuneInfo { id: RuneId(8210), style_id: 8200, name: "Transcendence".into(), short_desc: "Ability Haste & takedown refund".into(), icon_url: format!("{DDRAGON_BASE}/cdn/img/perk-images/Styles/Sorcery/Transcendence/Transcendence.png"), is_keystone: false },
-        RuneInfo { id: RuneId(8237), style_id: 8200, name: "Scorch".into(), short_desc: "Abilities burn champions".into(), icon_url: format!("{DDRAGON_BASE}/cdn/img/perk-images/Styles/Sorcery/Scorch/Scorch.png"), is_keystone: false },
-        RuneInfo { id: RuneId(8446), style_id: 8400, name: "Demolish".into(), short_desc: "Charge powerful turret attack".into(), icon_url: format!("{DDRAGON_BASE}/cdn/img/perk-images/Styles/Resolve/Demolish/Demolish.png"), is_keystone: false },
-        RuneInfo { id: RuneId(8473), style_id: 8400, name: "Bone Plating".into(), short_desc: "Block damage from 3 attacks".into(), icon_url: format!("{DDRAGON_BASE}/cdn/img/perk-images/Styles/Resolve/BonePlating/BonePlating.png"), is_keystone: false },
-        RuneInfo { id: RuneId(8451), style_id: 8400, name: "Overgrowth".into(), short_desc: "Gain max HP near dying minions".into(), icon_url: format!("{DDRAGON_BASE}/cdn/img/perk-images/Styles/Resolve/Overgrowth/Overgrowth.png"), is_keystone: false },
+        RuneInfo {
+            id: RuneId(8112),
+            style_id: 8100,
+            name: "Electrocute".into(),
+            short_desc: "3 hits deal adaptive burst".into(),
+            icon_url: format!(
+                "{DDRAGON_BASE}/cdn/img/perk-images/Styles/Domination/Electrocute/Electrocute.png"
+            ),
+            is_keystone: true,
+        },
+        RuneInfo {
+            id: RuneId(8010),
+            style_id: 8000,
+            name: "Conqueror".into(),
+            short_desc: "Stacking Adaptive Force & healing".into(),
+            icon_url: format!(
+                "{DDRAGON_BASE}/cdn/img/perk-images/Styles/Precision/Conqueror/Conqueror.png"
+            ),
+            is_keystone: true,
+        },
+        RuneInfo {
+            id: RuneId(8008),
+            style_id: 8000,
+            name: "Lethal Tempo".into(),
+            short_desc: "Stacking Attack Speed & on-hit".into(),
+            icon_url: format!(
+                "{DDRAGON_BASE}/cdn/img/perk-images/Styles/Precision/LethalTempo/LethalTempoTemp.png"
+            ),
+            is_keystone: true,
+        },
+        RuneInfo {
+            id: RuneId(8229),
+            style_id: 8200,
+            name: "Arcane Comet".into(),
+            short_desc: "Abilities hurl a damaging comet".into(),
+            icon_url: format!(
+                "{DDRAGON_BASE}/cdn/img/perk-images/Styles/Sorcery/ArcaneComet/ArcaneComet.png"
+            ),
+            is_keystone: true,
+        },
+        RuneInfo {
+            id: RuneId(8439),
+            style_id: 8400,
+            name: "Aftershock".into(),
+            short_desc: "Immobilizing grants resists & blast".into(),
+            icon_url: format!(
+                "{DDRAGON_BASE}/cdn/img/perk-images/Styles/Resolve/VeteranAftershock/VeteranAftershock.png"
+            ),
+            is_keystone: true,
+        },
+        RuneInfo {
+            id: RuneId(8126),
+            style_id: 8100,
+            name: "Cheap Shot".into(),
+            short_desc: "Bonus true damage vs impaired".into(),
+            icon_url: format!(
+                "{DDRAGON_BASE}/cdn/img/perk-images/Styles/Domination/CheapShot/CheapShot.png"
+            ),
+            is_keystone: false,
+        },
+        RuneInfo {
+            id: RuneId(8138),
+            style_id: 8100,
+            name: "Eyeball Collection".into(),
+            short_desc: "Adaptive Force on takedowns".into(),
+            icon_url: format!(
+                "{DDRAGON_BASE}/cdn/img/perk-images/Styles/Domination/EyeballCollection/EyeballCollection.png"
+            ),
+            is_keystone: false,
+        },
+        RuneInfo {
+            id: RuneId(8106),
+            style_id: 8100,
+            name: "Ultimate Hunter".into(),
+            short_desc: "Ultimate Haste per bounty stack".into(),
+            icon_url: format!(
+                "{DDRAGON_BASE}/cdn/img/perk-images/Styles/Domination/UltimateHunter/UltimateHunter.png"
+            ),
+            is_keystone: false,
+        },
+        RuneInfo {
+            id: RuneId(9111),
+            style_id: 8000,
+            name: "Triumph".into(),
+            short_desc: "Takedowns restore health & gold".into(),
+            icon_url: format!("{DDRAGON_BASE}/cdn/img/perk-images/Styles/Precision/Triumph.png"),
+            is_keystone: false,
+        },
+        RuneInfo {
+            id: RuneId(9104),
+            style_id: 8000,
+            name: "Legend: Alacrity".into(),
+            short_desc: "Permanent Attack Speed stacks".into(),
+            icon_url: format!(
+                "{DDRAGON_BASE}/cdn/img/perk-images/Styles/Precision/LegendAlacrity/LegendAlacrity.png"
+            ),
+            is_keystone: false,
+        },
+        RuneInfo {
+            id: RuneId(9105),
+            style_id: 8000,
+            name: "Legend: Haste".into(),
+            short_desc: "Permanent Basic Ability Haste".into(),
+            icon_url: format!(
+                "{DDRAGON_BASE}/cdn/img/perk-images/Styles/Precision/LegendHaste/LegendHaste.png"
+            ),
+            is_keystone: false,
+        },
+        RuneInfo {
+            id: RuneId(8014),
+            style_id: 8000,
+            name: "Coup de Grace".into(),
+            short_desc: "More damage to low HP enemies".into(),
+            icon_url: format!(
+                "{DDRAGON_BASE}/cdn/img/perk-images/Styles/Precision/CoupDeGrace/CoupDeGrace.png"
+            ),
+            is_keystone: false,
+        },
+        RuneInfo {
+            id: RuneId(8299),
+            style_id: 8200,
+            name: "Last Stand".into(),
+            short_desc: "More damage when low HP".into(),
+            icon_url: format!(
+                "{DDRAGON_BASE}/cdn/img/perk-images/Styles/Sorcery/LastStand/LastStand.png"
+            ),
+            is_keystone: false,
+        },
+        RuneInfo {
+            id: RuneId(8226),
+            style_id: 8200,
+            name: "Manaflow Band".into(),
+            short_desc: "Max Mana & Mana regen".into(),
+            icon_url: format!(
+                "{DDRAGON_BASE}/cdn/img/perk-images/Styles/Sorcery/ManaflowBand/ManaflowBand.png"
+            ),
+            is_keystone: false,
+        },
+        RuneInfo {
+            id: RuneId(8210),
+            style_id: 8200,
+            name: "Transcendence".into(),
+            short_desc: "Ability Haste & takedown refund".into(),
+            icon_url: format!(
+                "{DDRAGON_BASE}/cdn/img/perk-images/Styles/Sorcery/Transcendence/Transcendence.png"
+            ),
+            is_keystone: false,
+        },
+        RuneInfo {
+            id: RuneId(8237),
+            style_id: 8200,
+            name: "Scorch".into(),
+            short_desc: "Abilities burn champions".into(),
+            icon_url: format!(
+                "{DDRAGON_BASE}/cdn/img/perk-images/Styles/Sorcery/Scorch/Scorch.png"
+            ),
+            is_keystone: false,
+        },
+        RuneInfo {
+            id: RuneId(8446),
+            style_id: 8400,
+            name: "Demolish".into(),
+            short_desc: "Charge powerful turret attack".into(),
+            icon_url: format!(
+                "{DDRAGON_BASE}/cdn/img/perk-images/Styles/Resolve/Demolish/Demolish.png"
+            ),
+            is_keystone: false,
+        },
+        RuneInfo {
+            id: RuneId(8473),
+            style_id: 8400,
+            name: "Bone Plating".into(),
+            short_desc: "Block damage from 3 attacks".into(),
+            icon_url: format!(
+                "{DDRAGON_BASE}/cdn/img/perk-images/Styles/Resolve/BonePlating/BonePlating.png"
+            ),
+            is_keystone: false,
+        },
+        RuneInfo {
+            id: RuneId(8451),
+            style_id: 8400,
+            name: "Overgrowth".into(),
+            short_desc: "Gain max HP near dying minions".into(),
+            icon_url: format!(
+                "{DDRAGON_BASE}/cdn/img/perk-images/Styles/Resolve/Overgrowth/Overgrowth.png"
+            ),
+            is_keystone: false,
+        },
     ];
     runes.extend(stat_shard_runes());
 

@@ -7,11 +7,10 @@
 | Views and navigation | `cargo test --locked -p diff-desktop --test tierlist_tests --test stage2_tests` |
 | Native suite | `cargo test-native` and `cargo lint-native` |
 | Type checking | `cargo check-native` |
-| Formatting | `./scripts/check-format.ps1` |
+| Formatting | `cargo fmt --all -- --check` or `./scripts/check-format.ps1` |
+| Advisories and sources | `cargo deny check advisories sources` |
 
-[Windows CI](../.github/workflows/ci.yml) runs on pull requests, pushes to main and manual dispatch. Clippy errors fail the build. Inspect warnings in the affected modules.
-
-Use `cargo fmt --all -- --check` to inspect every difference. The [baseline](../scripts/format-baseline.txt) tracks files, so extra differences inside an exempt file require manual review. Remove a file from the baseline when it becomes clean.
+[Windows CI](../.github/workflows/ci.yml) runs on pull requests, pushes to main and manual dispatch. Formatting diffs, security advisories and Clippy warnings (`-D warnings`) fail the build.
 
 ## End-to-end scenarios
 

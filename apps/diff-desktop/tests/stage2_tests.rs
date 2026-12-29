@@ -207,13 +207,16 @@ async fn stage2_2_draft_engine_fixtures_and_mock_lifecycle() {
     // Verify AugmentOptionsDetected was broadcast on EventBus
     let mut saw_augments = false;
     while let Ok(evt) = rx.try_recv() {
-        if let AppEvent::AugmentOptionsDetected { options } = evt {
-            if !options.is_empty() {
-                saw_augments = true;
-            }
+        if let AppEvent::AugmentOptionsDetected { options } = evt
+            && !options.is_empty()
+        {
+            saw_augments = true;
         }
     }
-    assert!(saw_augments, "Expected AugmentOptionsDetected during AramMayhemInGame");
+    assert!(
+        saw_augments,
+        "Expected AugmentOptionsDetected during AramMayhemInGame"
+    );
 
     let snap_off = backend
         .apply_mock_scenario(MockScenario::Disconnected)
@@ -234,12 +237,14 @@ async fn stage2_3_augments_search_detected_roll_and_disconnect_clear() {
         .expect("augment tier list");
     assert!(!recs.is_empty());
 
-    let mut model = AugmentsModel::default();
-    model.champion_filter = Some(ChampionId(222));
-    model.recs = recs.clone();
+    let mut model = AugmentsModel {
+        champion_filter: Some(ChampionId(222)),
+        recs: recs.clone(),
+        rarity: Some(AugmentRarity::Prismatic),
+        ..Default::default()
+    };
 
     // Rarity filter
-    model.rarity = Some(AugmentRarity::Prismatic);
     let prism = model.filtered_recs(&catalog);
     assert!(prism.iter().all(|r| r.rarity == AugmentRarity::Prismatic));
 
@@ -273,10 +278,8 @@ async fn stage2_3_augments_search_detected_roll_and_disconnect_clear() {
 #[tokio::test]
 async fn stage2_4_settings_config_persistence_and_status() {
     // 1. Isolated ConfigStore round-trip persistence across reload (no mutation of user's real config)
-    let temp_dir = std::env::temp_dir().join(format!(
-        "diff-stage2-cfg-test-{}",
-        std::process::id()
-    ));
+    let temp_dir =
+        std::env::temp_dir().join(format!("diff-stage2-cfg-test-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&temp_dir);
     let cfg_path = temp_dir.join("config.json");
 
@@ -338,9 +341,11 @@ async fn stage2_5_command_palette_and_shortcuts_model() {
         &pinned,
         "ahri",
     );
-    assert!(draft_items
-        .iter()
-        .all(|it| matches!(it, PaletteItem::Champion(_))));
+    assert!(
+        draft_items
+            .iter()
+            .all(|it| matches!(it, PaletteItem::Champion(_)))
+    );
     assert!(draft_items.contains(&PaletteItem::Champion(ChampionId(103))));
 
     // Ensure no duplicate champion IDs in palette results

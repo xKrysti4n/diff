@@ -13,3 +13,10 @@ reqwest.workspace = true
 smallvec = "1"
 tokio.workspace = true
 tracing.workspace = true
+
+[dev-dependencies]
+criterion = { version = "0.8.2", default-features = false, features = ["cargo_bench_support"] }
+
+[[bench]]
+name = "image_processing"
+harness = false

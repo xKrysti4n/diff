@@ -1,4 +1,6 @@
-use diff_types::{AppPhase, AugmentId, OverlayCommand, OverlayPayload, OverlaySelectedAugment, StateSnapshot};
+use diff_types::{
+    AppPhase, AugmentId, OverlayCommand, OverlayPayload, OverlaySelectedAugment, StateSnapshot,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AugmentBannerPlacement {

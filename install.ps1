@@ -4,9 +4,10 @@
 
 .DESCRIPTION
     Canonical Windows bootstrap installer for diff (mirrored identically in site/install.ps1).
-    Verifies the release artifact against its detached .sig metadata and SHA-256 digest before
-    stopping companion processes or modifying the existing installation. Preserves user settings
-    and favorites in %LOCALAPPDATA%\diff.
+    Cryptographically verifies the downloaded release installer using an embedded RFC 8032
+    Ed25519 verifier against the pinned release signing public key plus SHA-256 digest and
+    exact byte size checks BEFORE stopping companion processes or executing the installer.
+    Preserves user settings and favorites in %LOCALAPPDATA%\diff.
 
 .EXAMPLE
     irm https://getdiff.pages.dev/install | iex
@@ -17,6 +18,8 @@
 [CmdletBinding()]
 param(
     [string]$Version = $env:DIFF_VERSION,
+    [string]$InstallDir = '',
+    [string]$PublicKey = '',
     [switch]$NoLaunch
 )
 
@@ -28,7 +31,19 @@ if (-not $NoLaunch -and ($env:DIFF_NO_LAUNCH -eq "1" -or $env:DIFF_NO_LAUNCH -eq
 
 $Repo = "xKrysti4n/diff"
 $AppName = "diff"
-$DefaultInstallDir = Join-Path $env:LOCALAPPDATA "Programs\diff"
+$DefaultInstallDir = if ([string]::IsNullOrWhiteSpace($InstallDir)) {
+    Join-Path $env:LOCALAPPDATA "Programs\diff"
+} else {
+    $InstallDir
+}
+
+# Pinned Ed25519 release signing public key (must match DEFAULT_UPDATE_PUBLIC_KEY in updater.rs).
+$PinnedPublicKey = "RWR7tqFZjvPJDQ3U8Cq7VtBznqRXm5YmHYbIyr7gG/4WkEVDh3zT3Zxg"
+$EffectivePublicKey = if ([string]::IsNullOrWhiteSpace($PublicKey)) {
+    $PinnedPublicKey
+} else {
+    $PublicKey.Trim()
+}
 
 function Write-Step {
     param([string]$Step, [string]$Message)
@@ -53,6 +68,271 @@ function Write-Fail {
     Write-Host ""
     Write-Host "  [ERR] $Message" -ForegroundColor Red
     Write-Host ""
+}
+
+function Initialize-DiffEd25519Verifier {
+    if ('DiffReleaseVerifier.Ed25519' -as [type]) {
+        return
+    }
+    $source = @'
+using System;
+using System.Numerics;
+using System.Security.Cryptography;
+using System.Text;
+
+namespace DiffReleaseVerifier
+{
+    public static class Ed25519
+    {
+        private static readonly BigInteger P = (BigInteger.One << 255) - 19;
+        private static readonly BigInteger L = (BigInteger.One << 252) + BigInteger.Parse("27742317777372353535851937790883648493");
+        private static readonly BigInteger D = Mod(new BigInteger(-121665) * ModInv(new BigInteger(121666), P));
+        private static readonly BigInteger TwoD = Mod(D * 2);
+        private static readonly BigInteger I = BigInteger.ModPow(new BigInteger(2), (P - 1) / 4, P);
+        private static readonly Point BasePoint = MakeBasePoint();
+
+        private struct Point
+        {
+            public BigInteger X, Y, Z, T;
+            public Point(BigInteger x, BigInteger y, BigInteger z, BigInteger t)
+            {
+                X = x; Y = y; Z = z; T = t;
+            }
+        }
+
+        private static BigInteger Mod(BigInteger a)
+        {
+            BigInteger r = a % P;
+            return r.Sign < 0 ? r + P : r;
+        }
+
+        private static BigInteger ModInv(BigInteger a, BigInteger m)
+        {
+            return BigInteger.ModPow(Mod(a), m - 2, m);
+        }
+
+        private static BigInteger FromLittleEndianUnsigned(byte[] bytes, int offset, int length)
+        {
+            byte[] copy = new byte[length + 1];
+            Buffer.BlockCopy(bytes, offset, copy, 0, length);
+            copy[length] = 0; // force positive sign
+            return new BigInteger(copy);
+        }
+
+        private static Point MakeBasePoint()
+        {
+            BigInteger y = Mod(new BigInteger(4) * ModInv(new BigInteger(5), P));
+            BigInteger x = RecoverX(y, 0);
+            return new Point(x, y, BigInteger.One, Mod(x * y));
+        }
+
+        private static BigInteger RecoverX(BigInteger y, int sign)
+        {
+            if (y >= P) throw new ArgumentException("Point y coordinate out of range");
+            BigInteger y2 = Mod(y * y);
+            BigInteger u = Mod(y2 - 1);
+            BigInteger v = Mod(D * y2 + 1);
+            BigInteger v3 = Mod(Mod(v * v) * v);
+            BigInteger v7 = Mod(Mod(v3 * v3) * v);
+            BigInteger x = Mod(u * v3 * BigInteger.ModPow(Mod(u * v7), (P - 5) / 8, P));
+            BigInteger vx2 = Mod(v * Mod(x * x));
+            if (vx2 != u)
+            {
+                if (vx2 == Mod(-u))
+                {
+                    x = Mod(x * I);
+                }
+                else
+                {
+                    throw new ArgumentException("Point is not on Ed25519 curve");
+                }
+            }
+            if (x.IsZero && sign == 1)
+            {
+                throw new ArgumentException("Invalid zero-x negative sign");
+            }
+            if (((int)(x & 1)) != sign)
+            {
+                x = P - x;
+            }
+            return x;
+        }
+
+        private static Point DecodePoint(byte[] enc)
+        {
+            if (enc == null || enc.Length != 32)
+            {
+                throw new ArgumentException("Encoded point must be 32 bytes");
+            }
+            byte[] copy = (byte[])enc.Clone();
+            int sign = (copy[31] >> 7) & 1;
+            copy[31] &= 0x7F;
+            BigInteger y = FromLittleEndianUnsigned(copy, 0, 32);
+            BigInteger x = RecoverX(y, sign);
+            return new Point(x, y, BigInteger.One, Mod(x * y));
+        }
+
+        private static Point PointAdd(Point a, Point b)
+        {
+            BigInteger A = Mod((a.Y - a.X) * (b.Y - b.X));
+            BigInteger B = Mod((a.Y + a.X) * (b.Y + b.X));
+            BigInteger C = Mod(Mod(a.T * TwoD) * b.T);
+            BigInteger Dd = Mod(Mod(a.Z * 2) * b.Z);
+            BigInteger E = Mod(B - A);
+            BigInteger F = Mod(Dd - C);
+            BigInteger G = Mod(Dd + C);
+            BigInteger H = Mod(B + A);
+            return new Point(Mod(E * F), Mod(G * H), Mod(F * G), Mod(E * H));
+        }
+
+        private static Point ScalarMult(Point p, BigInteger s)
+        {
+            Point q = new Point(BigInteger.Zero, BigInteger.One, BigInteger.One, BigInteger.Zero);
+            Point addend = p;
+            BigInteger k = s;
+            while (k.Sign > 0)
+            {
+                if (!((k & 1).IsZero))
+                {
+                    q = PointAdd(q, addend);
+                }
+                addend = PointAdd(addend, addend);
+                k >>= 1;
+            }
+            return q;
+        }
+
+        private static bool PointsEqual(Point a, Point b)
+        {
+            return Mod(a.X * b.Z) == Mod(b.X * a.Z) && Mod(a.Y * b.Z) == Mod(b.Y * a.Z);
+        }
+
+        public static byte[] ParsePublicKey(string rawKey)
+        {
+            if (string.IsNullOrWhiteSpace(rawKey))
+            {
+                throw new ArgumentException("Trusted public key is empty.");
+            }
+            string trimmed = rawKey.Trim();
+            byte[] decoded = Convert.FromBase64String(trimmed);
+            byte[] key = new byte[32];
+            if (decoded.Length == 32)
+            {
+                Buffer.BlockCopy(decoded, 0, key, 0, 32);
+            }
+            else if (decoded.Length == 42 && decoded[0] == (byte)'E' && decoded[1] == (byte)'d')
+            {
+                Buffer.BlockCopy(decoded, 10, key, 0, 32);
+            }
+            else
+            {
+                throw new ArgumentException("Unsupported Ed25519 public key length.");
+            }
+            bool allZero = true;
+            for (int i = 0; i < 32; i++)
+            {
+                if (key[i] != 0) { allZero = false; break; }
+            }
+            if (allZero) throw new ArgumentException("Ed25519 public key cannot be all zeros.");
+            return key;
+        }
+
+        public static bool VerifySignature(string rawPublicKey, string payloadUtf8, string signatureBase64)
+        {
+            try
+            {
+                byte[] pub = ParsePublicKey(rawPublicKey);
+                byte[] sig = Convert.FromBase64String(signatureBase64.Trim());
+                if (sig.Length != 64) return false;
+
+                byte[] rBytes = new byte[32];
+                Buffer.BlockCopy(sig, 0, rBytes, 0, 32);
+                BigInteger s = FromLittleEndianUnsigned(sig, 32, 32);
+                if (s >= L) return false;
+
+                Point A = DecodePoint(pub);
+                Point R = DecodePoint(rBytes);
+
+                byte[] msg = Encoding.UTF8.GetBytes(payloadUtf8);
+                byte[] hashInput = new byte[64 + msg.Length];
+                Buffer.BlockCopy(rBytes, 0, hashInput, 0, 32);
+                Buffer.BlockCopy(pub, 0, hashInput, 32, 32);
+                Buffer.BlockCopy(msg, 0, hashInput, 64, msg.Length);
+
+                byte[] h;
+                using (SHA512 sha = SHA512.Create())
+                {
+                    h = sha.ComputeHash(hashInput);
+                }
+                BigInteger k = FromLittleEndianUnsigned(h, 0, 64) % L;
+
+                Point lhs = ScalarMult(BasePoint, s);
+                Point rhs = PointAdd(R, ScalarMult(A, k));
+                return PointsEqual(lhs, rhs);
+            }
+            catch
+            {
+                return false;
+            }
+        }
+    }
+}
+'@
+    Add-Type -TypeDefinition $source -ReferencedAssemblies 'System.Numerics'
+}
+
+function Verify-DiffSignedArtifact {
+    param(
+        [Parameter(Mandatory)][string]$ArtifactPath,
+        [Parameter(Mandatory)][string]$SigPath,
+        [Parameter(Mandatory)][string]$ExpectedFileName,
+        [Parameter(Mandatory)][string]$TrustedPublicKey
+    )
+
+    if (-not (Test-Path -LiteralPath $ArtifactPath -PathType Leaf) -or -not (Test-Path -LiteralPath $SigPath -PathType Leaf)) {
+        throw "Downloaded installer or signature file is missing."
+    }
+    if ($ExpectedFileName -match '[/\\]' -or $ExpectedFileName -like '*..*') {
+        throw "Unsafe release artifact filename '$ExpectedFileName'."
+    }
+
+    $SigObj = Get-Content -LiteralPath $SigPath -Raw | ConvertFrom-Json
+    if ($SigObj.version -ne 1 -or $SigObj.algorithm -cne "ed25519-sha256") {
+        throw "Unsupported signature format or algorithm."
+    }
+    if ($SigObj.file -cne $ExpectedFileName) {
+        throw "Signature file target '$($SigObj.file)' does not match '$ExpectedFileName'."
+    }
+    if ([string]::IsNullOrWhiteSpace($SigObj.signature)) {
+        throw "Signature field is empty."
+    }
+    $FileInfo = Get-Item -LiteralPath $ArtifactPath
+    $ExpectedSize = [int64]$SigObj.size
+    if ($FileInfo.Length -le 0 -or $ExpectedSize -le 0 -or $FileInfo.Length -ne $ExpectedSize) {
+        throw "Installer size mismatch (got $($FileInfo.Length) bytes, expected $ExpectedSize bytes)."
+    }
+
+    $ActualHash = (Get-FileHash -LiteralPath $ArtifactPath -Algorithm SHA256).Hash.ToLowerInvariant()
+    $ExpectedHash = ([string]$SigObj.sha256).Trim().ToLowerInvariant()
+    if ($ExpectedHash.Length -ne 64 -or $ActualHash -cne $ExpectedHash) {
+        throw "Installer SHA-256 digest mismatch. Existing installation was not modified."
+    }
+
+    Initialize-DiffEd25519Verifier
+    $CanonicalPayload = "diff-release-v1`n$ExpectedFileName`n$ExpectedSize`n$ExpectedHash`n"
+    $ValidSig = [DiffReleaseVerifier.Ed25519]::VerifySignature(
+        $TrustedPublicKey,
+        $CanonicalPayload,
+        [string]$SigObj.signature
+    )
+    if (-not $ValidSig) {
+        throw "Ed25519 cryptographic signature verification failed against the trusted diff release key. Refusing to execute installer."
+    }
+}
+
+# Allow automated verification tests to dot-source only the verification helpers without running downloads.
+if ($env:DIFF_INSTALLER_LIB_ONLY -eq "1") {
+    return
 }
 
 Write-Host ""
@@ -125,7 +405,7 @@ New-Item -ItemType Directory -Force -Path $StageDir | Out-Null
 $TempFile = Join-Path $StageDir $Asset.name
 $TempSig = Join-Path $StageDir $SigName
 
-Write-Step "2/4" "Downloading $($Asset.name) and signature metadata..."
+Write-Step "2/4" "Downloading $($Asset.name) and detached Ed25519 signature..."
 $PrevProgress = $ProgressPreference
 $ProgressPreference = "SilentlyContinue"
 try {
@@ -139,32 +419,11 @@ try {
 }
 $ProgressPreference = $PrevProgress
 
-# 3. Verify package integrity and signature envelope before touching installed files
-Write-Step "3/4" "Verifying package integrity..."
+# 3. Cryptographically verify Ed25519 signature + SHA-256 + byte length before touching installed files
+Write-Step "3/4" "Verifying Ed25519 signature and SHA-256 digest..."
 try {
-    if (-not (Test-Path -LiteralPath $TempFile) -or -not (Test-Path -LiteralPath $TempSig)) {
-        throw "Downloaded installer or signature file is missing."
-    }
-    $SigObj = Get-Content -LiteralPath $TempSig -Raw | ConvertFrom-Json
-    if ($SigObj.version -ne 1 -or $SigObj.algorithm -ne "ed25519-sha256") {
-        throw "Unsupported signature format or algorithm in $SigName."
-    }
-    if ($SigObj.file -cne $Asset.name) {
-        throw "Signature file target '$($SigObj.file)' does not match '$($Asset.name)'."
-    }
-    if ([string]::IsNullOrWhiteSpace($SigObj.signature)) {
-        throw "Signature field in $SigName is empty."
-    }
-    $FileInfo = Get-Item -LiteralPath $TempFile
-    if ($FileInfo.Length -le 0 -or $FileInfo.Length -ne [int64]$SigObj.size) {
-        throw "Installer size mismatch (got $($FileInfo.Length) bytes, expected $($SigObj.size) bytes)."
-    }
-    $ActualHash = (Get-FileHash -LiteralPath $TempFile -Algorithm SHA256).Hash.ToLowerInvariant()
-    $ExpectedHash = ([string]$SigObj.sha256).Trim().ToLowerInvariant()
-    if ($ActualHash -cne $ExpectedHash) {
-        throw "Installer SHA-256 digest mismatch. Existing installation was not modified."
-    }
-    Write-Ok "Verified SHA-256 and signed release metadata ($SigName)"
+    Verify-DiffSignedArtifact -ArtifactPath $TempFile -SigPath $TempSig -ExpectedFileName $Asset.name -TrustedPublicKey $EffectivePublicKey
+    Write-Ok "Verified Ed25519 signature and SHA-256 digest ($SigName)"
 } catch {
     Remove-Item -LiteralPath $StageDir -Recurse -Force -ErrorAction SilentlyContinue
     Write-Fail "Verification failed: $($_.Exception.Message)"
@@ -182,7 +441,8 @@ try {
         Start-Sleep -Milliseconds 400
     }
 
-    $Proc = Start-Process -FilePath $TempFile -ArgumentList @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS") -Wait -PassThru
+    $InstallerArgs = @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS", "/DIR=`"$DefaultInstallDir`"")
+    $Proc = Start-Process -FilePath $TempFile -ArgumentList $InstallerArgs -Wait -PassThru
     if ($Proc.ExitCode -ne 0) {
         Write-Fail "Installer exited with code $($Proc.ExitCode). Existing settings in %LOCALAPPDATA%\diff were preserved."
         return

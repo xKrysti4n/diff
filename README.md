@@ -6,14 +6,14 @@
 </p>
 
 <p align="center">
-  A native Rust &amp; GPUI companion for <b>League of Legends</b> on <b>Windows x64</b> — with tier lists, 1-click LCU sync, live draft analysis, ARAM Mayhem augments, and a DirectX 12 overlay (<a href="#install">install</a> · <a href="#overlay">hotkeys</a> · <a href="#architecture">architecture</a> · <a href="#faq">FAQ</a>).
+  A native Rust &amp; GPUI companion for <b>League of Legends</b> on <b>Windows x64</b> — with tier lists, 1-click LCU sync, live draft analysis, ARAM Mayhem augments, and a Direct3D 11 overlay (<a href="#install">install</a> · <a href="#overlay">hotkeys</a> · <a href="#architecture">architecture</a> · <a href="#faq">FAQ</a>).
 </p>
 
 <p align="center">
   <a href="https://github.com/xKrysti4n/diff/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/xKrysti4n/diff?style=flat-square&color=2e2e2e&labelColor=161616"></a>
   <a href="https://github.com/xKrysti4n/diff/actions/workflows/release.yml"><img alt="Windows Build" src="https://img.shields.io/github/actions/workflow/status/xKrysti4n/diff/release.yml?style=flat-square&label=windows%20x64&color=239f50&labelColor=161616"></a>
   <a href="https://www.rust-lang.org"><img alt="Rust 2024" src="https://img.shields.io/badge/Rust-Edition%202024-2e2e2e?style=flat-square&logo=rust&logoColor=white&labelColor=161616"></a>
-  <a href="https://wgpu.rs"><img alt="DX12 Overlay" src="https://img.shields.io/badge/Overlay-DX12%20wgpu%20%2B%20egui-2e2e2e?style=flat-square&labelColor=161616"></a>
+  <a href="./crates/diff-overlay/src/renderer_d3d11.rs"><img alt="Direct3D 11 overlay" src="https://img.shields.io/badge/Overlay-D3D11%20%2B%20DirectComposition-2e2e2e?style=flat-square&labelColor=161616"></a>
   <a href="./LICENSE"><img alt="MIT License" src="https://img.shields.io/github/license/xKrysti4n/diff?style=flat-square&color=2e2e2e&labelColor=161616"></a>
 </p>
 
@@ -22,7 +22,7 @@
 </p>
 
 <p align="center">
-  <sub>Zero Electron · Zero Overwolf · Native Rust + DirectX 12 Transparent HUD · LCU &amp; Live Client integration.</sub>
+  <sub>Zero Electron · Zero Overwolf · Native Rust + Direct3D 11 Transparent HUD · LCU &amp; Live Client integration.</sub>
 </p>
 
 <br>
@@ -59,17 +59,17 @@
 
 <br>
 
-<h3 align="center">Zero-Flicker Native DirectX 12 In-Game Overlay</h3>
+<h3 align="center">In-Game Overlay</h3>
 
 <p align="center">
-  Engineered as an independent native Rust process (<code>diff-overlay</code>) powered by <b>wgpu (DX12)</b> and <b>egui</b> over a premultiplied-alpha swapchain.<br>
-  When hidden, the overlay clears its swapchain to transparent instead of toggling Win32 window visibility — <b>zero <code>ShowWindow</code> churn, zero taskbar icon, independent rendering</b>, synchronized live over Windows Named Pipe IPC.
+  Hold <b>Tab</b> to check your build and augment choices, or press <b>Ctrl + Shift + D</b> to keep the HUD visible.<br>
+  The overlay runs in its own Rust process using <b>egui, Direct3D 11 and DirectComposition</b>. It initializes graphics resources on first use and pauses continuous redraws while hidden. You can close the desktop window and keep the HUD running.
 </p>
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="./assets/f-overlay-dark.png">
-    <img src="./assets/f-overlay-light.png" width="100%" alt="diff-overlay DirectX 12 transparent in-game HUD showing live build, ARAM Mayhem augment cards, and global hotkeys">
+    <img src="./assets/f-overlay-light.png" width="100%" alt="diff-overlay Direct3D 11 transparent in-game HUD showing live build, ARAM Mayhem augment cards, and global hotkeys">
   </picture>
 </p>
 
@@ -81,9 +81,9 @@
 
 ## Install on Windows x64
 
-Download the installer or portable ZIP from [GitHub Releases](https://github.com/xKrysti4n/diff/releases/latest). For portable builds, extract the entire archive into one folder and start `diff-desktop.exe`. Keep the companion executables next to it.
+Download the installer or portable ZIP from [GitHub Releases](https://github.com/xKrysti4n/diff/releases/latest). For portable builds, extract the entire archive into one folder and start `diff-desktop.exe`. Keep `diff-service.exe` and `diff-overlay.exe` in the same folder.
 
-Windows builds use Inno Setup and default to `%LOCALAPPDATA%\Programs\diff`. Close the app from the tray before replacing a portable build. The native updater looks for release assets on GitHub.
+Windows builds use Inno Setup and default to `%LOCALAPPDATA%\Programs\diff`. Close the app from the tray before replacing a portable build. The native updater verifies the release signature before applying an update.
 
 <a id="overlay"></a>
 
@@ -91,7 +91,7 @@ Windows builds use Inno Setup and default to `%LOCALAPPDATA%\Programs\diff`. Clo
 
 | Shortcut | Scope | Action |
 | :--- | :--- | :--- |
-| **`Hold TAB`** | In-Game Overlay | Peek the DX12 overlay while held (syncs naturally with League's scoreboard) |
+| **`Hold TAB`** | In-Game Overlay | Show the HUD while holding TAB |
 | **`Ctrl + Shift + D`** | In-Game Overlay | Pin / unpin the overlay visible without holding `TAB` |
 | **`Ctrl + Shift + L`** | In-Game Overlay | Toggle click-through lock (`WS_EX_TRANSPARENT` + `WS_EX_NOACTIVATE`) |
 | **`Ctrl + Shift + A`** | In-Game Overlay | Pin, unlock, and focus instant **ARAM Mayhem** augment search |

@@ -15,9 +15,13 @@ concurrency:
   group: warmup-rust-release-cache
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
   warmup-windows:
     runs-on: windows-latest
+    timeout-minutes: 45
     steps:
       - name: Checkout
         uses: actions/checkout@v4

@@ -1,16 +1,16 @@
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use diff_core::{app_data_dir, EventBus};
+use diff_core::{EventBus, app_data_dir};
 use diff_types::{AppEvent, AppPhase, FixtureSummary, GameMode, StateSnapshot};
 use serde::{Deserialize, Serialize};
 use tracing::info;
 
-use crate::lcu::{
-    map_champ_select_to_draft, map_gameflow_phase, map_queue_to_game_mode, LcuChampSelectSession,
-    LcuClient,
-};
 use crate::LeagueError;
+use crate::lcu::{
+    LcuChampSelectSession, LcuClient, map_champ_select_to_draft, map_gameflow_phase,
+    map_queue_to_game_mode,
+};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -53,16 +53,16 @@ impl FixtureStore {
                 if path.extension().and_then(|s| s.to_str()) != Some("json") {
                     continue;
                 }
-                if let Ok(raw) = std::fs::read_to_string(&path) {
-                    if let Ok(f) = serde_json::from_str::<RecordedLcuFixture>(&raw) {
-                        items.push(FixtureSummary {
-                            id: f.id,
-                            name: f.name,
-                            mode: f.mode,
-                            phase: f.phase,
-                            builtin: false,
-                        });
-                    }
+                if let Ok(raw) = std::fs::read_to_string(&path)
+                    && let Ok(f) = serde_json::from_str::<RecordedLcuFixture>(&raw)
+                {
+                    items.push(FixtureSummary {
+                        id: f.id,
+                        name: f.name,
+                        mode: f.mode,
+                        phase: f.phase,
+                        builtin: false,
+                    });
                 }
             }
         }

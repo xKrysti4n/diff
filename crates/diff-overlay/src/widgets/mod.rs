@@ -13,6 +13,7 @@ pub trait OverlayWidget {
     #[allow(dead_code)]
     fn id(&self) -> &'static str;
     fn ui(&mut self, ctx: &egui::Context, state: &mut OverlayState);
+    fn on_match_ended(&mut self) {}
 }
 
 /// Shared matte graphite palette constants (aligned with apps/diff-app).

@@ -19,12 +19,7 @@ use egui_winit::egui::{self, Color32, ColorImage, TextureHandle, TextureOptions}
 
 pub const DITHER_FRAMES: usize = 8;
 
-const BAYER4: [u8; 16] = [
-    0, 8, 2, 10,
-    12, 4, 14, 6,
-    3, 11, 1, 9,
-    15, 7, 13, 5,
-];
+const BAYER4: [u8; 16] = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
 
 /// Visual specification for the 6-tier RPG rarity Bayer 4x4 dithering.
 #[derive(Debug, Clone, Copy)]
@@ -108,6 +103,12 @@ pub struct DitherTextureCache {
 }
 
 impl DitherTextureCache {
+    /// Releases all cached dither texture handles so egui frees the underlying GPU textures.
+    pub fn clear(&mut self) {
+        self.card_textures.clear();
+        self.bench_textures.clear();
+    }
+
     /// Returns a cached animated frame (`0..DITHER_FRAMES`) of the 88xH Bayer 4x4 card dither,
     /// clipped to the card's chamfered bottom corners with an upward-drifting shimmer wave.
     pub fn card_texture(
@@ -161,8 +162,7 @@ impl DitherTextureCache {
                         let base_k = ny.powf(1.48) * arch;
 
                         // Upward-drifting shimmer wave modulating the Bayer threshold
-                        let wave =
-                            (ny * 5.2 + phase + (nx - 0.5).abs() * 3.2).sin() * wave_amp;
+                        let wave = (ny * 5.2 + phase + (nx - 0.5).abs() * 3.2).sin() * wave_amp;
                         let k = (base_k * (1.0 + wave)).clamp(0.0, 1.0);
 
                         let threshold = BAYER4[(x % 4) + (y % 4) * 4] as f32 + 0.30;

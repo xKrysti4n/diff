@@ -1,14 +1,14 @@
 use std::time::Duration;
 
 use diff_types::{RunePageSetup, SummonerSpellId};
-use reqwest::header::{HeaderMap, HeaderValue, AUTHORIZATION};
+use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderValue};
 use tracing::info;
 
+use crate::LeagueError;
 use crate::lcu::lockfile::LockfileInfo;
 use crate::lcu::models::{
     LcuChampSelectSession, LcuCreateRunePage, LcuGameflowSession, LcuMySelectionPatch, LcuRunePage,
 };
-use crate::LeagueError;
 
 #[derive(Clone)]
 pub struct LcuClient {
@@ -107,7 +107,11 @@ impl LcuClient {
         let page_to_delete = pages
             .iter()
             .find(|p| p.is_deletable && p.name.starts_with("diff •"))
-            .or_else(|| pages.iter().find(|p| p.is_deletable && p.is_editable && p.current))
+            .or_else(|| {
+                pages
+                    .iter()
+                    .find(|p| p.is_deletable && p.is_editable && p.current)
+            })
             .or_else(|| pages.iter().find(|p| p.is_deletable && p.is_editable));
 
         if let Some(target) = page_to_delete {
@@ -167,7 +171,11 @@ impl LcuClient {
             });
         }
 
-        info!(spell1 = spells[0].0, spell2 = spells[1].0, "Updated summoner spells via LCU API");
+        info!(
+            spell1 = spells[0].0,
+            spell2 = spells[1].0,
+            "Updated summoner spells via LCU API"
+        );
         Ok("Updated Summoner Spells in Champ Select".into())
     }
 }

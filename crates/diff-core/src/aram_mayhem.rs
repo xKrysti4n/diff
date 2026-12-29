@@ -13,7 +13,7 @@ use diff_types::{
 use serde::{Deserialize, Serialize};
 use tracing::{info, warn};
 
-use crate::{app_data_dir, CoreError};
+use crate::{CoreError, app_data_dir};
 
 const ARAMHEX_RAW_BASE: &str = "https://raw.githubusercontent.com/czgreat/aramhex-data/main";
 
@@ -122,11 +122,7 @@ impl AramMayhemDataset {
                 .get(&cid.0)
                 .map(|h| h.win_rate * 100.0)
                 .unwrap_or(50.0);
-            let champ_games = self
-                .heroes
-                .get(&cid.0)
-                .map(|h| h.games.max(1))
-                .unwrap_or(1) as f32;
+            let champ_games = self.heroes.get(&cid.0).map(|h| h.games.max(1)).unwrap_or(1) as f32;
 
             let mut recs: Vec<AugmentRecommendation> = aug_map
                 .iter()
@@ -218,7 +214,10 @@ impl AramMayhemDataset {
                     rarity_total: 0,
                     games: g as u32,
                     verdict: Some(verdict),
-                    synergy_note: Some(format!("Global ARAM Mayhem · {} games", format_games(g as u32))),
+                    synergy_note: Some(format!(
+                        "Global ARAM Mayhem · {} games",
+                        format_games(g as u32)
+                    )),
                 }
             })
             .collect();
@@ -322,7 +321,8 @@ fn score_and_rank_augments(recs: &mut [AugmentRecommendation], base_wr: f32) {
             .map(|&i| {
                 let r = &recs[i];
                 let g = r.games as f32;
-                let bayes_wr = (r.win_rate * g + base_wr * BAYES_PRIOR_GAMES) / (g + BAYES_PRIOR_GAMES);
+                let bayes_wr =
+                    (r.win_rate * g + base_wr * BAYES_PRIOR_GAMES) / (g + BAYES_PRIOR_GAMES);
                 bayes_wr - base_wr
             })
             .collect();
@@ -341,11 +341,7 @@ fn score_and_rank_augments(recs: &mut [AugmentRecommendation], base_wr: f32) {
             .max(1.2);
 
         let mean_pr = log_prs.iter().sum::<f32>() / n_items;
-        let std_pr = (log_prs
-            .iter()
-            .map(|v| (v - mean_pr).powi(2))
-            .sum::<f32>()
-            / n_items)
+        let std_pr = (log_prs.iter().map(|v| (v - mean_pr).powi(2)).sum::<f32>() / n_items)
             .sqrt()
             .max(0.35);
 
@@ -462,22 +458,24 @@ impl AramHexStore {
             if let Some(cached) = self.load_latest_cached() {
                 return Ok(cached);
             }
-            return Err(CoreError::Provider("Unable to reach czgreat/aramhex-data".into()));
+            return Err(CoreError::Provider(
+                "Unable to reach czgreat/aramhex-data".into(),
+            ));
         };
 
         let cache_file = self.cache_root.join(&manifest.patch).join("dataset.json");
-        if !force_refresh && cache_file.exists() {
-            if let Ok(raw) = std::fs::read_to_string(&cache_file) {
-                if let Ok(ds) = serde_json::from_str::<AramMayhemDataset>(&raw) {
-                    info!(
-                        patch = %ds.patch,
-                        matches = ds.total_matches,
-                        heroes = ds.heroes.len(),
-                        "Loaded ARAM Mayhem 64M-match dataset from local cache"
-                    );
-                    return Ok(ds);
-                }
-            }
+        if !force_refresh
+            && cache_file.exists()
+            && let Ok(raw) = std::fs::read_to_string(&cache_file)
+            && let Ok(ds) = serde_json::from_str::<AramMayhemDataset>(&raw)
+        {
+            info!(
+                patch = %ds.patch,
+                matches = ds.total_matches,
+                heroes = ds.heroes.len(),
+                "Loaded ARAM Mayhem 64M-match dataset from local cache"
+            );
+            return Ok(ds);
         }
 
         let base = format!("{ARAMHEX_RAW_BASE}/{}", manifest.path.trim_matches('/'));
@@ -544,11 +542,11 @@ impl AramHexStore {
         dirs.reverse();
         for dir in dirs {
             let file = dir.join("dataset.json");
-            if let Ok(raw) = std::fs::read_to_string(&file) {
-                if let Ok(ds) = serde_json::from_str::<AramMayhemDataset>(&raw) {
-                    warn!(patch = %ds.patch, "Loaded offline cached ARAM Mayhem dataset");
-                    return Some(ds);
-                }
+            if let Ok(raw) = std::fs::read_to_string(&file)
+                && let Ok(ds) = serde_json::from_str::<AramMayhemDataset>(&raw)
+            {
+                warn!(patch = %ds.patch, "Loaded offline cached ARAM Mayhem dataset");
+                return Some(ds);
             }
         }
         None

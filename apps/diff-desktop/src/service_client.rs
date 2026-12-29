@@ -444,10 +444,10 @@ async fn run_connection_loop(
                 Err(_) => {
                     consecutive_failures = consecutive_failures.saturating_add(1);
                     // After a brief wait, attempt to respawn sibling diff-service if it exited unexpectedly
-                    if consecutive_failures == 3 {
-                        if let Some(svc_path) = find_sibling_service_exe() {
-                            let _ = spawn_service_detached(&svc_path, &pipe_name);
-                        }
+                    if consecutive_failures == 3
+                        && let Some(svc_path) = find_sibling_service_exe()
+                    {
+                        let _ = spawn_service_detached(&svc_path, &pipe_name);
                     }
                     if consecutive_failures >= 15 {
                         blocked_error = Some(format!(
@@ -520,7 +520,7 @@ async fn run_connection_loop(
                 }
                 if is_reconnect {
                     // On reconnect, push resynced state so UI immediately refreshes
-                    let _ = ui_events_tx.send(UiEvent::ConfigUpdated(config));
+                    let _ = ui_events_tx.send(UiEvent::ConfigUpdated(*config));
                     let _ = ui_events_tx.send(UiEvent::OverlayStatus {
                         running: ov_run,
                         click_through: ov_ct,

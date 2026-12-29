@@ -21,16 +21,19 @@ These targets apply to release builds on a fixed test machine. Measure the sum o
 
 ```powershell
 New-Item -ItemType Directory -Force dist | Out-Null
-./scripts/measure-processes.ps1 -Seconds 60 -Interval 2 |
+./scripts/measure-processes.ps1 -Seconds 60 -Interval 2 -PathContains 'target\release' |
     Export-Csv dist/tierlist-01.csv -NoTypeInformation -Encoding UTF8
+
+# Multi-trial isolated scenario sweep (service, overlay hidden/visible, desktop views, open/close stability)
+./scripts/profile-scenarios.ps1 -Trials 5 -OutCsv dist/profile-summary.csv
 ```
 
-The [sampler](../scripts/measure-processes.ps1) reads running processes. It does not launch a game or measure frame times.
+The [sampler](../scripts/measure-processes.ps1) records CPU %, Working Set, Private Working Set, Private Bytes, thread count, handle count, and Windows GPU process memory/utilization counters. [profile-scenarios.ps1](../scripts/profile-scenarios.ps1) launches isolated release instances using dedicated pipe and mutex names so benchmarks do not interfere with a running user installation.
 
 ## Interactive workloads
 
 Measure cold and warm starts separately and report median time to the first interactive list. Repeat scrolling, mode changes, Board/Table switching and opening a build and returning 20 times. Check peak memory and the return to idle. Compare the same replay segment with the HUD hidden and visible. Record median FPS and p95 frame time.
 
-## Ranking microbenchmark
+## Microbenchmarks
 
-Run `cargo bench --locked -p diff-core --bench augment_ranking -- --save-baseline before` on an idle machine. Repeat with `--baseline before` after the change. Keep the fixture constant and compare the no-champion and Ahri cases separately. Use the end-to-end workloads to assess impact on desktop latency.
+Run `cargo bench --locked -p diff-core --bench augment_ranking -- --save-baseline before` on an idle machine. Repeat with `--baseline before` after the change. Keep the fixture constant and compare the no-champion and Ahri cases separately. Additional Criterion suites cover draft scoring, perceptual dHash matching, build/tier list queries (`core_benchmarks`), IPC framing/codec (`ipc_serialization`), and Bayer 4x4 scenery generation (`image_processing`). Use end-to-end workloads to assess impact on desktop latency.

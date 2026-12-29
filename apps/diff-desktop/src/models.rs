@@ -172,7 +172,7 @@ pub fn build_item_sets_for_size(build: &ChampionBuild, set_size: usize) -> Vec<I
         .filter(|s| s.items.len() == set_size)
         .cloned()
         .collect();
-    exact.sort_by(|a, b| b.games.cmp(&a.games));
+    exact.sort_by_key(|s| std::cmp::Reverse(s.games));
     if !exact.is_empty() {
         exact.truncate(8);
         return exact;
@@ -186,7 +186,7 @@ pub fn build_item_sets_for_size(build: &ChampionBuild, set_size: usize) -> Vec<I
             .filter(|s| s.items.len() == 3)
             .cloned()
             .collect();
-        base3.sort_by(|a, b| b.games.cmp(&a.games));
+        base3.sort_by_key(|s| std::cmp::Reverse(s.games));
         base3.truncate(4);
 
         let extra4: Vec<_> = build
@@ -214,7 +214,10 @@ pub fn build_item_sets_for_size(build: &ChampionBuild, set_size: usize) -> Vec<I
                 }
                 if set_size == 4 {
                     let mut items = b.items.clone();
-                    items.push(ItemStack { item_id: id4, count: 1 });
+                    items.push(ItemStack {
+                        item_id: id4,
+                        count: 1,
+                    });
                     synth.push(ItemSetStat {
                         items,
                         win_rate: (b.win_rate + e4.win_rate) * 0.5,
@@ -229,8 +232,14 @@ pub fn build_item_sets_for_size(build: &ChampionBuild, set_size: usize) -> Vec<I
                             continue;
                         }
                         let mut items = b.items.clone();
-                        items.push(ItemStack { item_id: id4, count: 1 });
-                        items.push(ItemStack { item_id: id5, count: 1 });
+                        items.push(ItemStack {
+                            item_id: id4,
+                            count: 1,
+                        });
+                        items.push(ItemStack {
+                            item_id: id5,
+                            count: 1,
+                        });
                         synth.push(ItemSetStat {
                             items,
                             win_rate: (b.win_rate + e5.win_rate) * 0.5,
@@ -242,7 +251,7 @@ pub fn build_item_sets_for_size(build: &ChampionBuild, set_size: usize) -> Vec<I
                 }
             }
         }
-        synth.sort_by(|a, b| b.games.cmp(&a.games));
+        synth.sort_by_key(|s| std::cmp::Reverse(s.games));
         synth.truncate(8);
         return synth;
     }
@@ -417,18 +426,78 @@ pub fn create_sample_draft(catalog: &CatalogIndex) -> DraftState {
     DraftState {
         mode: GameMode::RankedSolo,
         allies: vec![
-            DraftSlot { cell_id: 0, champion_id: ally_top, assigned_role: Some(Role::Top), is_local_player: false, completed: ally_top.is_some() },
-            DraftSlot { cell_id: 1, champion_id: ally_jgl, assigned_role: Some(Role::Jungle), is_local_player: false, completed: ally_jgl.is_some() },
-            DraftSlot { cell_id: 2, champion_id: None, assigned_role: Some(Role::Mid), is_local_player: true, completed: false },
-            DraftSlot { cell_id: 3, champion_id: ally_adc, assigned_role: Some(Role::Adc), is_local_player: false, completed: ally_adc.is_some() },
-            DraftSlot { cell_id: 4, champion_id: None, assigned_role: Some(Role::Support), is_local_player: false, completed: false },
+            DraftSlot {
+                cell_id: 0,
+                champion_id: ally_top,
+                assigned_role: Some(Role::Top),
+                is_local_player: false,
+                completed: ally_top.is_some(),
+            },
+            DraftSlot {
+                cell_id: 1,
+                champion_id: ally_jgl,
+                assigned_role: Some(Role::Jungle),
+                is_local_player: false,
+                completed: ally_jgl.is_some(),
+            },
+            DraftSlot {
+                cell_id: 2,
+                champion_id: None,
+                assigned_role: Some(Role::Mid),
+                is_local_player: true,
+                completed: false,
+            },
+            DraftSlot {
+                cell_id: 3,
+                champion_id: ally_adc,
+                assigned_role: Some(Role::Adc),
+                is_local_player: false,
+                completed: ally_adc.is_some(),
+            },
+            DraftSlot {
+                cell_id: 4,
+                champion_id: None,
+                assigned_role: Some(Role::Support),
+                is_local_player: false,
+                completed: false,
+            },
         ],
         enemies: vec![
-            DraftSlot { cell_id: 5, champion_id: enemy_top, assigned_role: Some(Role::Top), is_local_player: false, completed: enemy_top.is_some() },
-            DraftSlot { cell_id: 6, champion_id: enemy_jgl, assigned_role: Some(Role::Jungle), is_local_player: false, completed: enemy_jgl.is_some() },
-            DraftSlot { cell_id: 7, champion_id: enemy_mid, assigned_role: Some(Role::Mid), is_local_player: false, completed: enemy_mid.is_some() },
-            DraftSlot { cell_id: 8, champion_id: enemy_adc, assigned_role: Some(Role::Adc), is_local_player: false, completed: enemy_adc.is_some() },
-            DraftSlot { cell_id: 9, champion_id: enemy_sup, assigned_role: Some(Role::Support), is_local_player: false, completed: enemy_sup.is_some() },
+            DraftSlot {
+                cell_id: 5,
+                champion_id: enemy_top,
+                assigned_role: Some(Role::Top),
+                is_local_player: false,
+                completed: enemy_top.is_some(),
+            },
+            DraftSlot {
+                cell_id: 6,
+                champion_id: enemy_jgl,
+                assigned_role: Some(Role::Jungle),
+                is_local_player: false,
+                completed: enemy_jgl.is_some(),
+            },
+            DraftSlot {
+                cell_id: 7,
+                champion_id: enemy_mid,
+                assigned_role: Some(Role::Mid),
+                is_local_player: false,
+                completed: enemy_mid.is_some(),
+            },
+            DraftSlot {
+                cell_id: 8,
+                champion_id: enemy_adc,
+                assigned_role: Some(Role::Adc),
+                is_local_player: false,
+                completed: enemy_adc.is_some(),
+            },
+            DraftSlot {
+                cell_id: 9,
+                champion_id: enemy_sup,
+                assigned_role: Some(Role::Support),
+                is_local_player: false,
+                completed: enemy_sup.is_some(),
+            },
         ],
         ally_bans,
         enemy_bans,
@@ -522,9 +591,15 @@ pub fn build_draft_candidates(
             continue;
         }
         let reason = if for_ban {
-            format!("High threat ({:.1}% WR · {:.1}% ban)", entry.win_rate, entry.ban_rate)
+            format!(
+                "High threat ({:.1}% WR · {:.1}% ban)",
+                entry.win_rate, entry.ban_rate
+            )
         } else {
-            format!("Meta pick ({:.1}% WR · {:.1}% pick)", entry.win_rate, entry.pick_rate)
+            format!(
+                "Meta pick ({:.1}% WR · {:.1}% pick)",
+                entry.win_rate, entry.pick_rate
+            )
         };
         out.push(DraftCandidate {
             champion_id: entry.champion_id,
@@ -548,7 +623,7 @@ pub fn build_draft_candidates(
 
 // ── 2.3 AUGMENTS VIEW MODEL ──
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct AugmentsModel {
     pub rarity: Option<AugmentRarity>,
     pub search: String,
@@ -556,19 +631,6 @@ pub struct AugmentsModel {
     pub detected_options: Vec<AugmentId>,
     pub recs: Vec<AugmentRecommendation>,
     pub loading: bool,
-}
-
-impl Default for AugmentsModel {
-    fn default() -> Self {
-        Self {
-            rarity: None,
-            search: String::new(),
-            champion_filter: None,
-            detected_options: Vec::new(),
-            recs: Vec::new(),
-            loading: false,
-        }
-    }
 }
 
 impl AugmentsModel {
@@ -594,10 +656,10 @@ impl AugmentsModel {
             let picks = [0, n / 3, (n * 2) / 3];
             let mut seen = HashSet::new();
             for idx in picks {
-                if let Some(rec) = self.recs.get(idx) {
-                    if seen.insert(rec.augment_id) {
-                        cards.push(rec.clone());
-                    }
+                if let Some(rec) = self.recs.get(idx)
+                    && seen.insert(rec.augment_id)
+                {
+                    cards.push(rec.clone());
                 }
             }
         }
@@ -608,8 +670,8 @@ impl AugmentsModel {
         cards
             .into_iter()
             .map(|c| {
-                let is_best =
-                    (c.win_rate - best_wr).abs() < 0.05 && c.verdict != Some(AugmentVerdict::Reroll);
+                let is_best = (c.win_rate - best_wr).abs() < 0.05
+                    && c.verdict != Some(AugmentVerdict::Reroll);
                 (c, is_best)
             })
             .collect()
@@ -621,10 +683,10 @@ impl AugmentsModel {
             .recs
             .iter()
             .filter(|rec| {
-                if let Some(r) = self.rarity {
-                    if rec.rarity != r {
-                        return false;
-                    }
+                if let Some(r) = self.rarity
+                    && rec.rarity != r
+                {
+                    return false;
                 }
                 if q.is_empty() {
                     return true;
@@ -805,7 +867,11 @@ pub fn draft_view_candidates(
         let tier_map: std::collections::HashMap<ChampionId, &TierListEntry> =
             tier_entries.iter().map(|e| (e.champion_id, e)).collect();
         let rec_by_id: std::collections::HashMap<ChampionId, &diff_types::DraftRecommendation> =
-            view_draft.recommendations.iter().map(|r| (r.champion_id, r)).collect();
+            view_draft
+                .recommendations
+                .iter()
+                .map(|r| (r.champion_id, r))
+                .collect();
         let mut seen: HashSet<ChampionId> = HashSet::new();
 
         for rec in &view_draft.recommendations {
@@ -821,14 +887,19 @@ pub fn draft_view_candidates(
             seen.insert(rec.champion_id);
             out.push(DraftCandidate {
                 champion_id: rec.champion_id,
-                tier: te.map(|t| t.tier).unwrap_or_else(|| infer_fallback_tier(pred_wr)),
+                tier: te
+                    .map(|t| t.tier)
+                    .unwrap_or_else(|| infer_fallback_tier(pred_wr)),
                 win_rate: pred_wr,
                 delta: est_delta,
                 in_pool: rec.in_champion_pool || pinned_set.contains(&rec.champion_id),
                 reason: if !rec.reasons.is_empty() {
                     rec.reasons.join(" · ")
                 } else {
-                    format!("Strong {role_lbl} pick ({} WR).", fmt_pct(te.map(|t| t.win_rate).unwrap_or(pred_wr)))
+                    format!(
+                        "Strong {role_lbl} pick ({} WR).",
+                        fmt_pct(te.map(|t| t.win_rate).unwrap_or(pred_wr))
+                    )
                 },
             });
             if out.len() >= 12 {
@@ -953,7 +1024,11 @@ fn rune_fingerprint(setup: &diff_types::RunePageSetup) -> String {
         setup.primary_style_id,
         setup.sub_style_id,
         primary.join(","),
-        secondary.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(",")
+        secondary
+            .iter()
+            .map(|x| x.to_string())
+            .collect::<Vec<_>>()
+            .join(",")
     )
 }
 
@@ -966,12 +1041,13 @@ pub fn build_draft_rune_options(
     let base_games = build.analytics.total_games.max(1);
     let base_wr = build.win_rate;
 
-    let mut push_unique = |opt: DraftRuneOption, seen: &mut HashSet<String>, out: &mut Vec<DraftRuneOption>| {
-        let fp = rune_fingerprint(&opt.setup);
-        if seen.insert(fp) {
-            out.push(opt);
-        }
-    };
+    let push_unique =
+        |opt: DraftRuneOption, seen: &mut HashSet<String>, out: &mut Vec<DraftRuneOption>| {
+            let fp = rune_fingerprint(&opt.setup);
+            if seen.insert(fp) {
+                out.push(opt);
+            }
+        };
 
     push_unique(
         DraftRuneOption {
@@ -993,8 +1069,16 @@ pub fn build_draft_rune_options(
         .unwrap_or_default();
     let is_aram = matches!(build.mode, GameMode::Aram | GameMode::AramMayhem);
     let target_map = if is_aram { 12 } else { 11 };
-    let filtered: Vec<_> = cdragon.iter().filter(|r| r.map_id == target_map).cloned().collect();
-    let list = if filtered.is_empty() { cdragon } else { filtered };
+    let filtered: Vec<_> = cdragon
+        .iter()
+        .filter(|r| r.map_id == target_map)
+        .cloned()
+        .collect();
+    let list = if filtered.is_empty() {
+        cdragon
+    } else {
+        filtered
+    };
     let champ_name = catalog
         .champions
         .get(&build.champion_id)
@@ -1008,7 +1092,11 @@ pub fn build_draft_rune_options(
             name: format!(
                 "{} · {} #{}",
                 champ_name,
-                if rec.position.is_empty() { "Preset" } else { rec.position.as_str() },
+                if rec.position.is_empty() {
+                    "Preset"
+                } else {
+                    rec.position.as_str()
+                },
                 idx + 1
             ),
             primary_style_id: rec.primary_style_id,
@@ -1052,27 +1140,43 @@ pub fn ensure_core_sets(build: &ChampionBuild) -> Vec<ItemSetStat> {
     let mut fallback = Vec::new();
     if core.len() >= 2 {
         fallback.push(ItemSetStat {
-            items: core.iter().take(3).map(|id| ItemStack { item_id: *id, count: 1 }).collect(),
+            items: core
+                .iter()
+                .take(3)
+                .map(|id| ItemStack {
+                    item_id: *id,
+                    count: 1,
+                })
+                .collect(),
             win_rate: build.win_rate,
             pick_rate: 48.0,
             games: build.analytics.total_games.max(1),
             with_boots: false,
         });
     }
-    if core.len() >= 2 {
-        if let Some(boot) = boot {
-            fallback.push(ItemSetStat {
-                items: vec![
-                    ItemStack { item_id: core[0], count: 1 },
-                    ItemStack { item_id: boot, count: 1 },
-                    ItemStack { item_id: core[1], count: 1 },
-                ],
-                win_rate: build.win_rate,
-                pick_rate: 36.0,
-                games: ((build.analytics.total_games as f32 * 0.7).round() as u32).max(1),
-                with_boots: true,
-            });
-        }
+    if core.len() >= 2
+        && let Some(boot) = boot
+    {
+        fallback.push(ItemSetStat {
+            items: vec![
+                ItemStack {
+                    item_id: core[0],
+                    count: 1,
+                },
+                ItemStack {
+                    item_id: boot,
+                    count: 1,
+                },
+                ItemStack {
+                    item_id: core[1],
+                    count: 1,
+                },
+            ],
+            win_rate: build.win_rate,
+            pick_rate: 36.0,
+            games: ((build.analytics.total_games as f32 * 0.7).round() as u32).max(1),
+            with_boots: true,
+        });
     }
     fallback
 }
@@ -1089,8 +1193,8 @@ pub const DRAFT_SLOT_LABELS: [&str; 6] = [
 
 pub fn map_set_to_slots(items: &[ItemId], boot_candidates: &[ItemId]) -> [Option<ItemId>; 6] {
     let mut boots: HashSet<ItemId> = [
-        1001u32, 2422, 3006, 3009, 3020, 3047, 3111, 3117, 3158, 3170, 3171, 3172, 3173, 3174, 3175,
-        3176,
+        1001u32, 2422, 3006, 3009, 3020, 3047, 3111, 3117, 3158, 3170, 3171, 3172, 3173, 3174,
+        3175, 3176,
     ]
     .into_iter()
     .map(ItemId)
@@ -1118,7 +1222,10 @@ pub fn draft_slot_items(build: &ChampionBuild, slot_idx: usize) -> Vec<diff_type
         4 => &build.analytics.item_4,
         _ => &build.analytics.item_5,
     };
-    raw.iter().filter(|e| e.item_id.is_some()).cloned().collect()
+    raw.iter()
+        .filter(|e| e.item_id.is_some())
+        .cloned()
+        .collect()
 }
 
 pub fn strip_html_opt(raw: Option<&str>) -> Option<String> {

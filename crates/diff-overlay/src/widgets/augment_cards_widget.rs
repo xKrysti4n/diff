@@ -5,8 +5,8 @@ use egui_winit::egui::{self, Color32, FontFamily, FontId, Pos2, Rect, Stroke, Ve
 
 use crate::state::{AugmentBannerPlacement, OverlayState, WindowBounds};
 use crate::vision::augment_card_rects;
-use crate::widgets::dither::{tier_visual, DitherTextureCache, DITHER_FRAMES};
 use crate::widgets::OverlayWidget;
+use crate::widgets::dither::{DITHER_FRAMES, DitherTextureCache, tier_visual};
 
 /// Pure Diegetic Bayer 4x4 Augment Card Overlay (no tier letters — color rarity + win rate %):
 /// - Renders strictly INSIDE each card's inner dark bottom frame, flush with the chamfered
@@ -24,6 +24,10 @@ pub struct AugmentCardsWidget {
 impl OverlayWidget for AugmentCardsWidget {
     fn id(&self) -> &'static str {
         "augment_cards_widget"
+    }
+
+    fn on_match_ended(&mut self) {
+        self.dither_cache.clear();
     }
 
     fn ui(&mut self, ctx: &egui::Context, state: &mut OverlayState) {
@@ -211,6 +215,9 @@ fn draw_faded_hairline(
         let col = Color32::from_rgba_unmultiplied(tone.r(), tone.g(), tone.b(), alpha);
         let sx0 = x0 + dx * s as f32;
         let sx1 = sx0 + dx;
-        painter.line_segment([Pos2::new(sx0, y), Pos2::new(sx1, y)], Stroke::new(1.0, col));
+        painter.line_segment(
+            [Pos2::new(sx0, y), Pos2::new(sx1, y)],
+            Stroke::new(1.0, col),
+        );
     }
 }

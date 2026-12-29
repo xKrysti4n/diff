@@ -1,7 +1,7 @@
 use egui_winit::egui::{self, Align2, RichText};
 
 use crate::state::OverlayState;
-use crate::widgets::{theme, OverlayWidget};
+use crate::widgets::{OverlayWidget, theme};
 
 pub struct StatusBarWidget;
 
@@ -21,11 +21,7 @@ impl OverlayWidget for StatusBarWidget {
             .anchor(Align2::CENTER_TOP, [0.0, 10.0])
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new("diff")
-                            .strong()
-                            .color(theme::TEXT_PRIMARY),
-                    );
+                    ui.label(RichText::new("diff").strong().color(theme::TEXT_PRIMARY));
                     ui.separator();
 
                     let (ipc_label, ipc_color) = if state.ipc_connected {
@@ -33,7 +29,12 @@ impl OverlayWidget for StatusBarWidget {
                     } else {
                         ("WAIT", theme::GOLD)
                     };
-                    ui.label(RichText::new(ipc_label).monospace().size(11.0).color(ipc_color));
+                    ui.label(
+                        RichText::new(ipc_label)
+                            .monospace()
+                            .size(11.0)
+                            .color(ipc_color),
+                    );
                     ui.separator();
 
                     let (lock_label, lock_color) = if state.click_through {
@@ -41,13 +42,20 @@ impl OverlayWidget for StatusBarWidget {
                     } else {
                         ("INTERACTIVE", theme::SKY)
                     };
-                    ui.label(RichText::new(lock_label).monospace().size(11.0).color(lock_color));
+                    ui.label(
+                        RichText::new(lock_label)
+                            .monospace()
+                            .size(11.0)
+                            .color(lock_color),
+                    );
                     ui.separator();
 
                     ui.label(
-                        RichText::new("TAB Show · Ctrl+Shift+D Pin · L Lock · A Augments · P Card Pos")
-                            .size(10.5)
-                            .color(theme::TEXT_MUTED),
+                        RichText::new(
+                            "TAB Show · Ctrl+Shift+D Pin · L Lock · A Augments · P Card Pos",
+                        )
+                        .size(10.5)
+                        .color(theme::TEXT_MUTED),
                     );
                 });
             });

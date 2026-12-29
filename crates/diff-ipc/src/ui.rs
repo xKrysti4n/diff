@@ -56,8 +56,8 @@ pub enum UiWireMessage {
     Welcome {
         protocol_version: u32,
         service_pid: u32,
-        snapshot: StateSnapshot,
-        config: UserConfig,
+        snapshot: Box<StateSnapshot>,
+        config: Box<UserConfig>,
         lcu_status: LcuStatus,
         overlay_running: bool,
         overlay_click_through: bool,

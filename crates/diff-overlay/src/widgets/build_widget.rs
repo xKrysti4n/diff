@@ -1,7 +1,7 @@
 use egui_winit::egui::{self, RichText};
 
 use crate::state::OverlayState;
-use crate::widgets::{theme, OverlayWidget};
+use crate::widgets::{OverlayWidget, theme};
 
 pub struct BuildWidget;
 

@@ -1,9 +1,134 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use diff_types::{
     ChampionId, ChampionSummary, DamageProfile, DraftRecommendation, DraftState, GameMode, Role,
     StaticCatalog,
 };
+
+/// Pre-indexed lookup tables built once per `DraftEngine::analyze` call so candidate scoring
+/// runs in O(1) per champion instead of scanning `role_play_rates` and `recommended_runes`.
+struct DraftCatalogIndex<'a> {
+    by_id: HashMap<ChampionId, &'a ChampionSummary>,
+    play_rate_roles: HashMap<ChampionId, u8>,
+    has_play_rate_data: HashSet<ChampionId>,
+    cdragon_roles: HashMap<ChampionId, u8>,
+}
+
+#[inline]
+fn role_bit(role: Role) -> u8 {
+    match role {
+        Role::Top => 1 << 0,
+        Role::Jungle => 1 << 1,
+        Role::Mid => 1 << 2,
+        Role::Adc => 1 << 3,
+        Role::Support => 1 << 4,
+    }
+}
+
+impl<'a> DraftCatalogIndex<'a> {
+    fn build(catalog: &'a StaticCatalog) -> Self {
+        let by_id = catalog.champions.iter().map(|c| (c.id, c)).collect();
+        let mut play_rate_roles: HashMap<ChampionId, u8> = HashMap::new();
+        let mut has_play_rate_data: HashSet<ChampionId> = HashSet::new();
+        for rr in &catalog.role_play_rates {
+            has_play_rate_data.insert(rr.champion_id);
+            if rr.play_rate >= 1.2 {
+                *play_rate_roles.entry(rr.champion_id).or_default() |= role_bit(rr.role);
+            }
+        }
+        let mut cdragon_roles: HashMap<ChampionId, u8> = HashMap::new();
+        for rec in &catalog.recommended_runes {
+            if rec.map_id == 11
+                && let Some(pos_role) = parse_cdragon_role(&rec.position)
+            {
+                *cdragon_roles.entry(rec.champion_id).or_default() |= role_bit(pos_role);
+            }
+        }
+        Self {
+            by_id,
+            play_rate_roles,
+            has_play_rate_data,
+            cdragon_roles,
+        }
+    }
+
+    fn champion_fits_role(&self, champ: &ChampionSummary, role: Role) -> bool {
+        let bit = role_bit(role);
+        if self.has_play_rate_data.contains(&champ.id) {
+            return (self.play_rate_roles.get(&champ.id).copied().unwrap_or(0) & bit) != 0;
+        }
+        if let Some(&mask) = self.cdragon_roles.get(&champ.id) {
+            return (mask & bit) != 0;
+        }
+        if infer_primary_role(champ) == role {
+            return true;
+        }
+        let has = |tag: &str| champ.tags.iter().any(|t| t.eq_ignore_ascii_case(tag));
+        match role {
+            Role::Top => has("Fighter") || has("Tank"),
+            Role::Jungle => has("Fighter") || has("Assassin") || has("Tank"),
+            Role::Mid => has("Mage") || has("Assassin"),
+            Role::Adc => has("Marksman"),
+            Role::Support => has("Support") || has("Tank") || has("Mage"),
+        }
+    }
+
+    fn has_frontline(&self, team: &[ChampionId]) -> bool {
+        team.iter().any(|id| {
+            self.by_id
+                .get(id)
+                .map(|c| c.tags.iter().any(|t| t == "Tank" || t == "Fighter"))
+                .unwrap_or(false)
+        })
+    }
+
+    fn has_tank(&self, team: &[ChampionId]) -> bool {
+        team.iter().any(|id| {
+            self.by_id
+                .get(id)
+                .map(|c| c.tags.iter().any(|t| t == "Tank"))
+                .unwrap_or(false)
+        })
+    }
+
+    fn compute_damage_profile(&self, team: &[ChampionId]) -> DamageProfile {
+        if team.is_empty() {
+            return DamageProfile {
+                physical_pct: 50.0,
+                magic_pct: 45.0,
+                true_pct: 5.0,
+            };
+        }
+        let mut phys = 0.0f32;
+        let mut magic = 0.0f32;
+        let mut true_dmg = 0.0f32;
+        let mut count = 0u32;
+
+        for id in team {
+            if let Some(c) = self.by_id.get(id) {
+                let (p, m, t) = champion_damage_weights(c);
+                phys += p;
+                magic += m;
+                true_dmg += t;
+                count += 1;
+            }
+        }
+        if count == 0 {
+            return DamageProfile {
+                physical_pct: 50.0,
+                magic_pct: 45.0,
+                true_pct: 5.0,
+            };
+        }
+
+        let total = phys + magic + true_dmg;
+        DamageProfile {
+            physical_pct: (phys / total * 100.0).round(),
+            magic_pct: (magic / total * 100.0).round(),
+            true_pct: (true_dmg / total * 100.0).round(),
+        }
+    }
+}
 
 /// Statistical Draft Assistant engine (inspired by DraftGap).
 /// Evaluates live 5v5 picks, computes team damage balance, estimates win probability,
@@ -18,14 +143,25 @@ impl DraftEngine {
         target_role: Option<Role>,
     ) -> DraftState {
         let mut out = draft.clone();
+        let idx = DraftCatalogIndex::build(catalog);
 
         let ally_ids: Vec<ChampionId> = out.allies.iter().filter_map(|s| s.champion_id).collect();
         let enemy_ids: Vec<ChampionId> = out.enemies.iter().filter_map(|s| s.champion_id).collect();
 
-        let ally_damage = compute_damage_profile(&ally_ids, catalog);
-        let enemy_damage = compute_damage_profile(&enemy_ids, catalog);
+        let ally_damage = idx.compute_damage_profile(&ally_ids);
+        let enemy_damage = idx.compute_damage_profile(&enemy_ids);
+        let ally_has_frontline = idx.has_frontline(&ally_ids);
+        let enemy_has_frontline = idx.has_frontline(&enemy_ids);
+        let enemy_has_tank = idx.has_tank(&enemy_ids);
 
-        let win_prob = estimate_win_probability(&ally_ids, &enemy_ids, &ally_damage, &enemy_damage, catalog);
+        let win_prob = estimate_win_probability(
+            &ally_ids,
+            &enemy_ids,
+            &ally_damage,
+            &enemy_damage,
+            ally_has_frontline,
+            enemy_has_frontline,
+        );
 
         let local_role = target_role.or_else(|| {
             out.allies
@@ -44,33 +180,33 @@ impl DraftEngine {
 
         let pool_set: HashSet<ChampionId> = champion_pool.iter().copied().collect();
 
-        let mut recs = Vec::new();
+        let mut recs = Vec::with_capacity(catalog.champions.len());
         for champ in &catalog.champions {
             if unavailable.contains(&champ.id) {
                 continue;
             }
-            if let Some(role) = local_role {
-                if out.mode == GameMode::RankedSolo
-                    && !champion_fits_role(champ, role, catalog)
-                {
-                    continue;
-                }
+            if let Some(role) = local_role
+                && out.mode == GameMode::RankedSolo
+                && !idx.champion_fits_role(champ, role)
+            {
+                continue;
             }
 
+            let in_pool = pool_set.contains(&champ.id);
             let (score, pred_wr, reasons) = score_candidate(
                 champ,
-                &ally_ids,
-                &enemy_ids,
+                ally_ids.len(),
                 &ally_damage,
-                pool_set.contains(&champ.id),
-                catalog,
+                ally_has_frontline,
+                enemy_has_tank,
+                in_pool,
             );
 
             recs.push(DraftRecommendation {
                 champion_id: champ.id,
                 score,
                 predicted_win_rate: pred_wr,
-                in_champion_pool: pool_set.contains(&champ.id),
+                in_champion_pool: in_pool,
                 reasons,
             });
         }
@@ -89,10 +225,16 @@ pub fn infer_primary_role(champ: &ChampionSummary) -> Role {
     // Well-known iconic overrides first
     match champ.id.0 {
         266 | 122 | 86 | 24 | 114 | 58 | 75 | 82 | 164 | 240 | 516 | 875 => return Role::Top,
-        64 | 234 | 254 | 11 | 19 | 59 | 76 | 104 | 121 | 141 | 154 | 203 | 421 => return Role::Jungle,
-        103 | 61 | 517 | 157 | 238 | 55 | 1 | 7 | 38 | 69 | 105 | 134 | 150 | 777 => return Role::Mid,
+        64 | 234 | 254 | 11 | 19 | 59 | 76 | 104 | 121 | 141 | 154 | 203 | 421 => {
+            return Role::Jungle;
+        }
+        103 | 61 | 517 | 157 | 238 | 55 | 1 | 7 | 38 | 69 | 105 | 134 | 150 | 777 => {
+            return Role::Mid;
+        }
         222 | 145 | 51 | 81 | 15 | 18 | 21 | 22 | 67 | 119 | 202 | 236 | 498 => return Role::Adc,
-        412 | 111 | 99 | 12 | 25 | 37 | 40 | 53 | 89 | 117 | 201 | 267 | 350 | 497 => return Role::Support,
+        412 | 111 | 99 | 12 | 25 | 37 | 40 | 53 | 89 | 117 | 201 | 267 | 350 | 497 => {
+            return Role::Support;
+        }
         _ => {}
     }
 
@@ -109,8 +251,6 @@ pub fn infer_primary_role(champ: &ChampionSummary) -> Role {
         } else {
             Role::Mid
         }
-    } else if has("Tank") {
-        Role::Top
     } else {
         Role::Top
     }
@@ -124,51 +264,6 @@ fn parse_cdragon_role(pos: &str) -> Option<Role> {
         "BOTTOM" | "ADC" => Some(Role::Adc),
         "UTILITY" | "SUPPORT" => Some(Role::Support),
         _ => None,
-    }
-}
-
-fn champion_fits_role(champ: &ChampionSummary, role: Role, catalog: &StaticCatalog) -> bool {
-    // 1. Prefer real Meraki role play-rate data when present for this champion
-    let mut has_play_rate_data = false;
-    for rr in &catalog.role_play_rates {
-        if rr.champion_id == champ.id {
-            has_play_rate_data = true;
-            if rr.role == role && rr.play_rate >= 1.2 {
-                return true;
-            }
-        }
-    }
-    if has_play_rate_data {
-        return false;
-    }
-
-    // 2. Otherwise check CommunityDragon recommended_runes positions (SR map 11)
-    let mut has_cdragon_pos = false;
-    for rec in &catalog.recommended_runes {
-        if rec.champion_id == champ.id && rec.map_id == 11 {
-            if let Some(pos_role) = parse_cdragon_role(&rec.position) {
-                has_cdragon_pos = true;
-                if pos_role == role {
-                    return true;
-                }
-            }
-        }
-    }
-    if has_cdragon_pos {
-        return false;
-    }
-
-    // 3. Offline / fallback catalog heuristic using champion tags
-    if infer_primary_role(champ) == role {
-        return true;
-    }
-    let has = |tag: &str| champ.tags.iter().any(|t| t.eq_ignore_ascii_case(tag));
-    match role {
-        Role::Top => has("Fighter") || has("Tank"),
-        Role::Jungle => has("Fighter") || has("Assassin") || has("Tank"),
-        Role::Mid => has("Mage") || has("Assassin"),
-        Role::Adc => has("Marksman"),
-        Role::Support => has("Support") || has("Tank") || has("Mage"),
     }
 }
 
@@ -228,23 +323,13 @@ pub fn compute_damage_profile(team: &[ChampionId], catalog: &StaticCatalog) -> D
     }
 }
 
-fn has_frontline(team: &[ChampionId], catalog: &StaticCatalog) -> bool {
-    team.iter().any(|id| {
-        catalog
-            .champions
-            .iter()
-            .find(|c| c.id == *id)
-            .map(|c| c.tags.iter().any(|t| t == "Tank" || t == "Fighter"))
-            .unwrap_or(false)
-    })
-}
-
 fn estimate_win_probability(
     allies: &[ChampionId],
     enemies: &[ChampionId],
     ally_dmg: &DamageProfile,
     enemy_dmg: &DamageProfile,
-    catalog: &StaticCatalog,
+    ally_has_frontline: bool,
+    enemy_has_frontline: bool,
 ) -> f32 {
     if allies.is_empty() && enemies.is_empty() {
         return 50.0;
@@ -269,10 +354,10 @@ fn estimate_win_probability(
     }
 
     // Frontline bonus
-    if !allies.is_empty() && has_frontline(allies, catalog) {
+    if !allies.is_empty() && ally_has_frontline {
         prob += 1.1;
     }
-    if enemies.len() >= 2 && !has_frontline(enemies, catalog) {
+    if enemies.len() >= 2 && !enemy_has_frontline {
         prob += 0.9;
     }
 
@@ -292,18 +377,18 @@ fn base_champ_delta(id: ChampionId) -> f32 {
 
 fn score_candidate(
     champ: &ChampionSummary,
-    allies: &[ChampionId],
-    enemies: &[ChampionId],
+    ally_count: usize,
     ally_dmg: &DamageProfile,
+    ally_has_frontline: bool,
+    enemy_has_tank: bool,
     in_pool: bool,
-    catalog: &StaticCatalog,
 ) -> (f32, f32, Vec<String>) {
     let mut score = 74.0f32 + base_champ_delta(champ.id) * 3.0;
     let mut pred_wr = 50.5f32 + base_champ_delta(champ.id);
     let mut reasons = Vec::new();
 
     let (p, m, _) = champion_damage_weights(champ);
-    if !allies.is_empty() {
+    if ally_count > 0 {
         if ally_dmg.physical_pct >= 62.0 && m >= 0.65 {
             score += 8.5;
             pred_wr += 1.6;
@@ -322,20 +407,12 @@ fn score_candidate(
     }
 
     let is_frontline = champ.tags.iter().any(|t| t == "Tank" || t == "Fighter");
-    if allies.len() >= 2 && !has_frontline(allies, catalog) && is_frontline {
+    if ally_count >= 2 && !ally_has_frontline && is_frontline {
         score += 7.0;
         pred_wr += 1.3;
         reasons.push("Provides needed frontline & engage".into());
     }
 
-    let enemy_has_tank = enemies.iter().any(|id| {
-        catalog
-            .champions
-            .iter()
-            .find(|c| c.id == *id)
-            .map(|c| c.tags.iter().any(|t| t == "Tank"))
-            .unwrap_or(false)
-    });
     if enemy_has_tank && champ.tags.iter().any(|t| t == "Marksman" || t == "Fighter") {
         score += 4.5;
         pred_wr += 0.9;
@@ -349,7 +426,10 @@ fn score_candidate(
     }
 
     if reasons.is_empty() {
-        reasons.push(format!("High patch win rate for {:?}", infer_primary_role(champ)));
+        reasons.push(format!(
+            "High patch win rate for {:?}",
+            infer_primary_role(champ)
+        ));
     }
 
     (score.clamp(50.0, 99.5), pred_wr.clamp(45.0, 59.5), reasons)
@@ -367,13 +447,35 @@ mod tests {
         let draft = DraftState {
             mode: GameMode::RankedSolo,
             allies: vec![
-                DraftSlot { cell_id: 0, champion_id: Some(ChampionId(266)), assigned_role: Some(Role::Top), is_local_player: false, completed: true },
-                DraftSlot { cell_id: 1, champion_id: Some(ChampionId(234)), assigned_role: Some(Role::Jungle), is_local_player: false, completed: true },
-                DraftSlot { cell_id: 2, champion_id: None, assigned_role: Some(Role::Mid), is_local_player: true, completed: false },
+                DraftSlot {
+                    cell_id: 0,
+                    champion_id: Some(ChampionId(266)),
+                    assigned_role: Some(Role::Top),
+                    is_local_player: false,
+                    completed: true,
+                },
+                DraftSlot {
+                    cell_id: 1,
+                    champion_id: Some(ChampionId(234)),
+                    assigned_role: Some(Role::Jungle),
+                    is_local_player: false,
+                    completed: true,
+                },
+                DraftSlot {
+                    cell_id: 2,
+                    champion_id: None,
+                    assigned_role: Some(Role::Mid),
+                    is_local_player: true,
+                    completed: false,
+                },
             ],
-            enemies: vec![
-                DraftSlot { cell_id: 5, champion_id: Some(ChampionId(122)), assigned_role: Some(Role::Top), is_local_player: false, completed: true },
-            ],
+            enemies: vec![DraftSlot {
+                cell_id: 5,
+                champion_id: Some(ChampionId(122)),
+                assigned_role: Some(Role::Top),
+                is_local_player: false,
+                completed: true,
+            }],
             ally_bans: vec![ChampionId(238)],
             enemy_bans: vec![],
             bench_champions: vec![],
@@ -390,5 +492,33 @@ mod tests {
         // Ahri (AP + in champion pool) should rank at the top!
         assert_eq!(analyzed.recommendations[0].champion_id, ChampionId(103));
         assert!(analyzed.recommendations[0].in_champion_pool);
+    }
+
+    #[test]
+    fn draft_engine_handles_empty_and_unknown_champions_gracefully() {
+        let catalog = fallback_catalog();
+        let empty_draft = DraftState {
+            mode: GameMode::RankedSolo,
+            allies: vec![DraftSlot {
+                cell_id: 0,
+                champion_id: Some(ChampionId(999_999)),
+                assigned_role: Some(Role::Top),
+                is_local_player: false,
+                completed: true,
+            }],
+            enemies: vec![],
+            ally_bans: vec![],
+            enemy_bans: vec![],
+            bench_champions: vec![],
+            local_champion: None,
+            win_probability: None,
+            ally_damage: None,
+            recommendations: vec![],
+        };
+
+        let analyzed = DraftEngine::analyze(&empty_draft, &catalog, &[], Some(Role::Support));
+        assert_eq!(analyzed.ally_damage.unwrap().physical_pct, 50.0);
+        assert!(analyzed.win_probability.is_some());
+        assert!(!analyzed.recommendations.is_empty());
     }
 }

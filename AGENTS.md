@@ -17,6 +17,6 @@ Read [Architecture](ARCHITECTURE.md) and inspect `git status --short`, including
 ## Verify the change
 
 1. Reproduce the issue or specify an observable success condition. Add a focused regression test. Run `cargo test-native` and `cargo lint-native` for shared changes. See [Testing](docs/testing.md).
-2. Format touched Rust modules with `rustfmt --edition 2024 path/to/module.rs`. Run `./scripts/check-format.ps1`. Remove resolved entries from the baseline. Do not add exemptions to bypass CI.
+2. Format touched Rust modules with `cargo fmt --all` or `rustfmt --edition 2024 path/to/module.rs`. Run `cargo fmt --all -- --check` (or `./scripts/check-format.ps1`). Do not add lint or formatting exemptions to bypass CI.
 3. For UI work, check the relevant states, DPI and window sizes. For process or packaging work, follow the [release checks](docs/release.md). For hot paths, record a comparable [measurement](docs/performance.md).
 4. Run `git diff --check` and review new files. Update the contract when ownership changes and the changelog for user-visible behavior. Report exactly what ran and what remains unverified. Publishing a release requires explicit authorization.

@@ -1,4 +1,5 @@
 name: Windows CI
+
 on:
   pull_request:
   push:
@@ -18,15 +19,65 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-      - run: rustup component add clippy rustfmt
+
+      - name: Setup Rust components
+        run: rustup component add clippy rustfmt
+
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@nextest
+
       - uses: swatinem/rust-cache@v2
-      - name: Check formatting against existing debt
-        run: ./scripts/check-format.ps1
-      - uses: EmbarkStudios/cargo-deny-action@v2
         with:
-          command: check advisories
-      - run: cargo lint-native
-      - run: cargo test-native
-      - run: cargo build-bundle
+          shared-key: "diff-windows-ci"
+
+      - name: Check formatting (strict)
+        run: cargo fmt --all -- --check
+
+      - name: Check dependency advisories and sources
+        uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check advisories sources
+
+      - name: Clippy lint (strict -D warnings)
+        run: cargo lint-native
+
+      - name: Run workspace unit and integration tests (cargo-nextest)
+        run: cargo nextest run --workspace --locked
+
+      - name: Run doctests and full cargo test suite
+        run: cargo test-native
+
+      - name: Build release bundle
+        run: cargo build-bundle
+
       - name: Compile installer and verify portable archive
         run: ./scripts/package.ps1 -Version 0.0.0-ci
+
+      - name: Verify update signing and bootstrap Ed25519 verifier with isolated test key
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
+          $seed = New-Object byte[] 32
+          $rng.GetBytes($seed)
+          $env:CI_TEST_SIGNING_KEY = [Convert]::ToBase64String($seed)
+          $pubKey = (& .\target\release\diff-sign.exe pubkey --key-env CI_TEST_SIGNING_KEY).Trim()
+          if ([string]::IsNullOrWhiteSpace($pubKey)) { throw "Failed to derive test public key" }
+
+          & .\target\release\diff-sign.exe check-key --key-env CI_TEST_SIGNING_KEY --pubkey $pubKey
+          if ($LASTEXITCODE -ne 0) { throw "check-key failed" }
+
+          $setup = "dist/diff-0.0.0-ci-setup.exe"
+          $zip = "dist/diff-0.0.0-ci-windows-x86_64-portable.zip"
+          foreach ($artifact in @($setup, $zip)) {
+            & .\target\release\diff-sign.exe sign $artifact --key-env CI_TEST_SIGNING_KEY
+            if ($LASTEXITCODE -ne 0) { throw "Failed to sign $artifact" }
+            & .\target\release\diff-sign.exe verify $artifact "$artifact.sig" --pubkey $pubKey
+            if ($LASTEXITCODE -ne 0) { throw "Failed to verify $artifact" }
+          }
+
+          $env:DIFF_INSTALLER_LIB_ONLY = "1"
+          . .\install.ps1
+          Remove-Item Env:DIFF_INSTALLER_LIB_ONLY
+          Verify-DiffSignedArtifact -ArtifactPath $setup -SigPath "$setup.sig" -ExpectedFileName (Split-Path -Leaf $setup) -TrustedPublicKey $pubKey
+          Write-Output "CI isolated signing & bootstrap Ed25519 verification passed."

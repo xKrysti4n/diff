@@ -6,8 +6,8 @@ use egui_winit::egui::{
 };
 
 use crate::state::{AugmentBannerPlacement, OverlayState, WindowBounds};
-use crate::widgets::dither::{tier_visual, DitherTextureCache, DITHER_FRAMES};
-use crate::widgets::{theme, OverlayWidget};
+use crate::widgets::dither::{DITHER_FRAMES, DitherTextureCache, tier_visual};
+use crate::widgets::{OverlayWidget, theme};
 
 /// Astra's Diegetic Bayer 4x4 Lobby / Champ Select HUD:
 /// - Bench portraits: tier letter + win rate nestled cleanly inside the bottom 34% of each
@@ -23,6 +23,10 @@ pub struct ChampSelectWidget {
 impl OverlayWidget for ChampSelectWidget {
     fn id(&self) -> &'static str {
         "champ_select_widget"
+    }
+
+    fn on_match_ended(&mut self) {
+        self.dither_cache.clear();
     }
 
     fn ui(&mut self, ctx: &egui::Context, state: &mut OverlayState) {
@@ -111,7 +115,9 @@ impl OverlayWidget for ChampSelectWidget {
                         );
 
                         if show_dither {
-                            let tex = self.dither_cache.bench_texture(ctx, visual_tier, anim_frame);
+                            let tex = self
+                                .dither_cache
+                                .bench_texture(ctx, visual_tier, anim_frame);
                             painter.image(
                                 tex.id(),
                                 band_rect,
@@ -288,8 +294,8 @@ impl OverlayWidget for ChampSelectWidget {
                             ui.add_space(3.0);
 
                             let bar_w = rail_w - 24.0;
-                            let (bar_rect, _) = ui
-                                .allocate_exact_size(Vec2::new(bar_w, 4.0), egui::Sense::hover());
+                            let (bar_rect, _) =
+                                ui.allocate_exact_size(Vec2::new(bar_w, 4.0), egui::Sense::hover());
                             let total = (ad + ap + tr).max(1.0);
                             let ad_w = bar_w * (ad / total);
                             let ap_w = bar_w * (ap / total);
@@ -368,15 +374,13 @@ impl OverlayWidget for ChampSelectWidget {
                                     .inner_margin(Margin::symmetric(4, 2))
                                     .show(ui, |ui| {
                                         ui.horizontal(|ui| {
-                                            ui.label(
-                                                RichText::new(&ally.name)
-                                                    .size(10.0)
-                                                    .color(if ally.is_local {
-                                                        Color32::from_rgb(255, 206, 114)
-                                                    } else {
-                                                        Color32::from_rgb(224, 216, 200)
-                                                    }),
-                                            );
+                                            ui.label(RichText::new(&ally.name).size(10.0).color(
+                                                if ally.is_local {
+                                                    Color32::from_rgb(255, 206, 114)
+                                                } else {
+                                                    Color32::from_rgb(224, 216, 200)
+                                                },
+                                            ));
                                             ui.with_layout(
                                                 egui::Layout::right_to_left(egui::Align::Center),
                                                 |ui| {

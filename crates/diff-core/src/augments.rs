@@ -21,9 +21,11 @@ impl AugmentSynergyEngine {
         champion: Option<&ChampionSummary>,
         augments: &[AugmentInfo],
     ) -> Vec<AugmentRecommendation> {
+        let profile = ChampionProfile::from_champion(champion);
+        let mut lower_buf = String::with_capacity(256);
         let mut recs: Vec<AugmentRecommendation> = augments
             .iter()
-            .map(|aug| score_augment(champion, aug))
+            .map(|aug| score_augment(&profile, aug, &mut lower_buf))
             .collect();
 
         recs.sort_by(|a, b| {
@@ -35,123 +37,212 @@ impl AugmentSynergyEngine {
     }
 }
 
+struct ChampionProfile<'a> {
+    name: Option<&'a str>,
+    seed: u32,
+    is_adc: bool,
+    is_mage: bool,
+    is_assassin: bool,
+    is_fighter: bool,
+    is_tank: bool,
+    is_support: bool,
+}
+
+impl<'a> ChampionProfile<'a> {
+    fn from_champion(champion: Option<&'a ChampionSummary>) -> Self {
+        let Some(c) = champion else {
+            return Self {
+                name: None,
+                seed: 17,
+                is_adc: false,
+                is_mage: false,
+                is_assassin: false,
+                is_fighter: false,
+                is_tank: false,
+                is_support: false,
+            };
+        };
+        let mut p = Self {
+            name: Some(c.name.as_str()),
+            seed: c.id.0,
+            is_adc: false,
+            is_mage: false,
+            is_assassin: false,
+            is_fighter: false,
+            is_tank: false,
+            is_support: false,
+        };
+        for tag in &c.tags {
+            if tag.eq_ignore_ascii_case("Marksman") {
+                p.is_adc = true;
+            } else if tag.eq_ignore_ascii_case("Mage") {
+                p.is_mage = true;
+            } else if tag.eq_ignore_ascii_case("Assassin") {
+                p.is_assassin = true;
+            } else if tag.eq_ignore_ascii_case("Fighter") {
+                p.is_fighter = true;
+            } else if tag.eq_ignore_ascii_case("Tank") {
+                p.is_tank = true;
+            } else if tag.eq_ignore_ascii_case("Support") {
+                p.is_support = true;
+            }
+        }
+        p
+    }
+}
+
+#[inline]
+fn push_lowercased(dst: &mut String, src: &str) {
+    if src.is_ascii() {
+        let start = dst.len();
+        dst.push_str(src);
+        // SAFETY: ASCII bytes remain valid UTF-8 after `make_ascii_lowercase`.
+        unsafe {
+            dst.as_bytes_mut()[start..].make_ascii_lowercase();
+        }
+    } else {
+        for ch in src.chars() {
+            for lc in ch.to_lowercase() {
+                dst.push(lc);
+            }
+        }
+    }
+}
+
 /// Estimate a score when the data source only provides win rate in percent.
 pub fn score_from_win_rate(win_rate: f32) -> f32 {
     (50.0 + (win_rate - 50.0) * 5.0).clamp(10.0, 99.0)
 }
 
-fn score_augment(champion: Option<&ChampionSummary>, aug: &AugmentInfo) -> AugmentRecommendation {
-    let text = format!("{} {}", aug.name, aug.description).to_lowercase();
-    let has_tag = |tag: &str| {
-        champion
-            .map(|c| c.tags.iter().any(|t| t.eq_ignore_ascii_case(tag)))
-            .unwrap_or(false)
-    };
+fn score_augment(
+    profile: &ChampionProfile<'_>,
+    aug: &AugmentInfo,
+    lower_buf: &mut String,
+) -> AugmentRecommendation {
+    lower_buf.clear();
+    push_lowercased(lower_buf, &aug.name);
+    let name_len = lower_buf.len();
+    lower_buf.push(' ');
+    push_lowercased(lower_buf, &aug.description);
 
-    let is_adc = has_tag("Marksman");
-    let is_mage = has_tag("Mage");
-    let is_assassin = has_tag("Assassin");
-    let is_fighter = has_tag("Fighter");
-    let is_tank = has_tag("Tank");
-    let is_support = has_tag("Support");
+    let text: &str = lower_buf.as_str();
+    let name_l: &str = &text[..name_len];
 
     let mut score = match aug.rarity {
         AugmentRarity::Prismatic => 53.0f32,
         AugmentRarity::Gold => 51.8f32,
         AugmentRarity::Silver => 50.6f32,
     };
-    let mut reasons: Vec<&'static str> = Vec::new();
+    let mut first_reason: Option<&'static str> = None;
+    let mut push_reason = |msg: &'static str| {
+        if first_reason.is_none() {
+            first_reason = Some(msg);
+        }
+    };
 
-    // Keyword synergy rules based on real CommunityDragon descriptions
+    // Keyword synergy rules guarded by archetype booleans before scanning.
     let kw = |pat: &str| text.contains(pat);
 
-    if kw("attack speed") || kw("on-hit") || kw("attack range") || kw("energiz") {
-        if is_adc {
+    if (profile.is_adc || profile.is_fighter || profile.is_mage || profile.is_support)
+        && (kw("attack speed") || kw("on-hit") || kw("attack range") || kw("energiz"))
+    {
+        if profile.is_adc {
             score += 4.2;
-            reasons.push("Top-tier DPS & range scaling for Marksman");
-        } else if is_fighter {
+            push_reason("Top-tier DPS & range scaling for Marksman");
+        } else if profile.is_fighter {
             score += 2.2;
-            reasons.push("Strong skirmish DPS boost");
-        } else if is_mage || is_support {
+            push_reason("Strong skirmish DPS boost");
+        } else if profile.is_mage || profile.is_support {
             score -= 2.4;
         }
     }
 
-    if kw("critical strike") || kw("crit") {
-        if is_adc {
+    if (profile.is_adc || profile.is_mage || profile.is_assassin)
+        && (kw("critical strike") || kw("crit"))
+    {
+        if profile.is_adc {
             score += 3.6;
-            reasons.push("Multiplies crit carry output");
-        } else if kw("abilities can critically") && (is_mage || is_assassin) {
+            push_reason("Multiplies crit carry output");
+        } else if kw("abilities can critically") && (profile.is_mage || profile.is_assassin) {
             score += 5.4;
-            reasons.push("Abilities critting spikes burst massively");
+            push_reason("Abilities critting spikes burst massively");
         }
     }
 
-    if kw("ability power") || kw("magic damage") || kw("magic penetration") {
-        if is_mage {
+    if (profile.is_mage || profile.is_support || profile.is_adc || profile.is_fighter)
+        && (kw("ability power") || kw("magic damage") || kw("magic penetration"))
+    {
+        if profile.is_mage {
             score += 4.0;
-            reasons.push("Direct AP scaling spike for Mage");
-        } else if is_support {
+            push_reason("Direct AP scaling spike for Mage");
+        } else if profile.is_support {
             score += 2.4;
-            reasons.push("Boosts poke & utility scaling");
-        } else if is_adc || is_fighter {
+            push_reason("Boosts poke & utility scaling");
+        } else if profile.is_adc || profile.is_fighter {
             score -= 2.0;
         }
     }
 
-    if kw("ability haste") || kw("cooldown") {
-        if is_mage || is_support || is_assassin {
+    if (profile.is_mage
+        || profile.is_support
+        || profile.is_assassin
+        || profile.is_fighter
+        || profile.is_tank)
+        && (kw("ability haste") || kw("cooldown"))
+    {
+        if profile.is_mage || profile.is_support || profile.is_assassin {
             score += 3.2;
-            reasons.push("High uptime spell rotation in 5v5");
-        } else if is_fighter || is_tank {
+            push_reason("High uptime spell rotation in 5v5");
+        } else if profile.is_fighter || profile.is_tank {
             score += 2.1;
-            reasons.push("More frequent engage & CC cycles");
+            push_reason("More frequent engage & CC cycles");
         }
     }
 
-    if kw("max health") || kw("armor") || kw("magic resist") || kw("size") || kw("immobiliz") {
-        if is_tank {
+    if (profile.is_tank || profile.is_fighter || profile.is_adc)
+        && (kw("max health") || kw("armor") || kw("magic resist") || kw("size") || kw("immobiliz"))
+    {
+        if profile.is_tank {
             score += 4.4;
-            reasons.push("Massive frontline tankiness & CC value");
-        } else if is_fighter {
+            push_reason("Massive frontline tankiness & CC value");
+        } else if profile.is_fighter {
             score += 2.6;
-            reasons.push("Bruiser survivability in nonstop fights");
-        } else if is_adc {
+            push_reason("Bruiser survivability in nonstop fights");
+        } else if profile.is_adc {
             score -= 1.8;
         }
     }
 
     if kw("heal") || kw("shield") || kw("omnivamp") || kw("lifesteal") || kw("regeneration") {
-        if is_support {
+        if profile.is_support {
             score += 4.2;
-            reasons.push("Amplifies enchanter peel & sustain");
-        } else if is_fighter || is_tank {
+            push_reason("Amplifies enchanter peel & sustain");
+        } else if profile.is_fighter || profile.is_tank {
             score += 2.8;
-            reasons.push("Drain-tank sustain in ARAM Mayhem");
+            push_reason("Drain-tank sustain in ARAM Mayhem");
         } else {
             score += 1.0;
         }
     }
 
-    if kw("dash") || kw("blink") || kw("takedown") || kw("execute") || kw("lethality") {
-        if is_assassin {
+    if (profile.is_assassin || profile.is_fighter)
+        && (kw("dash") || kw("blink") || kw("takedown") || kw("execute") || kw("lethality"))
+    {
+        if profile.is_assassin {
             score += 4.0;
-            reasons.push("Chain-kill reset & backline access");
-        } else if is_fighter {
+            push_reason("Chain-kill reset & backline access");
+        } else if profile.is_fighter {
             score += 2.2;
-            reasons.push("Sticky dive mobility");
+            push_reason("Sticky dive mobility");
         }
     }
 
-    if kw("burn") || kw("damage over time") {
-        if is_mage || is_support {
-            score += 3.0;
-            reasons.push("Constant AoE poke & burn pressure");
-        }
+    if (profile.is_mage || profile.is_support) && (kw("burn") || kw("damage over time")) {
+        score += 3.0;
+        push_reason("Constant AoE poke & burn pressure");
     }
 
     // Iconic universally strong ARAM Mayhem augments
-    let name_l = aug.name.to_lowercase();
     if [
         "jeweled gauntlet",
         "tap dancer",
@@ -173,8 +264,8 @@ fn score_augment(champion: Option<&ChampionSummary>, aug: &AugmentInfo) -> Augme
     }
 
     // Subtle deterministic tie-breaker per (champ, augment)
-    let champ_seed = champion.map(|c| c.id.0).unwrap_or(17);
-    let tie = ((aug.id.0.wrapping_mul(31) ^ champ_seed.wrapping_mul(17)) % 14) as f32 / 10.0 - 0.7;
+    let tie =
+        ((aug.id.0.wrapping_mul(31) ^ profile.seed.wrapping_mul(17)) % 14) as f32 / 10.0 - 0.7;
     let wr = ((score + tie).clamp(45.5, 61.5) * 10.0).round() / 10.0;
 
     let tier = if wr >= 57.0 {
@@ -192,12 +283,11 @@ fn score_augment(champion: Option<&ChampionSummary>, aug: &AugmentInfo) -> Augme
     };
 
     let pick_rate = ((4.0 + ((wr - 45.0) * 0.85)).clamp(1.5, 22.0) * 10.0).round() / 10.0;
-    let synergy_note = reasons
-        .first()
-        .map(|s| (*s).to_string())
-        .or_else(|| {
-            champion.map(|c| format!("General {:?} option for {}", aug.rarity, c.name))
-        });
+    let synergy_note = first_reason.map(str::to_string).or_else(|| {
+        profile
+            .name
+            .map(|name| format!("General {:?} option for {name}", aug.rarity))
+    });
 
     AugmentRecommendation {
         augment_id: aug.id,
@@ -225,10 +315,8 @@ pub struct RgbaImageCrop {
 
 #[async_trait]
 pub trait AugmentDetector: Send + Sync {
-    async fn detect_from_crops(
-        &self,
-        crops: &[RgbaImageCrop],
-    ) -> Result<Vec<AugmentId>, CoreError>;
+    async fn detect_from_crops(&self, crops: &[RgbaImageCrop])
+    -> Result<Vec<AugmentId>, CoreError>;
 }
 
 /// Computes a 64-bit perceptual difference hash (dHash) over a 9x8 downsampled grayscale grid.

@@ -10,26 +10,26 @@ use crate::state::{OverlayEvent, WindowBounds};
 #[cfg(windows)]
 mod imp {
     use super::*;
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use std::cell::RefCell;
     use std::sync::atomic::{AtomicIsize, Ordering};
-    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-    use windows::core::PCWSTR;
     use windows::Win32::Foundation::{HWND, POINT, RECT};
     use windows::Win32::Graphics::Gdi::ClientToScreen;
-    use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
+    use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         GetAsyncKeyState, VK_CONTROL, VK_SHIFT, VK_TAB,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        DispatchMessageW, FindWindowW, GetClientRect, GetCursorPos, GetForegroundWindow,
-        GetMessageW, GetWindowLongPtrW, IsIconic, IsWindow, IsWindowVisible, SetTimer,
-        SetWindowLongPtrW, SetWindowPos, TranslateMessage, EVENT_OBJECT_LOCATIONCHANGE,
-        EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART,
-        EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZESTART, GWL_EXSTYLE, HWND_TOPMOST, MSG,
-        OBJID_WINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, WINEVENT_OUTOFCONTEXT,
+        DispatchMessageW, EVENT_OBJECT_LOCATIONCHANGE, EVENT_SYSTEM_FOREGROUND,
+        EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MOVESIZEEND,
+        EVENT_SYSTEM_MOVESIZESTART, FindWindowW, GWL_EXSTYLE, GetClientRect, GetCursorPos,
+        GetForegroundWindow, GetMessageW, GetWindowLongPtrW, HWND_TOPMOST, IsIconic, IsWindow,
+        IsWindowVisible, MSG, OBJID_WINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetTimer,
+        SetWindowLongPtrW, SetWindowPos, TranslateMessage, WINEVENT_OUTOFCONTEXT,
         WINEVENT_SKIPOWNPROCESS, WM_TIMER, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
         WS_EX_TOPMOST, WS_EX_TRANSPARENT,
     };
+    use windows::core::PCWSTR;
 
     static TRACKED_CLIENT_HWND: AtomicIsize = AtomicIsize::new(0);
     static TRACKED_GAME_HWND: AtomicIsize = AtomicIsize::new(0);
@@ -101,11 +101,7 @@ mod imp {
                 .map(|v| PCWSTR(v.as_ptr()))
                 .unwrap_or(PCWSTR::null());
             let hwnd = FindWindowW(class_ptr, PCWSTR(title_w.as_ptr())).ok()?;
-            if hwnd.is_invalid() {
-                None
-            } else {
-                Some(hwnd)
-            }
+            if hwnd.is_invalid() { None } else { Some(hwnd) }
         }
     }
 
@@ -217,11 +213,7 @@ mod imp {
                 {
                     break;
                 }
-                if cur_a
-                    && !prev_a
-                    && proxy
-                        .send_event(OverlayEvent::HotkeyFocusAugments)
-                        .is_err()
+                if cur_a && !prev_a && proxy.send_event(OverlayEvent::HotkeyFocusAugments).is_err()
                 {
                     break;
                 }
@@ -374,7 +366,7 @@ mod imp {
                     ),
                 ];
 
-                let _timer = SetTimer(None, 0, 250, None);
+                let _timer = SetTimer(None, 0, 1000, None);
                 let mut msg = MSG::default();
                 while GetMessageW(&mut msg, None, 0, 0).as_bool() {
                     if msg.message == WM_TIMER {
@@ -383,9 +375,8 @@ mod imp {
                     let _ = TranslateMessage(&msg);
                     DispatchMessageW(&msg);
 
-                    let should_exit = TRACKER.with(|c| {
-                        c.borrow().as_ref().map(|s| s.closed).unwrap_or(true)
-                    });
+                    let should_exit =
+                        TRACKER.with(|c| c.borrow().as_ref().map(|s| s.closed).unwrap_or(true));
                     if should_exit {
                         break;
                     }

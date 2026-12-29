@@ -18,7 +18,11 @@ impl LockfileInfo {
     }
 
     pub fn ws_url(&self) -> String {
-        let scheme = if self.protocol == "https" { "wss" } else { "ws" };
+        let scheme = if self.protocol == "https" {
+            "wss"
+        } else {
+            "ws"
+        };
         format!("{scheme}://127.0.0.1:{}/", self.port)
     }
 
@@ -60,12 +64,11 @@ pub fn parse_lockfile(content: &str, path: PathBuf) -> Result<LockfileInfo, Leag
 /// Discover the League Client lockfile using documented installation paths and optional env override.
 pub fn find_lockfile() -> Option<LockfileInfo> {
     for candidate in candidate_lockfile_paths() {
-        if candidate.is_file() {
-            if let Ok(content) = std::fs::read_to_string(&candidate) {
-                if let Ok(info) = parse_lockfile(&content, candidate) {
-                    return Some(info);
-                }
-            }
+        if candidate.is_file()
+            && let Ok(content) = std::fs::read_to_string(&candidate)
+            && let Ok(info) = parse_lockfile(&content, candidate)
+        {
+            return Some(info);
         }
     }
     None
@@ -74,10 +77,10 @@ pub fn find_lockfile() -> Option<LockfileInfo> {
 pub fn candidate_lockfile_paths() -> Vec<PathBuf> {
     let mut paths = Vec::new();
 
-    if let Ok(custom) = std::env::var("DIFF_LCU_LOCKFILE") {
-        if !custom.trim().is_empty() {
-            paths.push(PathBuf::from(custom));
-        }
+    if let Ok(custom) = std::env::var("DIFF_LCU_LOCKFILE")
+        && !custom.trim().is_empty()
+    {
+        paths.push(PathBuf::from(custom));
     }
 
     // Check Riot's official product_settings / RiotClientInstalls.json metadata if present
@@ -85,15 +88,14 @@ pub fn candidate_lockfile_paths() -> Vec<PathBuf> {
         let installs = PathBuf::from(&program_data)
             .join("Riot Games")
             .join("RiotClientInstalls.json");
-        if let Ok(raw) = std::fs::read_to_string(&installs) {
-            if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
-                for key in ["rc_live", "rc_default", "rc_beta"] {
-                    if let Some(rc_path) = val.get(key).and_then(|v| v.as_str()) {
-                        if let Some(riot_root) = Path::new(rc_path).parent().and_then(|p| p.parent())
-                        {
-                            paths.push(riot_root.join("League of Legends").join("lockfile"));
-                        }
-                    }
+        if let Ok(raw) = std::fs::read_to_string(&installs)
+            && let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw)
+        {
+            for key in ["rc_live", "rc_default", "rc_beta"] {
+                if let Some(rc_path) = val.get(key).and_then(|v| v.as_str())
+                    && let Some(riot_root) = Path::new(rc_path).parent().and_then(|p| p.parent())
+                {
+                    paths.push(riot_root.join("League of Legends").join("lockfile"));
                 }
             }
         }

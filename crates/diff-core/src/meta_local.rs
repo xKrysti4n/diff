@@ -3,14 +3,14 @@ use std::path::PathBuf;
 
 use async_trait::async_trait;
 use diff_types::{
-    build_key, AugmentId, AugmentRarity, AugmentRecommendation, BuildAnalytics, ChampionBuild,
-    ChampionId, GameMode, ItemBuildPath, ItemId, ItemSetStat, ItemSlotStat, ItemStack,
-    MatchupEntry, MetaSnapshot, Role, RuneId, RunePageSetup, SkillKey, SpellPairStat,
-    SummonerSpellId, Tier, TierListEntry, TierListFilter,
+    AugmentId, AugmentRarity, AugmentRecommendation, BuildAnalytics, ChampionBuild, ChampionId,
+    GameMode, ItemBuildPath, ItemId, ItemSetStat, ItemSlotStat, ItemStack, MatchupEntry,
+    MetaSnapshot, Role, RuneId, RunePageSetup, SkillKey, SpellPairStat, SummonerSpellId, Tier,
+    TierListEntry, TierListFilter, build_key,
 };
 use tracing::{info, warn};
 
-use crate::{config::app_data_dir, CoreError, MetaDataProvider};
+use crate::{CoreError, MetaDataProvider, config::app_data_dir};
 
 pub struct LocalJsonMetaProvider {
     snapshot: Option<MetaSnapshot>,
@@ -23,10 +23,10 @@ pub struct LocalJsonMetaProvider {
 
 fn load_meta_dataset() -> Option<MetaSnapshot> {
     let mut candidates: Vec<PathBuf> = Vec::new();
-    if let Ok(explicit) = std::env::var("DIFF_META_DATASET") {
-        if !explicit.trim().is_empty() {
-            candidates.push(PathBuf::from(explicit));
-        }
+    if let Ok(explicit) = std::env::var("DIFF_META_DATASET")
+        && !explicit.trim().is_empty()
+    {
+        candidates.push(PathBuf::from(explicit));
     }
     if let Ok(cwd) = std::env::current_dir() {
         let mut dir = Some(cwd.as_path());
@@ -37,10 +37,10 @@ fn load_meta_dataset() -> Option<MetaSnapshot> {
             }
         }
     }
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(parent) = exe.parent() {
-            candidates.push(parent.join("meta-dataset.json"));
-        }
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(parent) = exe.parent()
+    {
+        candidates.push(parent.join("meta-dataset.json"));
     }
     candidates.push(app_data_dir().join("meta-dataset.json"));
 
@@ -151,24 +151,150 @@ impl LocalJsonMetaProvider {
         ];
 
         let global_augments = vec![
-            aug(9001, AugmentRarity::Prismatic, Tier::SPlus, 58.9, 14.2, Some("Massive burst spike with AP crit scaling")),
-            aug(9003, AugmentRarity::Prismatic, Tier::SPlus, 58.1, 12.8, Some("Infinite kiting & Attack Speed ramp for Marksmen")),
-            aug(9002, AugmentRarity::Prismatic, Tier::S, 56.7, 11.4, Some("Near-permanent basic ability uptime on fighters")),
-            aug(9005, AugmentRarity::Prismatic, Tier::S, 56.3, 10.9, Some("Converts Rabadon AP into 100+ Ability Haste")),
-            aug(9004, AugmentRarity::Prismatic, Tier::A, 54.8, 9.7, Some("Dominant frontline scaling with HP items")),
-            aug(9006, AugmentRarity::Prismatic, Tier::A, 54.1, 8.6, Some("Untargetable backline access + on-hit procs")),
-            aug(8001, AugmentRarity::Gold, Tier::SPlus, 56.4, 16.5, Some("Universal tempo boost for every caster")),
-            aug(8006, AugmentRarity::Gold, Tier::S, 55.7, 13.4, Some("Chain resets in chaotic ARAM Mayhem fights")),
-            aug(8002, AugmentRarity::Gold, Tier::S, 55.2, 12.1, Some("Safe DPS spacing outranging enemy mages")),
-            aug(8004, AugmentRarity::Gold, Tier::A, 54.0, 11.8, Some("Free 150+ AP by mid-game in constant 5v5s")),
-            aug(8003, AugmentRarity::Gold, Tier::A, 53.5, 10.2, Some("Sustains through poke on low-CD skirmishers")),
-            aug(8005, AugmentRarity::Gold, Tier::B, 52.3, 8.9, Some("Absurd out-of-combat regen on tanks")),
-            aug(7001, AugmentRarity::Silver, Tier::S, 54.4, 15.3, Some("Huge early gold-value spike for ADCs")),
-            aug(7002, AugmentRarity::Silver, Tier::S, 54.1, 14.7, Some("Immediate waveclear & burst breakpoint")),
-            aug(7005, AugmentRarity::Silver, Tier::A, 53.6, 13.1, Some("Reliable HP/Mana sustain in nonstop fights")),
-            aug(7003, AugmentRarity::Silver, Tier::A, 53.0, 11.5, Some("Scales multiplicative AD builds")),
-            aug(7006, AugmentRarity::Silver, Tier::B, 52.1, 9.8, Some("Clean disengage after diving backline")),
-            aug(7004, AugmentRarity::Silver, Tier::B, 51.6, 8.4, Some("Pairs well with Luden's / Malignance mana")),
+            aug(
+                9001,
+                AugmentRarity::Prismatic,
+                Tier::SPlus,
+                58.9,
+                14.2,
+                Some("Massive burst spike with AP crit scaling"),
+            ),
+            aug(
+                9003,
+                AugmentRarity::Prismatic,
+                Tier::SPlus,
+                58.1,
+                12.8,
+                Some("Infinite kiting & Attack Speed ramp for Marksmen"),
+            ),
+            aug(
+                9002,
+                AugmentRarity::Prismatic,
+                Tier::S,
+                56.7,
+                11.4,
+                Some("Near-permanent basic ability uptime on fighters"),
+            ),
+            aug(
+                9005,
+                AugmentRarity::Prismatic,
+                Tier::S,
+                56.3,
+                10.9,
+                Some("Converts Rabadon AP into 100+ Ability Haste"),
+            ),
+            aug(
+                9004,
+                AugmentRarity::Prismatic,
+                Tier::A,
+                54.8,
+                9.7,
+                Some("Dominant frontline scaling with HP items"),
+            ),
+            aug(
+                9006,
+                AugmentRarity::Prismatic,
+                Tier::A,
+                54.1,
+                8.6,
+                Some("Untargetable backline access + on-hit procs"),
+            ),
+            aug(
+                8001,
+                AugmentRarity::Gold,
+                Tier::SPlus,
+                56.4,
+                16.5,
+                Some("Universal tempo boost for every caster"),
+            ),
+            aug(
+                8006,
+                AugmentRarity::Gold,
+                Tier::S,
+                55.7,
+                13.4,
+                Some("Chain resets in chaotic ARAM Mayhem fights"),
+            ),
+            aug(
+                8002,
+                AugmentRarity::Gold,
+                Tier::S,
+                55.2,
+                12.1,
+                Some("Safe DPS spacing outranging enemy mages"),
+            ),
+            aug(
+                8004,
+                AugmentRarity::Gold,
+                Tier::A,
+                54.0,
+                11.8,
+                Some("Free 150+ AP by mid-game in constant 5v5s"),
+            ),
+            aug(
+                8003,
+                AugmentRarity::Gold,
+                Tier::A,
+                53.5,
+                10.2,
+                Some("Sustains through poke on low-CD skirmishers"),
+            ),
+            aug(
+                8005,
+                AugmentRarity::Gold,
+                Tier::B,
+                52.3,
+                8.9,
+                Some("Absurd out-of-combat regen on tanks"),
+            ),
+            aug(
+                7001,
+                AugmentRarity::Silver,
+                Tier::S,
+                54.4,
+                15.3,
+                Some("Huge early gold-value spike for ADCs"),
+            ),
+            aug(
+                7002,
+                AugmentRarity::Silver,
+                Tier::S,
+                54.1,
+                14.7,
+                Some("Immediate waveclear & burst breakpoint"),
+            ),
+            aug(
+                7005,
+                AugmentRarity::Silver,
+                Tier::A,
+                53.6,
+                13.1,
+                Some("Reliable HP/Mana sustain in nonstop fights"),
+            ),
+            aug(
+                7003,
+                AugmentRarity::Silver,
+                Tier::A,
+                53.0,
+                11.5,
+                Some("Scales multiplicative AD builds"),
+            ),
+            aug(
+                7006,
+                AugmentRarity::Silver,
+                Tier::B,
+                52.1,
+                9.8,
+                Some("Clean disengage after diving backline"),
+            ),
+            aug(
+                7004,
+                AugmentRarity::Silver,
+                Tier::B,
+                51.6,
+                8.4,
+                Some("Pairs well with Luden's / Malignance mana"),
+            ),
         ];
 
         let mut builds = HashMap::new();
@@ -201,12 +327,54 @@ impl LocalJsonMetaProvider {
                     matchup(238, 49.1, -1.7, 3_650),
                 ],
                 augments: vec![
-                    aug(9001, AugmentRarity::Prismatic, Tier::SPlus, 60.4, 15.1, Some("Q return true damage + W/R bolts can crit")),
-                    aug(9005, AugmentRarity::Prismatic, Tier::S, 58.2, 11.3, Some("Sub-2s Charm & constant Spirit Rush uptime")),
-                    aug(8001, AugmentRarity::Gold, Tier::SPlus, 57.1, 16.0, Some("Non-stop Charm picks across the lane")),
-                    aug(8006, AugmentRarity::Gold, Tier::S, 56.2, 12.4, Some("Resets Q/E on every Spirit Rush assist")),
-                    aug(7002, AugmentRarity::Silver, Tier::S, 54.8, 14.9, Some("Clean early waveclear breakpoint")),
-                    aug(7006, AugmentRarity::Silver, Tier::A, 53.9, 10.5, Some("Triggers on every Spirit Rush charge")),
+                    aug(
+                        9001,
+                        AugmentRarity::Prismatic,
+                        Tier::SPlus,
+                        60.4,
+                        15.1,
+                        Some("Q return true damage + W/R bolts can crit"),
+                    ),
+                    aug(
+                        9005,
+                        AugmentRarity::Prismatic,
+                        Tier::S,
+                        58.2,
+                        11.3,
+                        Some("Sub-2s Charm & constant Spirit Rush uptime"),
+                    ),
+                    aug(
+                        8001,
+                        AugmentRarity::Gold,
+                        Tier::SPlus,
+                        57.1,
+                        16.0,
+                        Some("Non-stop Charm picks across the lane"),
+                    ),
+                    aug(
+                        8006,
+                        AugmentRarity::Gold,
+                        Tier::S,
+                        56.2,
+                        12.4,
+                        Some("Resets Q/E on every Spirit Rush assist"),
+                    ),
+                    aug(
+                        7002,
+                        AugmentRarity::Silver,
+                        Tier::S,
+                        54.8,
+                        14.9,
+                        Some("Clean early waveclear breakpoint"),
+                    ),
+                    aug(
+                        7006,
+                        AugmentRarity::Silver,
+                        Tier::A,
+                        53.9,
+                        10.5,
+                        Some("Triggers on every Spirit Rush charge"),
+                    ),
                 ],
             },
         );
@@ -238,12 +406,54 @@ impl LocalJsonMetaProvider {
                     matchup(517, 48.2, -2.5, 1_940),
                 ],
                 augments: vec![
-                    aug(9004, AugmentRarity::Prismatic, Tier::SPlus, 59.3, 14.6, Some("Massive R healing + enlarged Q sweetspots")),
-                    aug(9002, AugmentRarity::Prismatic, Tier::S, 57.1, 10.2, Some("Passive weaving resets E dash mid-combo")),
-                    aug(8003, AugmentRarity::Gold, Tier::SPlus, 56.8, 15.2, Some("Triggers on every Q1/Q2/Q3 cast")),
-                    aug(8001, AugmentRarity::Gold, Tier::S, 55.4, 12.9, Some("Perma-Q chain in extended teamfights")),
-                    aug(7003, AugmentRarity::Silver, Tier::S, 54.9, 13.8, Some("Multiplies World Ender bonus AD")),
-                    aug(7005, AugmentRarity::Silver, Tier::A, 53.7, 11.4, Some("Unkillable drain-tank frontline")),
+                    aug(
+                        9004,
+                        AugmentRarity::Prismatic,
+                        Tier::SPlus,
+                        59.3,
+                        14.6,
+                        Some("Massive R healing + enlarged Q sweetspots"),
+                    ),
+                    aug(
+                        9002,
+                        AugmentRarity::Prismatic,
+                        Tier::S,
+                        57.1,
+                        10.2,
+                        Some("Passive weaving resets E dash mid-combo"),
+                    ),
+                    aug(
+                        8003,
+                        AugmentRarity::Gold,
+                        Tier::SPlus,
+                        56.8,
+                        15.2,
+                        Some("Triggers on every Q1/Q2/Q3 cast"),
+                    ),
+                    aug(
+                        8001,
+                        AugmentRarity::Gold,
+                        Tier::S,
+                        55.4,
+                        12.9,
+                        Some("Perma-Q chain in extended teamfights"),
+                    ),
+                    aug(
+                        7003,
+                        AugmentRarity::Silver,
+                        Tier::S,
+                        54.9,
+                        13.8,
+                        Some("Multiplies World Ender bonus AD"),
+                    ),
+                    aug(
+                        7005,
+                        AugmentRarity::Silver,
+                        Tier::A,
+                        53.7,
+                        11.4,
+                        Some("Unkillable drain-tank frontline"),
+                    ),
                 ],
             },
         );
@@ -275,12 +485,54 @@ impl LocalJsonMetaProvider {
                     matchup(51, 48.1, -2.8, 5_310),
                 ],
                 augments: vec![
-                    aug(9003, AugmentRarity::Prismatic, Tier::SPlus, 61.2, 16.4, Some("Stacks with Get Excited! for 5.0+ AS")),
-                    aug(9001, AugmentRarity::Prismatic, Tier::S, 57.5, 10.8, Some("Zap & Super Mega Death Rocket crit")),
-                    aug(8002, AugmentRarity::Gold, Tier::SPlus, 58.6, 17.2, Some("Fishbones rockets outrange turrets")),
-                    aug(8006, AugmentRarity::Gold, Tier::S, 56.4, 12.6, Some("Double-dip execution resets with passive")),
-                    aug(7001, AugmentRarity::Silver, Tier::SPlus, 55.9, 16.8, Some("Instant 1-item spike at level 3")),
-                    aug(7003, AugmentRarity::Silver, Tier::A, 53.8, 12.0, Some("Boosts AoE rocket crits")),
+                    aug(
+                        9003,
+                        AugmentRarity::Prismatic,
+                        Tier::SPlus,
+                        61.2,
+                        16.4,
+                        Some("Stacks with Get Excited! for 5.0+ AS"),
+                    ),
+                    aug(
+                        9001,
+                        AugmentRarity::Prismatic,
+                        Tier::S,
+                        57.5,
+                        10.8,
+                        Some("Zap & Super Mega Death Rocket crit"),
+                    ),
+                    aug(
+                        8002,
+                        AugmentRarity::Gold,
+                        Tier::SPlus,
+                        58.6,
+                        17.2,
+                        Some("Fishbones rockets outrange turrets"),
+                    ),
+                    aug(
+                        8006,
+                        AugmentRarity::Gold,
+                        Tier::S,
+                        56.4,
+                        12.6,
+                        Some("Double-dip execution resets with passive"),
+                    ),
+                    aug(
+                        7001,
+                        AugmentRarity::Silver,
+                        Tier::SPlus,
+                        55.9,
+                        16.8,
+                        Some("Instant 1-item spike at level 3"),
+                    ),
+                    aug(
+                        7003,
+                        AugmentRarity::Silver,
+                        Tier::A,
+                        53.8,
+                        12.0,
+                        Some("Boosts AoE rocket crits"),
+                    ),
                 ],
             },
         );
@@ -311,10 +563,38 @@ impl LocalJsonMetaProvider {
                     matchup(111, 49.2, -1.6, 4_890),
                 ],
                 augments: vec![
-                    aug(9004, AugmentRarity::Prismatic, Tier::S, 55.9, 13.1, Some("Huge frontline presence with Soul armor")),
-                    aug(8001, AugmentRarity::Gold, Tier::SPlus, 56.8, 15.9, Some("Near-zero cooldown Death Sentence chains")),
-                    aug(8005, AugmentRarity::Gold, Tier::A, 53.9, 10.4, Some("Stay healthy between hook engages")),
-                    aug(7005, AugmentRarity::Silver, Tier::A, 53.1, 11.8, Some("Sustain for constant skirmishing")),
+                    aug(
+                        9004,
+                        AugmentRarity::Prismatic,
+                        Tier::S,
+                        55.9,
+                        13.1,
+                        Some("Huge frontline presence with Soul armor"),
+                    ),
+                    aug(
+                        8001,
+                        AugmentRarity::Gold,
+                        Tier::SPlus,
+                        56.8,
+                        15.9,
+                        Some("Near-zero cooldown Death Sentence chains"),
+                    ),
+                    aug(
+                        8005,
+                        AugmentRarity::Gold,
+                        Tier::A,
+                        53.9,
+                        10.4,
+                        Some("Stay healthy between hook engages"),
+                    ),
+                    aug(
+                        7005,
+                        AugmentRarity::Silver,
+                        Tier::A,
+                        53.1,
+                        11.8,
+                        Some("Sustain for constant skirmishing"),
+                    ),
                 ],
             },
         );
@@ -345,10 +625,38 @@ impl LocalJsonMetaProvider {
                     matchup(254, 48.9, -1.8, 3_120),
                 ],
                 augments: vec![
-                    aug(9006, AugmentRarity::Prismatic, Tier::SPlus, 58.4, 13.7, Some("Applies double-strike Q on-hit per dash")),
-                    aug(9002, AugmentRarity::Prismatic, Tier::S, 57.0, 12.1, Some("Instant W stun loops")),
-                    aug(8006, AugmentRarity::Gold, Tier::SPlus, 56.9, 14.5, Some("Amplifies possession chain resets")),
-                    aug(7001, AugmentRarity::Silver, Tier::A, 53.8, 12.4, Some("Faster double-hit bursts")),
+                    aug(
+                        9006,
+                        AugmentRarity::Prismatic,
+                        Tier::SPlus,
+                        58.4,
+                        13.7,
+                        Some("Applies double-strike Q on-hit per dash"),
+                    ),
+                    aug(
+                        9002,
+                        AugmentRarity::Prismatic,
+                        Tier::S,
+                        57.0,
+                        12.1,
+                        Some("Instant W stun loops"),
+                    ),
+                    aug(
+                        8006,
+                        AugmentRarity::Gold,
+                        Tier::SPlus,
+                        56.9,
+                        14.5,
+                        Some("Amplifies possession chain resets"),
+                    ),
+                    aug(
+                        7001,
+                        AugmentRarity::Silver,
+                        Tier::A,
+                        53.8,
+                        12.4,
+                        Some("Faster double-hit bursts"),
+                    ),
                 ],
             },
         );
@@ -380,10 +688,38 @@ impl LocalJsonMetaProvider {
                     matchup(517, 47.8, -2.6, 2_910),
                 ],
                 augments: vec![
-                    aug(9006, AugmentRarity::Prismatic, Tier::S, 56.1, 12.2, Some("Untargetable follow-up after Death Mark")),
-                    aug(8001, AugmentRarity::Gold, Tier::SPlus, 57.4, 15.8, Some("URF-like shadow spam with 60 Haste")),
-                    aug(8006, AugmentRarity::Gold, Tier::S, 55.6, 13.0, Some("Guaranteed Death Mark pop + W reset")),
-                    aug(7006, AugmentRarity::Silver, Tier::A, 53.5, 11.2, Some("Speed boost on every W/R swap")),
+                    aug(
+                        9006,
+                        AugmentRarity::Prismatic,
+                        Tier::S,
+                        56.1,
+                        12.2,
+                        Some("Untargetable follow-up after Death Mark"),
+                    ),
+                    aug(
+                        8001,
+                        AugmentRarity::Gold,
+                        Tier::SPlus,
+                        57.4,
+                        15.8,
+                        Some("URF-like shadow spam with 60 Haste"),
+                    ),
+                    aug(
+                        8006,
+                        AugmentRarity::Gold,
+                        Tier::S,
+                        55.6,
+                        13.0,
+                        Some("Guaranteed Death Mark pop + W reset"),
+                    ),
+                    aug(
+                        7006,
+                        AugmentRarity::Silver,
+                        Tier::A,
+                        53.5,
+                        11.2,
+                        Some("Speed boost on every W/R swap"),
+                    ),
                 ],
             },
         );
@@ -413,24 +749,23 @@ impl MetaDataProvider for LocalJsonMetaProvider {
         &self,
         filter: &TierListFilter,
     ) -> Result<Vec<TierListEntry>, CoreError> {
-        if let Some(ref snap) = self.snapshot {
-            if let Some(entries) = snap.tier_lists.get(&filter.mode) {
-                if !entries.is_empty() {
-                    let filtered: Vec<TierListEntry> = entries
-                        .iter()
-                        .filter(|e| match filter.role {
-                            Some(role)
-                                if matches!(filter.mode, GameMode::RankedSolo | GameMode::Normal) =>
-                            {
-                                e.role == Some(role)
-                            }
-                            _ => true,
-                        })
-                        .cloned()
-                        .collect();
-                    return Ok(filtered);
-                }
-            }
+        if let Some(ref snap) = self.snapshot
+            && let Some(entries) = snap.tier_lists.get(&filter.mode)
+            && !entries.is_empty()
+        {
+            let filtered: Vec<TierListEntry> = entries
+                .iter()
+                .filter(|e| match filter.role {
+                    Some(role)
+                        if matches!(filter.mode, GameMode::RankedSolo | GameMode::Normal) =>
+                    {
+                        e.role == Some(role)
+                    }
+                    _ => true,
+                })
+                .cloned()
+                .collect();
+            return Ok(filtered);
         }
 
         let base = match filter.mode {
@@ -581,10 +916,10 @@ impl MetaDataProvider for LocalJsonMetaProvider {
         &self,
         champion_id: Option<ChampionId>,
     ) -> Result<Vec<AugmentRecommendation>, CoreError> {
-        if let Some(id) = champion_id {
-            if let Some(tpl) = self.builds.get(&id) {
-                return Ok(tpl.augments.clone());
-            }
+        if let Some(id) = champion_id
+            && let Some(tpl) = self.builds.get(&id)
+        {
+            return Ok(tpl.augments.clone());
         }
         Ok(self.global_augments.clone())
     }
@@ -722,7 +1057,11 @@ pub(crate) fn synthesize_build_analytics(
     // 1. Summoner Spell Pairs
     let alt_spells: Vec<([u32; 2], f32, f32)> = if is_aram {
         vec![
-            ([primary_spells[0].0, primary_spells[1].0], base_wr + 0.6, 68.4),
+            (
+                [primary_spells[0].0, primary_spells[1].0],
+                base_wr + 0.6,
+                68.4,
+            ),
             ([4, 6], base_wr + 0.2, 14.2),
             ([4, 3], base_wr - 0.5, 9.1),
             ([4, 13], base_wr - 1.4, 5.4),
@@ -730,14 +1069,22 @@ pub(crate) fn synthesize_build_analytics(
         ]
     } else if is_jungle {
         vec![
-            ([primary_spells[0].0, primary_spells[1].0], base_wr + 0.3, 91.2),
+            (
+                [primary_spells[0].0, primary_spells[1].0],
+                base_wr + 0.3,
+                91.2,
+            ),
             ([6, 11], base_wr + 0.8, 6.4),
             ([14, 11], base_wr - 1.1, 1.8),
             ([3, 11], base_wr - 1.9, 0.6),
         ]
     } else if is_adc {
         vec![
-            ([primary_spells[0].0, primary_spells[1].0], base_wr + 0.4, 64.8),
+            (
+                [primary_spells[0].0, primary_spells[1].0],
+                base_wr + 0.4,
+                64.8,
+            ),
             ([4, 7], base_wr - 0.6, 19.3),
             ([4, 1], base_wr + 0.9, 9.7),
             ([4, 6], base_wr + 0.1, 4.4),
@@ -745,21 +1092,33 @@ pub(crate) fn synthesize_build_analytics(
         ]
     } else if role == Some(Role::Top) {
         vec![
-            ([primary_spells[0].0, primary_spells[1].0], base_wr + 0.3, 76.5),
+            (
+                [primary_spells[0].0, primary_spells[1].0],
+                base_wr + 0.3,
+                76.5,
+            ),
             ([4, 14], base_wr - 0.4, 15.8),
             ([4, 6], base_wr + 0.7, 5.1),
             ([6, 12], base_wr - 0.9, 2.6),
         ]
     } else if is_support {
         vec![
-            ([primary_spells[0].0, primary_spells[1].0], base_wr + 0.4, 71.2),
+            (
+                [primary_spells[0].0, primary_spells[1].0],
+                base_wr + 0.4,
+                71.2,
+            ),
             ([4, 3], base_wr - 0.3, 21.6),
             ([4, 7], base_wr - 1.1, 5.4),
             ([4, 21], base_wr - 2.0, 1.8),
         ]
     } else {
         vec![
-            ([primary_spells[0].0, primary_spells[1].0], base_wr + 0.4, 68.7),
+            (
+                [primary_spells[0].0, primary_spells[1].0],
+                base_wr + 0.4,
+                68.7,
+            ),
             ([4, 12], base_wr - 0.2, 22.4),
             ([4, 21], base_wr + 0.6, 4.8),
             ([4, 1], base_wr - 0.7, 2.5),
@@ -974,10 +1333,18 @@ pub(crate) fn synthesize_build_analytics(
     let c2 = items.core.get(2).map(|i| i.0).unwrap_or(3089);
     let s0 = items.situational.first().map(|i| i.0).unwrap_or(3157);
     let s1 = items.situational.get(1).map(|i| i.0).unwrap_or(3135);
-    let s2 = items.situational.get(2).map(|i| i.0).unwrap_or(if is_ap { 3102 } else { 3026 });
+    let s2 = items
+        .situational
+        .get(2)
+        .map(|i| i.0)
+        .unwrap_or(if is_ap { 3102 } else { 3026 });
 
     let b0 = items.boots.first().map(|i| i.0).unwrap_or(3020);
-    let b1 = items.boots.get(1).map(|i| i.0).unwrap_or(if is_ap { 3158 } else { 3111 });
+    let b1 = items
+        .boots
+        .get(1)
+        .map(|i| i.0)
+        .unwrap_or(if is_ap { 3158 } else { 3111 });
     let b2 = if b0 != 3111 && b1 != 3111 {
         3111
     } else if b0 != 3047 && b1 != 3047 {

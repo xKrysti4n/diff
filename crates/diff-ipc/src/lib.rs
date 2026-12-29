@@ -113,6 +113,17 @@ pub mod pipe {
     pub async fn run_overlay_ipc_server_with_shutdown(
         cmd_tx: broadcast::Sender<OverlayCommand>,
         initial_command: std::sync::Arc<tokio::sync::RwLock<Option<OverlayCommand>>>,
+        shutdown_rx: tokio::sync::watch::Receiver<bool>,
+    ) {
+        run_overlay_ipc_server_on_pipe_with_shutdown(None, cmd_tx, initial_command, shutdown_rx)
+            .await;
+    }
+
+    /// Runs the overlay Named Pipe IPC server on an optional custom pipe name until `shutdown_rx` signals `true`.
+    pub async fn run_overlay_ipc_server_on_pipe_with_shutdown(
+        pipe_name: Option<String>,
+        cmd_tx: broadcast::Sender<OverlayCommand>,
+        initial_command: std::sync::Arc<tokio::sync::RwLock<Option<OverlayCommand>>>,
         mut shutdown_rx: tokio::sync::watch::Receiver<bool>,
     ) {
         let mut first = true;
@@ -120,7 +131,7 @@ pub mod pipe {
             if *shutdown_rx.borrow() {
                 break;
             }
-            let server = match create_server(None, first) {
+            let server = match create_server(pipe_name.as_deref(), first) {
                 Ok(s) => {
                     first = false;
                     s
@@ -161,11 +172,11 @@ pub mod pipe {
 
             tokio::spawn(async move {
                 let mut conn = server;
-                if let Some(cmd) = init {
-                    if let Err(err) = write_frame(&mut conn, &IpcMessage::Command(cmd)).await {
-                        debug!(error = %err, "Failed to send initial overlay payload");
-                        return;
-                    }
+                if let Some(cmd) = init
+                    && let Err(err) = write_frame(&mut conn, &IpcMessage::Command(cmd)).await
+                {
+                    debug!(error = %err, "Failed to send initial overlay payload");
+                    return;
                 }
 
                 loop {
@@ -204,13 +215,13 @@ mod tests {
     #[tokio::test]
     async fn roundtrip_frame_serialization() {
         let (mut tx, mut rx) = tokio::io::duplex(4096);
-        let msg = IpcMessage::Command(OverlayCommand::SyncState(StateSnapshot {
+        let msg = IpcMessage::Command(OverlayCommand::SyncState(Box::new(StateSnapshot {
             patch: "15.24.1".into(),
             phase: AppPhase::ChampSelect,
             mock_mode: true,
             draft: None,
             live_game: None,
-        }));
+        })));
 
         write_frame(&mut tx, &msg).await.expect("write frame");
         let decoded = read_frame(&mut rx)

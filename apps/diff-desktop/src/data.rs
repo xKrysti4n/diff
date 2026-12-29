@@ -11,15 +11,13 @@ use diff_core::{
 use diff_league::{FixtureStore, HybridLeagueClient, LcuHandle, MockLeagueAdapter};
 use diff_types::{
     AppEvent, AugmentId, AugmentInfo, AugmentRecommendation, CacheStatus, ChampionBuild,
-    ChampionId, ChampionSummary, DraftState, FeedbackCategory, FeedbackSubmission, FixtureSummary,
-    GameMode, ItemId, ItemInfo, LcuStatus, MockScenario, OverlayCommand, RankTier,
-    RecommendedRuneEntry, Role, RuneId, RuneInfo, RunePageSetup, StateSnapshot, StaticCatalog,
-    SummonerSpellId, SummonerSpellInfo, Tier, TierListEntry, TierListFilter, UserConfig,
+    ChampionId, ChampionSummary, DraftState, FeedbackSubmission, FixtureSummary, GameMode, ItemId,
+    ItemInfo, LcuStatus, MockScenario, OverlayCommand, RankTier, RecommendedRuneEntry, Role,
+    RuneId, RuneInfo, RunePageSetup, StateSnapshot, StaticCatalog, SummonerSpellId,
+    SummonerSpellInfo, Tier, TierListEntry, TierListFilter, UserConfig,
 };
 use tokio::sync::{Mutex, broadcast, watch};
 use tracing::info;
-
-const DEFAULT_FEEDBACK_ENDPOINT: &str = "https://getdiff.pages.dev/get";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UpdateStatus {
@@ -441,11 +439,11 @@ impl DesktopBackend for LocalCoreDataService {
     async fn launch_overlay(&self) -> Result<String, String> {
         let rt = self.runtime().await?;
         let mut guard = rt.overlay_child.lock().await;
-        if let Some(child) = guard.as_mut() {
-            if child.try_wait().ok().flatten().is_none() {
-                rt.overlay_running.store(true, Ordering::Relaxed);
-                return Ok("Overlay is already running".into());
-            }
+        if let Some(child) = guard.as_mut()
+            && child.try_wait().ok().flatten().is_none()
+        {
+            rt.overlay_running.store(true, Ordering::Relaxed);
+            return Ok("Overlay is already running".into());
         }
         let exe_name = if cfg!(windows) {
             "diff-overlay.exe"
@@ -505,115 +503,22 @@ impl DesktopBackend for LocalCoreDataService {
     }
 
     async fn submit_feedback(&self, submission: FeedbackSubmission) -> Result<(), String> {
-        let message = submission.message.trim();
-        if message.is_empty() {
-            return Err("Feedback message cannot be empty.".into());
-        }
         let rt = self.runtime().await?;
-        let (category_key, label, color) = match submission.category {
-            FeedbackCategory::Bug => ("bug", "Bug Report", 0xe57373u32),
-            FeedbackCategory::Feature => ("feature", "Feature Request", 0x4ade80u32),
-            FeedbackCategory::Ui => ("ui", "UI / UX", 0x60a5fau32),
-            FeedbackCategory::Data => ("data", "Data / Builds", 0xe6b968u32),
-            FeedbackCategory::Other => ("other", "Feedback", 0xa1a1aau32),
-        };
-        let author_name = submission
-            .author
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(|s| s.chars().take(80).collect::<String>())
-            .unwrap_or_else(|| "Anonymous".into());
-        let description: String = message.chars().take(4000).collect();
-
-        let diagnostics = if submission.include_diagnostics {
-            let snap = rt.core.snapshot();
-            let lcu = rt.lcu.status().await;
-            Some(serde_json::json!({
-                "appVersion": env!("CARGO_PKG_VERSION"),
-                "patch": snap.patch,
-                "phase": format!("{:?}", snap.phase),
-                "mode": if snap.mock_mode { "Mock" } else { "Live" },
-                "lcu": if lcu.connected {
-                    format!("Connected (:{})", lcu.port.unwrap_or_default())
-                } else {
-                    "Disconnected".into()
-                },
-                "os": format!("{} ({})", std::env::consts::OS, std::env::consts::ARCH),
-            }))
-        } else {
-            None
-        };
-
         let cfg = rt.core.get_config().await;
+        let snap = rt.core.snapshot();
         let client = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(15))
             .build()
             .map_err(|_| "Failed to prepare feedback request.".to_string())?;
-
-        if let Some(webhook_url) = cfg
-            .feedback_webhook_url
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            if !webhook_url.starts_with("https://discord.com/api/webhooks/")
-                && !webhook_url.starts_with("https://discordapp.com/api/webhooks/")
-            {
-                return Err(
-                    "Invalid Discord webhook URL (must start with https://discord.com/api/webhooks/)."
-                        .into(),
-                );
-            }
-            let payload = serde_json::json!({
-                "username": "diff Feedback",
-                "allowed_mentions": { "parse": [] },
-                "embeds": [{
-                    "title": label,
-                    "description": description,
-                    "color": color,
-                    "fields": [{ "name": "From", "value": author_name, "inline": true }],
-                    "footer": { "text": "diff GPUI Desktop" }
-                }]
-            });
-            let resp = client
-                .post(webhook_url)
-                .json(&payload)
-                .send()
-                .await
-                .map_err(|_| "Failed to reach Discord. Check your connection.".to_string())?;
-            if !resp.status().is_success() {
-                return Err(format!(
-                    "Discord rejected feedback (HTTP {}).",
-                    resp.status().as_u16()
-                ));
-            }
-            return Ok(());
-        }
-
-        let endpoint = option_env!("DIFF_FEEDBACK_ENDPOINT")
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .unwrap_or(DEFAULT_FEEDBACK_ENDPOINT);
-        let payload = serde_json::json!({
-            "category": category_key,
-            "message": description,
-            "author": author_name,
-            "diagnostics": diagnostics,
-        });
-        let resp = client
-            .post(endpoint)
-            .json(&payload)
-            .send()
-            .await
-            .map_err(|_| "Failed to reach the feedback service.".to_string())?;
-        if !resp.status().is_success() {
-            return Err(format!(
-                "Feedback service returned HTTP {}.",
-                resp.status().as_u16()
-            ));
-        }
-        Ok(())
+        diff_core::feedback::submit_feedback(
+            &client,
+            &cfg,
+            &snap,
+            env!("CARGO_PKG_VERSION"),
+            "GPUI/in-process",
+            submission,
+        )
+        .await
     }
 
     async fn check_for_updates(&self) -> UpdateStatus {
@@ -639,11 +544,11 @@ impl DesktopBackend for LocalCoreDataService {
     fn shutdown_overlay_sync(&self) {
         if let Some(rt) = self.rt.get() {
             let _ = rt.overlay_tx.send(OverlayCommand::Shutdown);
-            if let Ok(mut guard) = rt.overlay_child.try_lock() {
-                if let Some(mut child) = guard.take() {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                }
+            if let Ok(mut guard) = rt.overlay_child.try_lock()
+                && let Some(mut child) = guard.take()
+            {
+                let _ = child.kill();
+                let _ = child.wait();
             }
             rt.overlay_running.store(false, Ordering::Relaxed);
         }
@@ -1224,32 +1129,32 @@ impl TierListModel {
             .cloned()
             .collect();
 
-        if !self.is_board() {
-            if let Some(field) = self.sort_field {
-                let dir = self.sort_dir;
-                filtered.sort_by(|a, b| {
-                    let cmp = match field {
-                        SortField::WinRate => b.entry.win_rate.total_cmp(&a.entry.win_rate),
-                        SortField::PickRate => b.entry.pick_rate.total_cmp(&a.entry.pick_rate),
-                        SortField::BanRate => b.entry.ban_rate.total_cmp(&a.entry.ban_rate),
-                        SortField::Matches => b.entry.matches.cmp(&a.entry.matches),
-                    };
-                    let directed = match dir {
-                        SortDir::Desc => cmp,
-                        SortDir::Asc => cmp.reverse(),
-                    };
-                    directed.then_with(|| a.pos.cmp(&b.pos))
-                });
-            }
+        if !self.is_board()
+            && let Some(field) = self.sort_field
+        {
+            let dir = self.sort_dir;
+            filtered.sort_by(|a, b| {
+                let cmp = match field {
+                    SortField::WinRate => b.entry.win_rate.total_cmp(&a.entry.win_rate),
+                    SortField::PickRate => b.entry.pick_rate.total_cmp(&a.entry.pick_rate),
+                    SortField::BanRate => b.entry.ban_rate.total_cmp(&a.entry.ban_rate),
+                    SortField::Matches => b.entry.matches.cmp(&a.entry.matches),
+                };
+                let directed = match dir {
+                    SortDir::Desc => cmp,
+                    SortDir::Asc => cmp.reverse(),
+                };
+                directed.then_with(|| a.pos.cmp(&b.pos))
+            });
         }
 
         let mut packs: Vec<TierPack> = Vec::new();
         for item in &filtered {
-            if let Some(last) = packs.last_mut() {
-                if last.tier == item.entry.tier {
-                    last.entries.push(item.clone());
-                    continue;
-                }
+            if let Some(last) = packs.last_mut()
+                && last.tier == item.entry.tier
+            {
+                last.entries.push(item.clone());
+                continue;
             }
             packs.push(TierPack {
                 tier: item.entry.tier,

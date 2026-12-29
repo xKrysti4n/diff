@@ -8,7 +8,7 @@
 //! 4. Runs built-in Windows 10/11 `Windows.Media.Ocr` (0 MB extra binary bloat) on the 3 strips,
 //!    filters out Stat Shards, and fuzzy-matches against the champion's known augment catalog.
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::Duration;
 
@@ -31,9 +31,35 @@ pub struct VisionContext {
     pub mock_mode: bool,
     pub game_bounds: Option<WindowBounds>,
     pub candidates: Vec<AugmentCandidate>,
+    pub shutdown: bool,
 }
 
-pub type SharedVisionContext = Arc<Mutex<VisionContext>>;
+impl VisionContext {
+    pub fn should_scan(&self) -> bool {
+        !self.shutdown
+            && !self.mock_mode
+            && self.phase == AppPhase::InGame
+            && matches!(self.mode, Some(GameMode::AramMayhem | GameMode::Arena))
+            && self.game_bounds.map(|b| b.foreground).unwrap_or(false)
+            && !self.candidates.is_empty()
+    }
+}
+
+pub struct SharedVisionState {
+    pub ctx: Mutex<VisionContext>,
+    pub wakeup: Condvar,
+}
+
+impl SharedVisionState {
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self {
+            ctx: Mutex::new(VisionContext::default()),
+            wakeup: Condvar::new(),
+        })
+    }
+}
+
+pub type SharedVisionContext = Arc<SharedVisionState>;
 
 /// Geometry of the 3 ARAM Mayhem augment cards, anchored symmetrically from screen center
 /// and scaled proportionally by window height `H` (works across 16:9, 16:10, and 21:9).
@@ -132,9 +158,7 @@ fn levenshtein(a: &str, b: &str) -> usize {
         curr[0] = i + 1;
         for (j, &cb) in b_chars.iter().enumerate() {
             let cost = usize::from(ca != cb);
-            curr[j + 1] = (prev[j + 1] + 1)
-                .min(curr[j] + 1)
-                .min(prev[j] + cost);
+            curr[j + 1] = (prev[j + 1] + 1).min(curr[j] + 1).min(prev[j] + cost);
         }
         std::mem::swap(&mut prev, &mut curr);
     }
@@ -198,73 +222,134 @@ mod imp {
     use windows::Media::Ocr::OcrEngine;
     use windows::Storage::Streams::DataWriter;
     use windows::Win32::Graphics::Gdi::{
-        BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC,
-        GetDIBits, ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS,
-        SRCCOPY,
+        BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC,
+        DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, GetDIBits, HBITMAP, HDC, ReleaseDC, SRCCOPY,
+        SelectObject,
     };
 
-    /// Captures a small screen rectangle as packed BGRA8 bytes via GDI BitBlt.
-    fn capture_bgra(x: i32, y: i32, w: i32, h: i32) -> Option<Vec<u8>> {
-        if w <= 0 || h <= 0 {
-            return None;
+    /// Reusable GDI capture scratchpad that avoids creating/destroying `HDC`/`HBITMAP`
+    /// and allocating `Vec<u8>` on every scan tick.
+    struct CaptureScratch {
+        mem_dc: Option<HDC>,
+        bmp: Option<HBITMAP>,
+        bmp_w: i32,
+        bmp_h: i32,
+        buffers: Vec<Vec<u8>>,
+    }
+
+    impl CaptureScratch {
+        fn new() -> Self {
+            Self {
+                mem_dc: None,
+                bmp: None,
+                bmp_w: 0,
+                bmp_h: 0,
+                buffers: Vec::new(),
+            }
         }
-        unsafe {
-            let screen_dc = GetDC(None);
-            if screen_dc.is_invalid() {
-                return None;
-            }
-            let mem_dc = CreateCompatibleDC(Some(screen_dc));
-            if mem_dc.is_invalid() {
-                let _ = ReleaseDC(None, screen_dc);
-                return None;
-            }
-            let bmp = CreateCompatibleBitmap(screen_dc, w, h);
-            if bmp.is_invalid() {
-                let _ = DeleteDC(mem_dc);
-                let _ = ReleaseDC(None, screen_dc);
-                return None;
-            }
-            let old = SelectObject(mem_dc, bmp.into());
-            let ok = BitBlt(mem_dc, 0, 0, w, h, Some(screen_dc), x, y, SRCCOPY).is_ok();
 
-            let mut buf = vec![0u8; (w * h * 4) as usize];
-            let mut bi = BITMAPINFO {
-                bmiHeader: BITMAPINFOHEADER {
-                    biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-                    biWidth: w,
-                    biHeight: -h, // top-down DIB
-                    biPlanes: 1,
-                    biBitCount: 32,
-                    biCompression: BI_RGB.0,
+        fn release_gdi(&mut self) {
+            unsafe {
+                if let Some(bmp) = self.bmp.take() {
+                    let _ = DeleteObject(bmp.into());
+                }
+                if let Some(dc) = self.mem_dc.take() {
+                    let _ = DeleteDC(dc);
+                }
+            }
+            self.bmp_w = 0;
+            self.bmp_h = 0;
+            self.buffers.clear();
+            self.buffers.shrink_to_fit();
+        }
+
+        fn capture_strip(&mut self, slot: usize, x: i32, y: i32, w: i32, h: i32) -> Option<&[u8]> {
+            if w <= 0 || h <= 0 {
+                return None;
+            }
+            if self.buffers.len() <= slot {
+                self.buffers.resize_with(slot + 1, Vec::new);
+            }
+            let needed = (w * h * 4) as usize;
+            let buf = &mut self.buffers[slot];
+            if buf.len() != needed {
+                buf.resize(needed, 0);
+            }
+
+            unsafe {
+                let screen_dc = GetDC(None);
+                if screen_dc.is_invalid() {
+                    return None;
+                }
+                let mem_dc = match self.mem_dc {
+                    Some(dc) => dc,
+                    None => {
+                        let dc = CreateCompatibleDC(Some(screen_dc));
+                        if dc.is_invalid() {
+                            let _ = ReleaseDC(None, screen_dc);
+                            return None;
+                        }
+                        self.mem_dc = Some(dc);
+                        dc
+                    }
+                };
+                if self.bmp.is_none() || self.bmp_w < w || self.bmp_h < h {
+                    if let Some(old_bmp) = self.bmp.take() {
+                        let _ = DeleteObject(old_bmp.into());
+                    }
+                    let new_w = self.bmp_w.max(w);
+                    let new_h = self.bmp_h.max(h);
+                    let bmp = CreateCompatibleBitmap(screen_dc, new_w, new_h);
+                    if bmp.is_invalid() {
+                        let _ = ReleaseDC(None, screen_dc);
+                        return None;
+                    }
+                    self.bmp = Some(bmp);
+                    self.bmp_w = new_w;
+                    self.bmp_h = new_h;
+                }
+                let bmp = self.bmp.unwrap();
+                let old = SelectObject(mem_dc, bmp.into());
+                let ok = BitBlt(mem_dc, 0, 0, w, h, Some(screen_dc), x, y, SRCCOPY).is_ok();
+
+                let mut bi = BITMAPINFO {
+                    bmiHeader: BITMAPINFOHEADER {
+                        biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                        biWidth: w,
+                        biHeight: -h, // top-down DIB
+                        biPlanes: 1,
+                        biBitCount: 32,
+                        biCompression: BI_RGB.0,
+                        ..Default::default()
+                    },
                     ..Default::default()
-                },
-                ..Default::default()
-            };
+                };
 
-            let copied = if ok {
-                GetDIBits(
-                    mem_dc,
-                    bmp,
-                    0,
-                    h as u32,
-                    Some(buf.as_mut_ptr() as *mut _),
-                    &mut bi,
-                    DIB_RGB_COLORS,
-                ) > 0
-            } else {
-                false
-            };
+                let copied = if ok {
+                    GetDIBits(
+                        mem_dc,
+                        bmp,
+                        0,
+                        h as u32,
+                        Some(buf.as_mut_ptr() as *mut _),
+                        &mut bi,
+                        DIB_RGB_COLORS,
+                    ) > 0
+                } else {
+                    false
+                };
 
-            SelectObject(mem_dc, old);
-            let _ = DeleteObject(bmp.into());
-            let _ = DeleteDC(mem_dc);
-            let _ = ReleaseDC(None, screen_dc);
+                SelectObject(mem_dc, old);
+                let _ = ReleaseDC(None, screen_dc);
 
-            if copied {
-                Some(buf)
-            } else {
-                None
+                if copied { Some(buf.as_slice()) } else { None }
             }
+        }
+    }
+
+    impl Drop for CaptureScratch {
+        fn drop(&mut self) {
+            self.release_gdi();
         }
     }
 
@@ -300,13 +385,8 @@ mod imp {
         let writer = DataWriter::new().ok()?;
         writer.WriteBytes(bgra).ok()?;
         let ibuf = writer.DetachBuffer().ok()?;
-        let bmp = SoftwareBitmap::CreateCopyFromBuffer(
-            &ibuf,
-            BitmapPixelFormat::Bgra8,
-            w,
-            h,
-        )
-        .ok()?;
+        let bmp =
+            SoftwareBitmap::CreateCopyFromBuffer(&ibuf, BitmapPixelFormat::Bgra8, w, h).ok()?;
         let op = engine.RecognizeAsync(&bmp).ok()?;
         let res = op.join().ok()?;
         let text = res.Text().ok()?.to_string_lossy();
@@ -318,63 +398,76 @@ mod imp {
         }
     }
 
-    pub fn spawn_augment_scanner(ctx: SharedVisionContext, proxy: EventLoopProxy<OverlayEvent>) {
+    pub fn spawn_augment_scanner(state: SharedVisionContext, proxy: EventLoopProxy<OverlayEvent>) {
         thread::spawn(move || {
-            let engine = match OcrEngine::TryCreateFromUserProfileLanguages() {
-                Ok(e) => {
-                    info!("Live Augment Vision Scanner active (GDI BitBlt + Windows.Media.Ocr)");
-                    e
-                }
-                Err(err) => {
-                    debug!(error = ?err, "Windows.Media.Ocr unavailable; live scanner disabled");
-                    return;
-                }
-            };
-
+            // Lazily initialized only when an ARAM Mayhem / Arena match is actually active so
+            // Windows.Media.Ocr DLLs & language models are never loaded while idle.
+            let mut engine: Option<OcrEngine> = None;
+            let mut ocr_unavailable = false;
+            let mut scratch = CaptureScratch::new();
             let mut last_fps: Option<[[u8; 64]; 7]> = None;
             let mut active_slots: Vec<Option<AugmentId>> = Vec::new();
             let mut preferred_layout: usize = 3;
             let mut misses: u8 = 0;
 
             loop {
-                let (should_scan, game_bounds, candidates) = {
-                    let guard = ctx.lock().unwrap();
-                    let ok = !guard.mock_mode
-                        && guard.phase == AppPhase::InGame
-                        && matches!(guard.mode, Some(GameMode::AramMayhem | GameMode::Arena))
-                        && guard.game_bounds.map(|b| b.foreground).unwrap_or(false)
-                        && !guard.candidates.is_empty();
-                    (ok, guard.game_bounds, if ok { guard.candidates.clone() } else { Vec::new() })
+                let (game_bounds, candidates) = {
+                    let mut guard = state.ctx.lock().unwrap_or_else(|e| e.into_inner());
+                    while !guard.should_scan() {
+                        if guard.shutdown {
+                            return;
+                        }
+                        if active_slots.iter().any(|s| s.is_some()) {
+                            active_slots.clear();
+                            let _ = proxy.send_event(OverlayEvent::LiveAugmentsCleared {
+                                picked_slot: None,
+                            });
+                        }
+                        last_fps = None;
+                        misses = 0;
+                        // Release GDI scratch buffers when leaving an active match/foreground.
+                        scratch.release_gdi();
+                        guard = state.wakeup.wait(guard).unwrap_or_else(|e| e.into_inner());
+                    }
+                    if ocr_unavailable {
+                        guard = state.wakeup.wait(guard).unwrap_or_else(|e| e.into_inner());
+                        continue;
+                    }
+                    (guard.game_bounds, guard.candidates.clone())
                 };
 
-                if !should_scan {
-                    if active_slots.iter().any(|s| s.is_some()) {
-                        active_slots.clear();
-                        let _ = proxy.send_event(OverlayEvent::LiveAugmentsCleared {
-                            picked_slot: None,
-                        });
+                if engine.is_none() {
+                    match OcrEngine::TryCreateFromUserProfileLanguages() {
+                        Ok(e) => {
+                            info!(
+                                "Live Augment Vision Scanner initialized lazily (GDI BitBlt + Windows.Media.Ocr)"
+                            );
+                            engine = Some(e);
+                        }
+                        Err(err) => {
+                            debug!(error = ?err, "Windows.Media.Ocr unavailable; live scanner disabled");
+                            ocr_unavailable = true;
+                            continue;
+                        }
                     }
-                    last_fps = None;
-                    misses = 0;
-                    thread::sleep(Duration::from_millis(450));
-                    continue;
                 }
+                let ocr_engine = engine.as_ref().unwrap();
 
-                let win = game_bounds.unwrap();
+                let Some(win) = game_bounds else {
+                    continue;
+                };
                 let rects_3 = title_strip_rects(win, 3);
                 let rects_4 = title_strip_rects(win, 4);
-                let mut all_rects = Vec::with_capacity(7);
-                all_rects.extend_from_slice(&rects_3);
-                all_rects.extend_from_slice(&rects_4);
+                let mut all_rects = [(0i32, 0i32, 0i32, 0i32); 7];
+                for (i, &r) in rects_3.iter().chain(rects_4.iter()).enumerate() {
+                    all_rects[i] = r;
+                }
 
-                let mut captures: Vec<(Vec<u8>, i32, i32)> = Vec::with_capacity(7);
                 let mut fps = [[0u8; 64]; 7];
                 let mut capture_ok = true;
-
                 for (i, &(x, y, w, h)) in all_rects.iter().enumerate() {
-                    if let Some(bgra) = capture_bgra(x, y, w, h) {
-                        fps[i] = strip_fingerprint(&bgra, w, h);
-                        captures.push((bgra, w, h));
+                    if let Some(bgra) = scratch.capture_strip(i, x, y, w, h) {
+                        fps[i] = strip_fingerprint(bgra, w, h);
                     } else {
                         capture_ok = false;
                         break;
@@ -398,32 +491,30 @@ mod imp {
                 }
                 last_fps = Some(fps);
 
-                let scan_layout = |count: usize| -> (Vec<Option<AugmentId>>, usize) {
-                    let slice = if count == 3 {
-                        &captures[0..3]
-                    } else {
-                        &captures[3..7]
-                    };
-                    let mut detected = vec![None; count];
-                    let mut matched = 0usize;
-                    for (i, (bgra, w, h)) in slice.iter().enumerate() {
-                        if let Some(txt) = ocr_strip(&engine, bgra, *w, *h) {
-                            if let Some(id) = match_augment_text(&txt, &candidates) {
-                                detected[i] = Some(id);
+                let scan_layout =
+                    |count: usize, scratch: &CaptureScratch| -> (Vec<Option<AugmentId>>, usize) {
+                        let range = if count == 3 { 0..3 } else { 3..7 };
+                        let mut detected = vec![None; count];
+                        let mut matched = 0usize;
+                        for (out_idx, slot_idx) in range.enumerate() {
+                            let (_, _, w, h) = all_rects[slot_idx];
+                            let bgra = &scratch.buffers[slot_idx];
+                            if let Some(txt) = ocr_strip(ocr_engine, bgra, w, h)
+                                && let Some(id) = match_augment_text(&txt, &candidates)
+                            {
+                                detected[out_idx] = Some(id);
                                 matched += 1;
                             }
                         }
-                    }
-                    (detected, matched)
-                };
+                        (detected, matched)
+                    };
 
                 let alt_layout = if preferred_layout == 4 { 3 } else { 4 };
-                let (first_slots, first_matched) = scan_layout(preferred_layout);
+                let (first_slots, first_matched) = scan_layout(preferred_layout, &scratch);
                 let (best_slots, best_matched) = if first_matched >= preferred_layout {
-                    // Full match on preferred layout — no need to OCR the alternate layout
                     (first_slots, first_matched)
                 } else {
-                    let (alt_slots, alt_matched) = scan_layout(alt_layout);
+                    let (alt_slots, alt_matched) = scan_layout(alt_layout, &scratch);
                     if alt_matched > first_matched {
                         preferred_layout = alt_layout;
                         (alt_slots, alt_matched)
@@ -538,9 +629,18 @@ mod tests {
             },
         ];
 
-        assert_eq!(match_augment_text("Magic Missile", &candidates), Some(AugmentId(101)));
-        assert_eq!(match_augment_text("Maglc Missi1e", &candidates), Some(AugmentId(101)));
-        assert_eq!(match_augment_text("Shrink Ray", &candidates), Some(AugmentId(102)));
+        assert_eq!(
+            match_augment_text("Magic Missile", &candidates),
+            Some(AugmentId(101))
+        );
+        assert_eq!(
+            match_augment_text("Maglc Missi1e", &candidates),
+            Some(AugmentId(101))
+        );
+        assert_eq!(
+            match_augment_text("Shrink Ray", &candidates),
+            Some(AugmentId(102))
+        );
         assert_eq!(match_augment_text("Ability Haste Shard", &candidates), None);
 
         let pl_candidates = vec![
@@ -557,8 +657,55 @@ mod tests {
                 norm_name: normalize_name("Upadek Icathii"),
             },
         ];
-        assert_eq!(match_augment_text("Magiczny Czar", &pl_candidates), Some(AugmentId(201)));
-        assert_eq!(match_augment_text("Zlupienie", &pl_candidates), Some(AugmentId(202)));
-        assert_eq!(match_augment_text("Upadek lcathii", &pl_candidates), Some(AugmentId(203)));
+        assert_eq!(
+            match_augment_text("Magiczny Czar", &pl_candidates),
+            Some(AugmentId(201))
+        );
+        assert_eq!(
+            match_augment_text("Zlupienie", &pl_candidates),
+            Some(AugmentId(202))
+        );
+        assert_eq!(
+            match_augment_text("Upadek lcathii", &pl_candidates),
+            Some(AugmentId(203))
+        );
+    }
+
+    #[test]
+    fn vision_context_scans_only_when_in_game_mayhem_or_arena_and_foreground() {
+        let mut ctx = VisionContext::default();
+        assert!(!ctx.should_scan());
+
+        ctx.phase = AppPhase::InGame;
+        ctx.mode = Some(GameMode::AramMayhem);
+        ctx.game_bounds = Some(WindowBounds {
+            left: 0.0,
+            top: 0.0,
+            width: 1920.0,
+            height: 1080.0,
+            foreground: true,
+        });
+        ctx.candidates.push(AugmentCandidate {
+            id: AugmentId(1),
+            norm_name: "jeweledgauntlet".into(),
+        });
+        assert!(ctx.should_scan());
+
+        // Background window, mock mode, RankedSolo, or shutdown must suppress scanning.
+        ctx.game_bounds.as_mut().unwrap().foreground = false;
+        assert!(!ctx.should_scan());
+        ctx.game_bounds.as_mut().unwrap().foreground = true;
+
+        ctx.mock_mode = true;
+        assert!(!ctx.should_scan());
+        ctx.mock_mode = false;
+
+        ctx.mode = Some(GameMode::RankedSolo);
+        assert!(!ctx.should_scan());
+        ctx.mode = Some(GameMode::Arena);
+        assert!(ctx.should_scan());
+
+        ctx.shutdown = true;
+        assert!(!ctx.should_scan());
     }
 }

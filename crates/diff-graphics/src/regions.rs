@@ -126,7 +126,11 @@ const fn hex_ramp(hexes: [u32; 13]) -> [[u8; 3]; 13] {
     let mut i = 0;
     while i < 13 {
         let h = hexes[i];
-        out[i] = [((h >> 16) & 0xff) as u8, ((h >> 8) & 0xff) as u8, (h & 0xff) as u8];
+        out[i] = [
+            ((h >> 16) & 0xff) as u8,
+            ((h >> 8) & 0xff) as u8,
+            (h & 0xff) as u8,
+        ];
         i += 1;
     }
     out
@@ -242,7 +246,14 @@ pub fn dither_hero_splash_bgra(
     let pal = region.ramp();
 
     let (sw, sh) = source.dimensions();
-    let iw = ((w as f32) * 1.14).max((h as f32) * if champion_key == Some("Aatrox") { 4.1 } else { 3.72 });
+    let iw = ((w as f32) * 1.14).max(
+        (h as f32)
+            * if champion_key == Some("Aatrox") {
+                4.1
+            } else {
+                3.72
+            },
+    );
     let ih = iw * (sh as f32) / (sw.max(1) as f32);
     let fx = (w as f32) * 0.665;
     let fy = (h as f32) * 0.405;
@@ -262,16 +273,13 @@ pub fn dither_hero_splash_bgra(
         for x in 0..w {
             let sx = x as i32 - ox_i;
             let sy = y as i32 - oy_i;
-            let [sr, sg, sb] = if sx >= 0
-                && sy >= 0
-                && (sx as u32) < scaled_w
-                && (sy as u32) < scaled_h
-            {
-                let p = scaled.get_pixel(sx as u32, sy as u32).0;
-                [p[0] as f32, p[1] as f32, p[2] as f32]
-            } else {
-                [9.0, 9.0, 11.0]
-            };
+            let [sr, sg, sb] =
+                if sx >= 0 && sy >= 0 && (sx as u32) < scaled_w && (sy as u32) < scaled_h {
+                    let p = scaled.get_pixel(sx as u32, sy as u32).0;
+                    [p[0] as f32, p[1] as f32, p[2] as f32]
+                } else {
+                    [9.0, 9.0, 11.0]
+                };
 
             let d = (BAYER[((y % 4) * 4 + (x % 4)) as usize] as f32 + 0.5) / 16.0;
             let mut l = (sr * 0.32 + sg * 0.50 + sb * 0.18) / 255.0;
@@ -292,7 +300,9 @@ pub fn dither_hero_splash_bgra(
             let mix_ch = |src: f32, pal_v: u8| -> u8 {
                 let q = (((src * 1.09 + (d - 0.5) * 23.0) / 17.0).round() * 17.0).clamp(0.0, 255.0);
                 let t = 0.53 * edge;
-                (pal_v as f32 + (q - pal_v as f32) * t).clamp(0.0, 255.0).round() as u8
+                (pal_v as f32 + (q - pal_v as f32) * t)
+                    .clamp(0.0, 255.0)
+                    .round() as u8
             };
 
             let r = mix_ch(sr, pc[0]);
@@ -348,9 +358,13 @@ pub fn render_region_valley_bgra(region: RuneterraRegion, east: bool) -> RgbaIma
 
     // Sky gradient + atmospheric celestial glow tuned per region
     let (orb_x, orb_y, orb_r) = match region {
-        RuneterraRegion::Shurima | RuneterraRegion::Demacia => (if east { 96 } else { 72 }, 132, 22),
+        RuneterraRegion::Shurima | RuneterraRegion::Demacia => {
+            (if east { 96 } else { 72 }, 132, 22)
+        }
         RuneterraRegion::Targon | RuneterraRegion::TheVoid => (if east { 88 } else { 80 }, 118, 28),
-        RuneterraRegion::Freljord | RuneterraRegion::ShadowIsles => (if east { 104 } else { 64 }, 144, 18),
+        RuneterraRegion::Freljord | RuneterraRegion::ShadowIsles => {
+            (if east { 104 } else { 64 }, 144, 18)
+        }
         _ => (if east { 92 } else { 76 }, 148, 16),
     };
 
@@ -369,7 +383,11 @@ pub fn render_region_valley_bgra(region: RuneterraRegion, east: bool) -> RgbaIma
         for dx in -orb_r..=orb_r {
             let dist = ((dx * dx + dy * dy) as f64).sqrt();
             if dist < orb_r as f64 {
-                let v = if dist > orb_r as f64 * 0.85 { 9.8 } else { 11.8 - (dy as f64 * 0.06) };
+                let v = if dist > orb_r as f64 * 0.85 {
+                    9.8
+                } else {
+                    11.8 - (dy as f64 * 0.06)
+                };
                 set(&mut field, orb_x + dx, orb_y + dy, v);
             }
         }

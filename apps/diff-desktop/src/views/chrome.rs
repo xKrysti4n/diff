@@ -4,8 +4,8 @@
 use diff_types::AppPhase;
 use diff_ui::{
     ACCENT_EMERALD, ACCENT_GOLD, ACCENT_RED, DANGER_CLOSE, FONT_DISPLAY, FONT_MONO, FONT_SANS,
-    SURFACE_1, SURFACE_2, TEXT_LOW, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY, border_line,
-    c, c_alpha, game_icon, led_dot, white_a,
+    SURFACE_1, SURFACE_2, TEXT_LOW, TEXT_PRIMARY, TEXT_SECONDARY, border_line, c, c_alpha,
+    game_icon, led_dot, white_a,
 };
 use gpui::prelude::*;
 use gpui::{
@@ -28,7 +28,13 @@ impl DiffDesktopShell {
         let pad = (vp_w * 0.02).clamp(16.0, 26.0);
 
         let nav_tabs = [
-            (AppTab::TierList, "Tier List", "diff/icon-chart.svg", false, ""),
+            (
+                AppTab::TierList,
+                "Tier List",
+                "diff/icon-chart.svg",
+                false,
+                "",
+            ),
             (AppTab::Champion, "Builds", "diff/icon-anvil.svg", false, ""),
             (
                 AppTab::Draft,
@@ -162,16 +168,11 @@ impl DiffDesktopShell {
                                 .on_click(_cx.listener(move |this, _, _, cx| {
                                     this.navigate(tab, None, None, cx);
                                 }))
-                                .child(
-                                    svg()
-                                        .path(icon_path)
-                                        .size(px(16.0))
-                                        .text_color(if active {
-                                            c(accent)
-                                        } else {
-                                            c(TEXT_SECONDARY)
-                                        }),
-                                )
+                                .child(svg().path(icon_path).size(px(16.0)).text_color(if active {
+                                    c(accent)
+                                } else {
+                                    c(TEXT_SECONDARY)
+                                }))
                                 .child(div().child(label))
                                 .when(has_led, |el| el.child(led_dot(led_state, true)))
                                 .when(active, |el| {
@@ -473,7 +474,11 @@ impl DiffDesktopShell {
                         }),
                 )
                 .when_some(draft.win_probability, |el, wp| {
-                    let wp_col = if wp >= 50.0 { c(ACCENT_EMERALD) } else { c(ACCENT_RED) };
+                    let wp_col = if wp >= 50.0 {
+                        c(ACCENT_EMERALD)
+                    } else {
+                        c(ACCENT_RED)
+                    };
                     el.child(
                         div()
                             .font_family(FONT_MONO)
@@ -540,10 +545,7 @@ impl DiffDesktopShell {
                 })
                 .child(div().flex_1())
                 .when_some(local_champ, |el, cid| {
-                    let label = format!(
-                        "{} Build",
-                        self.catalog.champion_name(cid)
-                    );
+                    let label = format!("{} Build", self.catalog.champion_name(cid));
                     let dmode = draft.mode;
                     el.child(
                         div()
@@ -683,7 +685,10 @@ impl DiffDesktopShell {
                         ),
                 )
                 .when(
-                    matches!(lmode, diff_types::GameMode::AramMayhem | diff_types::GameMode::Arena),
+                    matches!(
+                        lmode,
+                        diff_types::GameMode::AramMayhem | diff_types::GameMode::Arena
+                    ),
                     |el| {
                         el.child(
                             div()
@@ -765,16 +770,11 @@ impl DiffDesktopShell {
                     el.text_color(c(TEXT_SECONDARY))
                         .hover(|s| s.bg(white_a(0.06)).text_color(c(0xffffff)))
                 })
-                .child(
-                    svg()
-                        .path(icon)
-                        .size(px(14.0))
-                        .text_color(if active {
-                            c(ACCENT_GOLD)
-                        } else {
-                            c(TEXT_SECONDARY)
-                        }),
-                )
+                .child(svg().path(icon).size(px(14.0)).text_color(if active {
+                    c(ACCENT_GOLD)
+                } else {
+                    c(TEXT_SECONDARY)
+                }))
                 .child(label)
         };
 

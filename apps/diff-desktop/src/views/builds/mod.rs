@@ -1,4 +1,4 @@
-//! Champion "Builds" view — 1:1 port of `ChampionView.tsx` + `champion.css`
+//! Champion "Builds" view â€” 1:1 port of `ChampionView.tsx` + `champion.css`
 //! (`.bv-stage` / `.bv-app` / `.bv-center`: dithered hero header, 3-tab build deck,
 //! interactive rune trees + shards, item path, 18-level skill order, items / matchups /
 //! augments tabs, mode & lane-duel dialogs and 13-region widescreen scenery).
@@ -7,8 +7,6 @@ mod augments;
 mod items;
 mod matchups;
 mod overview;
-
-use std::collections::HashSet;
 
 use diff_graphics::{ImageLookup, accent_dither_overlay_image, masthead_dither_grain_image};
 use diff_types::{ChampionBuild, GameMode, ItemId, MatchupEntry, RuneId, RuneInfo, SkillKey};
@@ -32,290 +30,13 @@ use crate::models::{
 };
 use crate::shell::DiffDesktopShell;
 
-const CDRAGON_STYLES: &str = "https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/perk-images/styles";
+mod model;
 
-fn style_meta(style_id: u32) -> (&'static str, u32, &'static str) {
-    match style_id {
-        8000 => ("Precision", 0xe6b968, "7201_precision.png"),
-        8100 => ("Domination", 0xfa727a, "7200_domination.png"),
-        8200 => ("Sorcery", 0x9c9bff, "7202_sorcery.png"),
-        8300 => ("Inspiration", 0x67c6ed, "7203_whimsy.png"),
-        8400 => ("Resolve", 0x72d999, "7204_resolve.png"),
-        _ => ("Runes", 0xa1a1aa, "7201_precision.png"),
-    }
-}
-
-fn style_icon_url(style_id: u32) -> String {
-    format!("{CDRAGON_STYLES}/{}", style_meta(style_id).2)
-}
-
-fn fmt_compact_games_count(games: u32) -> String {
-    if games == 0 {
-        "—".into()
-    } else if games >= 100_000 {
-        format!("{:.0}k", games as f32 / 1000.0)
-    } else if games >= 1_000 {
-        format!("{:.1}k", games as f32 / 1000.0)
-    } else {
-        games.to_string()
-    }
-}
-
-#[derive(Clone)]
-struct BuildChoice {
-    id: &'static str,
-    label: &'static str,
-    icon: &'static str,
-    win_rate: f32,
-    games: u32,
-    items: Vec<ItemId>,
-}
-
-fn build_choices(build: &ChampionBuild) -> Vec<BuildChoice> {
-    let sets = &build.analytics.core_sets;
-    let fallback_items: Vec<ItemId> = build.items.core.iter().take(3).copied().collect();
-    let base_wr = build.win_rate;
-    let base_games = build.analytics.total_games;
-    if sets.is_empty() {
-        return vec![BuildChoice {
-            id: "rec",
-            label: "Recommended",
-            icon: "diff/icon-sparkles.svg",
-            win_rate: base_wr,
-            games: base_games,
-            items: fallback_items,
-        }];
-    }
-
-    let mut best_sorted: Vec<&diff_types::ItemSetStat> = sets.iter().collect();
-    best_sorted.sort_by(|a, b| {
-        let sa = a.win_rate + (a.games.max(10) as f32).log10() * 1.4;
-        let sb = b.win_rate + (b.games.max(10) as f32).log10() * 1.4;
-        sb.total_cmp(&sa)
-    });
-    let min_games = (15.0f32).max(sets[0].games as f32 * 0.05);
-    let mut wr_sorted: Vec<&diff_types::ItemSetStat> = sets.iter().collect();
-    wr_sorted.sort_by(|a, b| {
-        let qa = a.games as f32 >= min_games;
-        let qb = b.games as f32 >= min_games;
-        qb.cmp(&qa).then_with(|| b.win_rate.total_cmp(&a.win_rate))
-    });
-    let mut common_sorted: Vec<&diff_types::ItemSetStat> = sets.iter().collect();
-    common_sorted.sort_by(|a, b| b.games.cmp(&a.games));
-
-    fn pick_unique<'a>(
-        candidates: &[&'a diff_types::ItemSetStat],
-        used: &mut HashSet<String>,
-    ) -> Option<&'a diff_types::ItemSetStat> {
-        for s in candidates {
-            let sig: String = s
-                .items
-                .iter()
-                .take(3)
-                .map(|x| x.item_id.0.to_string())
-                .collect::<Vec<_>>()
-                .join("-");
-            if !used.contains(&sig) && !s.items.is_empty() {
-                used.insert(sig);
-                return Some(*s);
-            }
-        }
-        candidates.first().copied()
-    }
-
-    let mut used = HashSet::new();
-    let rec = pick_unique(&best_sorted, &mut used);
-    let high_wr = pick_unique(&wr_sorted, &mut used);
-    let common = pick_unique(&common_sorted, &mut used);
-
-    let mut out = Vec::new();
-    if let Some(rec) = rec {
-        out.push(BuildChoice {
-            id: "rec",
-            label: "Recommended",
-            icon: "diff/icon-sparkles.svg",
-            win_rate: rec.win_rate,
-            games: rec.games,
-            items: rec.items.iter().map(|x| x.item_id).take(5).collect(),
-        });
-    }
-    if let Some(hw) = high_wr {
-        if !rec.is_some_and(|r| std::ptr::eq(r, hw)) {
-            out.push(BuildChoice {
-                id: "wr",
-                label: "Highest WR",
-                icon: "diff/icon-trending-up.svg",
-                win_rate: hw.win_rate,
-                games: hw.games,
-                items: hw.items.iter().map(|x| x.item_id).take(5).collect(),
-            });
-        }
-    }
-    if let Some(cm) = common {
-        if !rec.is_some_and(|r| std::ptr::eq(r, cm))
-            && !high_wr.is_some_and(|h| std::ptr::eq(h, cm))
-        {
-            out.push(BuildChoice {
-                id: "common",
-                label: "Most played",
-                icon: "diff/icon-flame.svg",
-                win_rate: cm.win_rate,
-                games: cm.games,
-                items: cm.items.iter().map(|x| x.item_id).take(5).collect(),
-            });
-        }
-    }
-    out
-}
-
-fn is_boot_id(id: ItemId, extra: &HashSet<ItemId>) -> bool {
-    matches!(
-        id.0,
-        1001 | 2422
-            | 3006
-            | 3009
-            | 3010
-            | 3013
-            | 3020
-            | 3047
-            | 3111
-            | 3117
-            | 3158
-            | 3170
-            | 3171
-            | 3172
-            | 3173
-            | 3174
-            | 3175
-            | 3176
-    ) || extra.contains(&id)
-}
-
-struct ItemRoute {
-    starter: Vec<ItemId>,
-    stops: Vec<(ItemId, &'static str)>,
-    situational: Vec<ItemId>,
-}
-
-fn item_route(build: &ChampionBuild, active_choice: Option<&BuildChoice>) -> ItemRoute {
-    let mut boot_ids: HashSet<ItemId> = HashSet::new();
-    for id in build
-        .items
-        .boots
-        .iter()
-        .copied()
-        .chain(build.analytics.boots.iter().filter_map(|b| b.item_id))
-    {
-        boot_ids.insert(id);
-    }
-
-    let starter: Vec<ItemId> = build
-        .analytics
-        .starting_sets
-        .first()
-        .map(|s| s.items.iter().map(|x| x.item_id).collect())
-        .unwrap_or_else(|| build.items.starter.clone());
-
-    let raw_core: Vec<ItemId> = match active_choice {
-        Some(ch) if !ch.items.is_empty() => ch.items.clone(),
-        _ => build.items.core.clone(),
-    };
-
-    let boot_in_core = raw_core
-        .iter()
-        .copied()
-        .find(|&id| is_boot_id(id, &boot_ids));
-    let boot_id = boot_in_core
-        .or_else(|| build.analytics.boots.iter().find_map(|b| b.item_id))
-        .or_else(|| build.items.boots.first().copied());
-
-    let non_boot_core: Vec<ItemId> = raw_core
-        .iter()
-        .copied()
-        .filter(|&id| !is_boot_id(id, &boot_ids))
-        .collect();
-
-    let mut used: HashSet<ItemId> = HashSet::new();
-    if let Some(b) = boot_id {
-        used.insert(b);
-    }
-    let mut legendaries: Vec<ItemId> = Vec::new();
-    let mut push_unique =
-        |id: ItemId, used: &mut HashSet<ItemId>, legendaries: &mut Vec<ItemId>| {
-            if used.contains(&id) || is_boot_id(id, &boot_ids) {
-                return;
-            }
-            used.insert(id);
-            legendaries.push(id);
-        };
-    for id in non_boot_core {
-        push_unique(id, &mut used, &mut legendaries);
-    }
-    for &id in &build.items.core {
-        push_unique(id, &mut used, &mut legendaries);
-    }
-    for slot in [
-        &build.analytics.item_1,
-        &build.analytics.item_2,
-        &build.analytics.item_3,
-        &build.analytics.item_4,
-        &build.analytics.item_5,
-    ] {
-        for s in slot {
-            if legendaries.len() >= 5 {
-                break;
-            }
-            if let Some(id) = s.item_id {
-                push_unique(id, &mut used, &mut legendaries);
-            }
-        }
-    }
-    for &id in &build.items.situational {
-        if legendaries.len() >= 5 {
-            break;
-        }
-        push_unique(id, &mut used, &mut legendaries);
-    }
-
-    let mut stops: Vec<(ItemId, &'static str)> = Vec::new();
-    if let Some(&id) = legendaries.first() {
-        stops.push((id, "1st"));
-    }
-    if let Some(b) = boot_id {
-        stops.push((b, "Boots"));
-    }
-    let labels = ["2nd", "3rd", "4th", "5th"];
-    for (i, label) in labels.iter().enumerate() {
-        if let Some(&id) = legendaries.get(i + 1) {
-            stops.push((id, label));
-        }
-    }
-
-    let situational: Vec<ItemId> = build
-        .items
-        .situational
-        .iter()
-        .copied()
-        .filter(|id| !used.contains(id) && !is_boot_id(*id, &boot_ids))
-        .take(4)
-        .collect();
-
-    ItemRoute {
-        starter,
-        stops,
-        situational,
-    }
-}
-
-fn wr_color(win_rate: f32) -> gpui::Hsla {
-    if win_rate >= 51.5 {
-        c(0x60a5fa)
-    } else if win_rate < 49.5 {
-        c(0xf87171)
-    } else {
-        c(0xe4e4e7)
-    }
-}
+use crate::views::shared::{
+    cdragon_style_icon_url as style_icon_url, fmt_compact_games as fmt_compact_games_count,
+    normalize_ddragon_patch, rune_style_meta as style_meta,
+};
+use model::{BuildChoice, build_choices, item_route};
 
 impl DiffDesktopShell {
     fn bv_item_icon(&self, id: ItemId, size: f32, radius: f32, related: bool) -> AnyElement {
@@ -412,39 +133,6 @@ impl DiffDesktopShell {
             )
             .when_some(right, |el, r| el.child(r))
             .into_any_element()
-    }
-
-    fn bv_small_link(
-        &self,
-        id: &'static str,
-        label: &str,
-        icon: Option<&'static str>,
-        accent: bool,
-    ) -> gpui::Stateful<gpui::Div> {
-        div()
-            .id(id)
-            .flex()
-            .items_center()
-            .gap(px(5.0))
-            .cursor_pointer()
-            .font_family(FONT_SANS)
-            .font_weight(gpui::FontWeight::SEMIBOLD)
-            .text_size(px(11.5))
-            .when(accent, |el| el.text_color(c(SURFACE_0)))
-            .when(!accent, |el| {
-                el.text_color(c(TEXT_SECONDARY))
-                    .hover(|s| s.text_color(c(ACCENT_GOLD)))
-            })
-            .child(label.to_string())
-            .when_some(icon, |el, p| {
-                el.child(svg().path(p).size(px(14.0)).text_color(c(TEXT_SECONDARY)))
-            })
-            .when(accent, |el| {
-                el.bg(c(TEXT_PRIMARY))
-                    .px(px(14.0))
-                    .h(px(36.0))
-                    .rounded(px(8.0))
-            })
     }
 
     pub fn render_champion_screen(&mut self, vp_w: f32, cx: &mut Context<Self>) -> AnyElement {
@@ -571,7 +259,7 @@ impl DiffDesktopShell {
                 );
         }
 
-        // ── Hero header ──
+        // â”€â”€ Hero header â”€â”€
         let hero = {
             let mut hero = div()
                 .relative()
@@ -924,7 +612,7 @@ impl DiffDesktopShell {
                     if total_games > 0 {
                         fmt_int(total_games)
                     } else {
-                        "—".into()
+                        "â€”".into()
                     },
                     "Matches",
                     c(TEXT_PRIMARY),
@@ -934,7 +622,7 @@ impl DiffDesktopShell {
             hero.child(topbar).child(identity_row).child(stats)
         };
 
-        // ── Nav bar ──
+        // â”€â”€ Nav bar â”€â”€
         let has_augments = build.as_ref().is_some_and(|b| !b.augments.is_empty());
         let mut tab_list: Vec<(ChampionTab, &'static str, &'static str)> = vec![
             (ChampionTab::Overview, "Overview", "diff/icon-layers.svg"),
@@ -946,9 +634,9 @@ impl DiffDesktopShell {
         if has_augments {
             tab_list.push((ChampionTab::Augments, "Augments", "diff/icon-sparkles.svg"));
         }
-        let cur_tab = if !is_ranked && self.champ_tab == ChampionTab::Matchups {
-            ChampionTab::Overview
-        } else if !has_augments && self.champ_tab == ChampionTab::Augments {
+        let cur_tab = if (!is_ranked && self.champ_tab == ChampionTab::Matchups)
+            || (!has_augments && self.champ_tab == ChampionTab::Augments)
+        {
             ChampionTab::Overview
         } else {
             self.champ_tab
@@ -1102,7 +790,7 @@ impl DiffDesktopShell {
                         .text_color(c(SURFACE_0)),
                 )
                 .child(if importing {
-                    "Syncing…"
+                    "Syncingâ€¦"
                 } else if synced {
                     "Synced"
                 } else {
@@ -1124,7 +812,7 @@ impl DiffDesktopShell {
             .child(tabs_el)
             .child(actions_el);
 
-        // ── Content area ──
+        // â”€â”€ Content area â”€â”€
         let content: AnyElement = if is_loading {
             div()
                 .py(px(80.0))
@@ -1132,21 +820,22 @@ impl DiffDesktopShell {
                 .justify_center()
                 .text_size(px(12.0))
                 .text_color(c(TEXT_MUTED))
-                .child("Loading build…")
+                .child("Loading buildâ€¦")
                 .into_any_element()
         } else {
             let build_ref = build.as_ref().unwrap();
             match cur_tab {
                 ChampionTab::Overview => self.bv_render_overview(
-                    build_ref,
-                    &choice_list,
-                    selected_choice_idx,
-                    &profile,
-                    accent,
-                    is_ranked,
-                    key.as_deref(),
-                    gap,
-                    right_col_w,
+                    overview::OverviewRenderCtx {
+                        build: build_ref,
+                        choices: &choice_list,
+                        selected_idx: selected_choice_idx,
+                        accent,
+                        is_ranked,
+                        champ_key: key.as_deref(),
+                        gap,
+                        right_col_w,
+                    },
                     cx,
                 ),
                 ChampionTab::Items => self.bv_render_items_tab(
@@ -1191,9 +880,9 @@ impl DiffDesktopShell {
             .pt(px(14.0))
             .pb(px(16.0))
             .child(format!(
-                "{name} · {}{} · Patch {build_patch_footer}",
+                "{name} Â· {}{} Â· Patch {build_patch_footer}",
                 mode_label(mode),
-                if is_ranked { " · Emerald+" } else { "" }
+                if is_ranked { " Â· Emerald+" } else { "" }
             ))
             .child(profile.region.name());
 
@@ -1222,7 +911,7 @@ impl DiffDesktopShell {
 
         root = root.child(center_scroll);
 
-        // ── Mode selector dialog ──
+        // â”€â”€ Mode selector dialog â”€â”€
         if self.champ_mode_menu_open {
             let mut list = div().flex().flex_col().gap(px(4.0));
             for m in [
@@ -1348,196 +1037,192 @@ impl DiffDesktopShell {
             );
         }
 
-        // ── Lane matchup duel dialog ──
-        if let Some(duel) = self.champ_duel_matchup.clone() {
-            if let Some(b) = build.as_ref() {
-                let opp = self.catalog.champions.get(&duel.opponent_id).cloned();
-                let opp_name = opp
-                    .as_ref()
-                    .map(|o| o.name.clone())
-                    .unwrap_or_else(|| format!("#{}", duel.opponent_id.0));
-                let d = duel.delta;
-                let d_col = if d >= 0.0 {
-                    c(ACCENT_EMERALD)
-                } else {
-                    c(ACCENT_RED)
-                };
-                let opp_id = duel.opponent_id;
-                let role_for_open = b.role.or(active_role);
-                let opp_icon = opp.as_ref().map(|o| o.icon_url.clone());
-                let stat = |label: &'static str, value: String, color: gpui::Hsla| {
-                    div()
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .child(
-                            div()
-                                .font_family(FONT_SANS)
-                                .font_weight(gpui::FontWeight::MEDIUM)
-                                .text_size(px(11.0))
-                                .text_color(c(TEXT_SECONDARY))
-                                .child(label),
-                        )
-                        .child(
-                            div()
-                                .mt(px(2.0))
-                                .font_family(FONT_MONO)
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .text_size(px(16.0))
-                                .text_color(color)
-                                .child(value),
-                        )
-                };
-                root = root.child(
-                    div()
-                        .id("bv-duel-backdrop")
-                        .absolute()
-                        .inset_0()
-                        .bg(c_alpha(0x09090b, 0.74))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .p(px(16.0))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.champ_duel_matchup = None;
-                            cx.notify();
-                        }))
-                        .child(
-                            div()
-                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                                .w(px(425.0))
-                                .max_w_full()
-                                .p(px(20.0))
-                                .rounded(px(12.0))
-                                .border_1()
-                                .border_color(white_a(0.15))
-                                .bg(c(SURFACE_1))
-                                .flex()
-                                .flex_col()
-                                .child(
-                                    div()
-                                        .mb(px(16.0))
-                                        .flex()
-                                        .items_center()
-                                        .justify_between()
-                                        .child(
-                                            div()
-                                                .font_family(FONT_DISPLAY)
-                                                .font_weight(gpui::FontWeight::BOLD)
-                                                .text_size(px(19.0))
-                                                .text_color(c(0xffffff))
-                                                .child("Lane matchup"),
-                                        )
-                                        .child(
-                                            div()
-                                                .id("bv-duel-close")
-                                                .p(px(6.0))
-                                                .rounded(px(6.0))
-                                                .cursor_pointer()
-                                                .hover(|s| s.bg(c(SURFACE_3)))
-                                                .on_click(cx.listener(|this, _, _, cx| {
-                                                    this.champ_duel_matchup = None;
-                                                    cx.notify();
-                                                }))
-                                                .child(
-                                                    svg()
-                                                        .path("diff/icon-x.svg")
-                                                        .size(px(16.0))
-                                                        .text_color(c(TEXT_SECONDARY)),
-                                                ),
-                                        ),
-                                )
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .justify_between()
-                                        .gap(px(12.0))
-                                        .font_family(FONT_DISPLAY)
-                                        .font_weight(gpui::FontWeight::BOLD)
-                                        .text_size(px(20.0))
-                                        .child(game_icon(
-                                            &self.image_cache,
-                                            &self.rt,
-                                            icon_url.as_deref(),
-                                            &name,
-                                            44.0,
-                                            8.0,
-                                            white_a(0.15),
-                                            true,
-                                            true,
-                                        ))
-                                        .child(
-                                            div()
-                                                .text_color(c(TEXT_PRIMARY))
-                                                .child(format!("{name} vs {opp_name}")),
-                                        )
-                                        .child(game_icon(
-                                            &self.image_cache,
-                                            &self.rt,
-                                            opp_icon.as_deref(),
-                                            &opp_name,
-                                            44.0,
-                                            8.0,
-                                            white_a(0.15),
-                                            true,
-                                            true,
-                                        )),
-                                )
-                                .child(
-                                    div()
-                                        .my(px(16.0))
-                                        .py(px(16.0))
-                                        .border_t_1()
-                                        .border_b_1()
-                                        .border_color(white_a(0.085))
-                                        .flex()
-                                        .items_center()
-                                        .justify_between()
-                                        .child(stat(
-                                            "Win rate",
-                                            fmt_pct(duel.win_rate),
-                                            c(TEXT_PRIMARY),
-                                        ))
-                                        .child(stat("vs average", format!("{:+.1} pp", d), d_col))
-                                        .child(stat(
-                                            "Matches",
-                                            fmt_int(duel.matches),
-                                            c(TEXT_PRIMARY),
-                                        )),
-                                )
-                                .child(
-                                    div()
-                                        .id("bv-duel-open")
-                                        .h(px(36.0))
-                                        .w_full()
-                                        .rounded(px(8.0))
-                                        .bg(c(TEXT_PRIMARY))
-                                        .cursor_pointer()
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .gap(px(7.0))
-                                        .font_family(FONT_SANS)
-                                        .font_weight(gpui::FontWeight::BOLD)
-                                        .text_size(px(12.0))
-                                        .text_color(c(SURFACE_0))
-                                        .hover(|s| s.bg(c(0xffffff)))
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.champ_duel_matchup = None;
-                                            this.open_champion(opp_id, role_for_open, None, cx);
-                                        }))
-                                        .child(format!("Open {opp_name} build"))
-                                        .child(
-                                            svg()
-                                                .path("diff/icon-arrow-right.svg")
-                                                .size(px(14.0))
-                                                .text_color(c(SURFACE_0)),
-                                        ),
-                                ),
-                        ),
-                );
-            }
+        // â”€â”€ Lane matchup duel dialog â”€â”€
+        if let Some(duel) = self.champ_duel_matchup.clone()
+            && let Some(b) = build.as_ref()
+        {
+            let opp = self.catalog.champions.get(&duel.opponent_id).cloned();
+            let opp_name = opp
+                .as_ref()
+                .map(|o| o.name.clone())
+                .unwrap_or_else(|| format!("#{}", duel.opponent_id.0));
+            let d = duel.delta;
+            let d_col = if d >= 0.0 {
+                c(ACCENT_EMERALD)
+            } else {
+                c(ACCENT_RED)
+            };
+            let opp_id = duel.opponent_id;
+            let role_for_open = b.role.or(active_role);
+            let opp_icon = opp.as_ref().map(|o| o.icon_url.clone());
+            let stat = |label: &'static str, value: String, color: gpui::Hsla| {
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .child(
+                        div()
+                            .font_family(FONT_SANS)
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_size(px(11.0))
+                            .text_color(c(TEXT_SECONDARY))
+                            .child(label),
+                    )
+                    .child(
+                        div()
+                            .mt(px(2.0))
+                            .font_family(FONT_MONO)
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_size(px(16.0))
+                            .text_color(color)
+                            .child(value),
+                    )
+            };
+            root = root.child(
+                div()
+                    .id("bv-duel-backdrop")
+                    .absolute()
+                    .inset_0()
+                    .bg(c_alpha(0x09090b, 0.74))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .p(px(16.0))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.champ_duel_matchup = None;
+                        cx.notify();
+                    }))
+                    .child(
+                        div()
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .w(px(425.0))
+                            .max_w_full()
+                            .p(px(20.0))
+                            .rounded(px(12.0))
+                            .border_1()
+                            .border_color(white_a(0.15))
+                            .bg(c(SURFACE_1))
+                            .flex()
+                            .flex_col()
+                            .child(
+                                div()
+                                    .mb(px(16.0))
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .child(
+                                        div()
+                                            .font_family(FONT_DISPLAY)
+                                            .font_weight(gpui::FontWeight::BOLD)
+                                            .text_size(px(19.0))
+                                            .text_color(c(0xffffff))
+                                            .child("Lane matchup"),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("bv-duel-close")
+                                            .p(px(6.0))
+                                            .rounded(px(6.0))
+                                            .cursor_pointer()
+                                            .hover(|s| s.bg(c(SURFACE_3)))
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.champ_duel_matchup = None;
+                                                cx.notify();
+                                            }))
+                                            .child(
+                                                svg()
+                                                    .path("diff/icon-x.svg")
+                                                    .size(px(16.0))
+                                                    .text_color(c(TEXT_SECONDARY)),
+                                            ),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap(px(12.0))
+                                    .font_family(FONT_DISPLAY)
+                                    .font_weight(gpui::FontWeight::BOLD)
+                                    .text_size(px(20.0))
+                                    .child(game_icon(
+                                        &self.image_cache,
+                                        &self.rt,
+                                        icon_url.as_deref(),
+                                        &name,
+                                        44.0,
+                                        8.0,
+                                        white_a(0.15),
+                                        true,
+                                        true,
+                                    ))
+                                    .child(
+                                        div()
+                                            .text_color(c(TEXT_PRIMARY))
+                                            .child(format!("{name} vs {opp_name}")),
+                                    )
+                                    .child(game_icon(
+                                        &self.image_cache,
+                                        &self.rt,
+                                        opp_icon.as_deref(),
+                                        &opp_name,
+                                        44.0,
+                                        8.0,
+                                        white_a(0.15),
+                                        true,
+                                        true,
+                                    )),
+                            )
+                            .child(
+                                div()
+                                    .my(px(16.0))
+                                    .py(px(16.0))
+                                    .border_t_1()
+                                    .border_b_1()
+                                    .border_color(white_a(0.085))
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .child(stat(
+                                        "Win rate",
+                                        fmt_pct(duel.win_rate),
+                                        c(TEXT_PRIMARY),
+                                    ))
+                                    .child(stat("vs average", format!("{:+.1} pp", d), d_col))
+                                    .child(stat("Matches", fmt_int(duel.matches), c(TEXT_PRIMARY))),
+                            )
+                            .child(
+                                div()
+                                    .id("bv-duel-open")
+                                    .h(px(36.0))
+                                    .w_full()
+                                    .rounded(px(8.0))
+                                    .bg(c(TEXT_PRIMARY))
+                                    .cursor_pointer()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .gap(px(7.0))
+                                    .font_family(FONT_SANS)
+                                    .font_weight(gpui::FontWeight::BOLD)
+                                    .text_size(px(12.0))
+                                    .text_color(c(SURFACE_0))
+                                    .hover(|s| s.bg(c(0xffffff)))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.champ_duel_matchup = None;
+                                        this.open_champion(opp_id, role_for_open, None, cx);
+                                    }))
+                                    .child(format!("Open {opp_name} build"))
+                                    .child(
+                                        svg()
+                                            .path("diff/icon-arrow-right.svg")
+                                            .size(px(14.0))
+                                            .text_color(c(SURFACE_0)),
+                                    ),
+                            ),
+                    ),
+            );
         }
 
         root.into_any_element()
@@ -1548,17 +1233,6 @@ const SELF_ACCENT: u32 = 0x60a5fa;
 
 fn vp_w_gap(gap: f32) -> bool {
     gap > 16.0
-}
-
-fn normalize_ddragon_patch(patch: &str) -> String {
-    let parts: Vec<&str> = patch.split('.').collect();
-    if parts.len() >= 3 {
-        patch.to_string()
-    } else if parts.len() == 2 {
-        format!("{}.{}.1", parts[0], parts[1])
-    } else {
-        "15.1.1".into()
-    }
 }
 
 fn icon_url_is_missing(_catalog: &crate::data::CatalogIndex, _id: RuneId) -> bool {

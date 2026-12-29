@@ -10,16 +10,16 @@ use diff_types::{
 use tokio::sync::RwLock;
 
 use crate::{
-    fallback_catalog, infer_primary_role, AramHexStore, AramMayhemDataset, AugmentSynergyEngine,
-    ConfigStore, CoreError, DraftEngine, EventBus, LeagueClientPort, MetaDataProvider,
-    StaticAssetStore,
+    AramHexStore, AramMayhemDataset, AugmentSynergyEngine, ConfigStore, CoreError, DraftEngine,
+    EventBus, LeagueClientPort, MetaDataProvider, StaticAssetStore, fallback_catalog,
+    infer_primary_role,
 };
 
 pub struct AppCore {
     pub bus: EventBus,
     config_store: ConfigStore,
     config: RwLock<UserConfig>,
-    catalog: RwLock<StaticCatalog>,
+    catalog: RwLock<Arc<StaticCatalog>>,
     cache_status: RwLock<CacheStatus>,
     aram_mayhem: RwLock<AramMayhemDataset>,
     aram_hex_store: AramHexStore,
@@ -52,7 +52,7 @@ impl AppCore {
             bus,
             config_store,
             config: RwLock::new(config),
-            catalog: RwLock::new(fallback),
+            catalog: RwLock::new(Arc::new(fallback)),
             cache_status: RwLock::new(initial_status),
             aram_mayhem: RwLock::new(AramMayhemDataset::default()),
             aram_hex_store: AramHexStore::new(),
@@ -65,7 +65,7 @@ impl AppCore {
     pub async fn initialize_catalog(&self, force_refresh: bool) -> Result<CacheStatus, CoreError> {
         let (catalog, status) = self.asset_store.load_catalog(force_refresh).await?;
         let patch = catalog.patch.clone();
-        *self.catalog.write().await = catalog;
+        *self.catalog.write().await = Arc::new(catalog);
         *self.cache_status.write().await = status.clone();
         self.bus.update_state(|s| s.patch = patch);
 
@@ -77,8 +77,12 @@ impl AppCore {
         Ok(status)
     }
 
+    pub async fn get_catalog_arc(&self) -> Arc<StaticCatalog> {
+        Arc::clone(&*self.catalog.read().await)
+    }
+
     pub async fn get_catalog(&self) -> StaticCatalog {
-        self.catalog.read().await.clone()
+        (**self.catalog.read().await).clone()
     }
 
     pub async fn get_cache_status(&self) -> CacheStatus {
@@ -142,19 +146,17 @@ impl AppCore {
         // Update existing entries with live Meraki play rates where available
         if is_ranked {
             for e in &mut entries {
-                if let Some(role) = e.role {
-                    if let Some(&pr) = play_rates.get(&(e.champion_id, role)) {
-                        e.pick_rate = (pr * 10.0).round() / 10.0;
-                    }
+                if let Some(role) = e.role
+                    && let Some(&pr) = play_rates.get(&(e.champion_id, role))
+                {
+                    e.pick_rate = (pr * 10.0).round() / 10.0;
                 }
             }
         }
 
         // Collect all real (champion_id, role) pairs from CommunityDragon recommended_runes + Meraki playrates
-        let existing: HashSet<(ChampionId, Option<Role>)> = entries
-            .iter()
-            .map(|e| (e.champion_id, e.role))
-            .collect();
+        let existing: HashSet<(ChampionId, Option<Role>)> =
+            entries.iter().map(|e| (e.champion_id, e.role)).collect();
 
         let mut cdragon_roles_by_champ: HashMap<ChampionId, Vec<Role>> = HashMap::new();
         if is_ranked {
@@ -193,21 +195,19 @@ impl AppCore {
                 if existing.contains(&(champ.id, role_opt)) {
                     continue;
                 }
-                if let Some(wanted_role) = filter.role {
-                    if is_ranked && role_opt != Some(wanted_role) {
-                        continue;
-                    }
+                if let Some(wanted_role) = filter.role
+                    && is_ranked
+                    && role_opt != Some(wanted_role)
+                {
+                    continue;
                 }
 
                 let live_pr = role_opt.and_then(|r| play_rates.get(&(champ.id, r)).copied());
                 let role_salt = role_opt.map(|r| r as u32 + 1).unwrap_or(0);
-                let seed = champ
-                    .id
-                    .0
-                    .wrapping_mul(2654435761)
+                let seed = champ.id.0.wrapping_mul(2654435761)
                     ^ (filter.mode as u32).wrapping_mul(97)
                     ^ role_salt.wrapping_mul(31337);
-                let pr = live_pr.unwrap_or_else(|| 1.2 + (((seed >> 6) % 75) as f32 / 10.0));
+                let pr = live_pr.unwrap_or(1.2 + (((seed >> 6) % 75) as f32 / 10.0));
                 let wr = 48.2 + ((seed % 52) as f32 / 10.0); // 48.2% .. 53.3%
                 let br = if is_ranked {
                     0.5 + (((seed >> 13) % 120) as f32 / 10.0)
@@ -246,23 +246,20 @@ impl AppCore {
 
         // Populate counters and trend for ranked entries when not provided by upstream
         if is_ranked {
-            let champ_by_id: HashMap<ChampionId, &ChampionSummary> = catalog
-                .champions
-                .iter()
-                .map(|c| (c.id, c))
-                .collect();
+            let champ_by_id: HashMap<ChampionId, &ChampionSummary> =
+                catalog.champions.iter().map(|c| (c.id, c)).collect();
             for entry in &mut entries {
-                if entry.counters.is_empty() {
-                    if let Some(champ) = champ_by_id.get(&entry.champion_id) {
-                        let mut matchups = build_role_matchups(champ, entry.role, &catalog);
-                        matchups.sort_by(|a, b| a.delta.total_cmp(&b.delta));
-                        entry.counters = matchups
-                            .into_iter()
-                            .filter(|m| m.delta < 0.0)
-                            .take(3)
-                            .map(|m| m.opponent_id)
-                            .collect();
-                    }
+                if entry.counters.is_empty()
+                    && let Some(champ) = champ_by_id.get(&entry.champion_id)
+                {
+                    let mut matchups = build_role_matchups(champ, entry.role, &catalog);
+                    matchups.sort_by(|a, b| a.delta.total_cmp(&b.delta));
+                    entry.counters = matchups
+                        .into_iter()
+                        .filter(|m| m.delta < 0.0)
+                        .take(3)
+                        .map(|m| m.opponent_id)
+                        .collect();
                 }
                 if entry.trend == 0 && (entry.win_rate - 50.0).abs() >= 1.5 {
                     entry.trend = ((entry.win_rate - 50.0) / 2.0).round().clamp(-3.0, 3.0) as i8;
@@ -273,12 +270,15 @@ impl AppCore {
         if let Some(ref query) = filter.search {
             let needle = query.trim().to_lowercase();
             if !needle.is_empty() {
+                let champ_names: HashMap<ChampionId, &str> = catalog
+                    .champions
+                    .iter()
+                    .map(|c| (c.id, c.name.as_str()))
+                    .collect();
                 entries.retain(|entry| {
-                    catalog
-                        .champions
-                        .iter()
-                        .find(|c| c.id == entry.champion_id)
-                        .map(|c| c.name.to_lowercase().contains(&needle))
+                    champ_names
+                        .get(&entry.champion_id)
+                        .map(|name| name.to_lowercase().contains(&needle))
                         .unwrap_or(false)
                 });
             }
@@ -293,11 +293,7 @@ impl AppCore {
         Ok(entries)
     }
 
-    pub async fn analyze_draft(
-        &self,
-        draft: &DraftState,
-        target_role: Option<Role>,
-    ) -> DraftState {
+    pub async fn analyze_draft(&self, draft: &DraftState, target_role: Option<Role>) -> DraftState {
         let catalog = self.catalog.read().await;
         let favorites = self.config.read().await.favorite_champions.clone();
         DraftEngine::analyze(draft, &catalog, &favorites, target_role)
@@ -352,10 +348,11 @@ impl AppCore {
                 .find(|c| c.id == champion_id)
                 .map(|c| c.name.as_str())
                 .unwrap_or("Champion");
-            if let Some(rec_role) = parse_cdragon_position(&rec.position) {
-                if build.role.is_none() && target_map == 11 {
-                    build.role = Some(rec_role);
-                }
+            if let Some(rec_role) = parse_cdragon_position(&rec.position)
+                && build.role.is_none()
+                && target_map == 11
+            {
+                build.role = Some(rec_role);
             }
             build.runes = diff_types::RunePageSetup {
                 name: format!("{champ_name} · CommunityDragon"),
@@ -369,14 +366,13 @@ impl AppCore {
         }
 
         // Update pick_rate from live Meraki role playrate if available
-        if let Some(r) = build.role {
-            if let Some(rate) = catalog
+        if let Some(r) = build.role
+            && let Some(rate) = catalog
                 .role_play_rates
                 .iter()
                 .find(|rr| rr.champion_id == champion_id && rr.role == r)
-            {
-                build.pick_rate = (rate.play_rate * 10.0).round() / 10.0;
-            }
+        {
+            build.pick_rate = (rate.play_rate * 10.0).round() / 10.0;
         }
 
         // Replace generic AP fallback items with role- & archetype-accurate verified items
@@ -389,28 +385,28 @@ impl AppCore {
                 && build.items.core[2] == ItemId(3089)
                 && !matches!(champion_id.0, 103 | 99 | 61 | 517));
 
-        if is_generic_fallback {
-            if let Some(champ) = catalog.champions.iter().find(|c| c.id == champion_id) {
-                build.items = build_verified_items_for_champion(
-                    champ,
-                    build.role,
-                    mode,
-                    build.runes.primary_style_id,
-                    &catalog,
-                );
-                // Keep BuildAnalytics in sync with the verified archetype items & spells!
-                build.analytics = crate::meta_local::synthesize_build_analytics(
-                    champion_id,
-                    mode,
-                    build.role,
-                    build.win_rate,
-                    build.analytics.total_games.max(12_400),
-                    build.summoner_spells,
-                    &build.items,
-                );
-                if build.matchups.len() <= 2 {
-                    build.matchups = build_role_matchups(champ, build.role, &catalog);
-                }
+        if is_generic_fallback
+            && let Some(champ) = catalog.champions.iter().find(|c| c.id == champion_id)
+        {
+            build.items = build_verified_items_for_champion(
+                champ,
+                build.role,
+                mode,
+                build.runes.primary_style_id,
+                &catalog,
+            );
+            // Keep BuildAnalytics in sync with the verified archetype items & spells!
+            build.analytics = crate::meta_local::synthesize_build_analytics(
+                champion_id,
+                mode,
+                build.role,
+                build.win_rate,
+                build.analytics.total_games.max(12_400),
+                build.summoner_spells,
+                &build.items,
+            );
+            if build.matchups.len() <= 2 {
+                build.matchups = build_role_matchups(champ, build.role, &catalog);
             }
         }
 
@@ -448,8 +444,7 @@ impl AppCore {
             }
         }
         if !catalog.augments.is_empty() {
-            let champ = champion_id
-                .and_then(|cid| catalog.champions.iter().find(|c| c.id == cid));
+            let champ = champion_id.and_then(|cid| catalog.champions.iter().find(|c| c.id == cid));
             return Ok(AugmentSynergyEngine::rank_for_champion(
                 champ,
                 &catalog.augments,
@@ -515,10 +510,7 @@ impl AppCore {
         Ok(rune_msg)
     }
 
-    pub async fn build_overlay_payload(
-        &self,
-        detected_augments: &[AugmentId],
-    ) -> OverlayPayload {
+    pub async fn build_overlay_payload(&self, detected_augments: &[AugmentId]) -> OverlayPayload {
         let snapshot = self.snapshot();
         let catalog = self.catalog.read().await.clone();
         let mayhem = self.aram_mayhem.read().await.clone();
@@ -560,11 +552,7 @@ impl AppCore {
                         .champions
                         .iter()
                         .find(|c| c.id == *cid)
-                        .map(|c| {
-                            c.tags
-                                .iter()
-                                .any(|t| t.eq_ignore_ascii_case("Tank"))
-                        })
+                        .map(|c| c.tags.iter().any(|t| t.eq_ignore_ascii_case("Tank")))
                         .unwrap_or(false)
                 });
                 let needs_ap = dmg.magic_pct < 22.0 && ally_ids.len() >= 3;
@@ -590,8 +578,7 @@ impl AppCore {
                     .unwrap_or(50.0);
 
                 for ally in &mut allies {
-                    ally.delta_vs_local_pp =
-                        ((ally.win_rate - local_wr) * 10.0).round() / 10.0;
+                    ally.delta_vs_local_pp = ((ally.win_rate - local_wr) * 10.0).round() / 10.0;
                 }
 
                 let mut frontline_on_bench: Option<String> = None;
@@ -605,14 +592,8 @@ impl AppCore {
                         entry.top_augments = top_augments_for(cid);
 
                         if let Some(champ) = catalog.champions.iter().find(|c| c.id == cid) {
-                            let is_tank = champ
-                                .tags
-                                .iter()
-                                .any(|t| t.eq_ignore_ascii_case("Tank"));
-                            let is_mage = champ
-                                .tags
-                                .iter()
-                                .any(|t| t.eq_ignore_ascii_case("Mage"));
+                            let is_tank = champ.tags.iter().any(|t| t.eq_ignore_ascii_case("Tank"));
+                            let is_mage = champ.tags.iter().any(|t| t.eq_ignore_ascii_case("Mage"));
                             let is_adc = champ
                                 .tags
                                 .iter()
@@ -652,7 +633,12 @@ impl AppCore {
             };
 
         let (champ_id, mode, role, owned_items) = if let Some(ref lg) = snapshot.live_game {
-            (Some(lg.champion_id), lg.mode, None, lg.current_items.clone())
+            (
+                Some(lg.champion_id),
+                lg.mode,
+                None,
+                lg.current_items.clone(),
+            )
         } else if let Some(ref draft) = snapshot.draft {
             let local_role = draft
                 .allies
@@ -670,7 +656,8 @@ impl AppCore {
                 .map(|a| a.name.clone())
                 .unwrap_or_else(|| format!("Augment #{}", r.augment_id.0));
             let aliases = aug_info.map(|a| a.aliases.clone()).unwrap_or_default();
-            let build_direction = aug_info.and_then(|a| infer_build_direction(&a.name, &a.description));
+            let build_direction =
+                aug_info.and_then(|a| infer_build_direction(&a.name, &a.description));
             OverlayAugmentEntry {
                 id: r.augment_id,
                 name,
@@ -746,7 +733,8 @@ impl AppCore {
                     .collect();
 
                 // Include all ranked augments for this champion so live OCR can match any card
-                let mut augments: Vec<OverlayAugmentEntry> = Vec::with_capacity(all_champ_augs.len());
+                let mut augments: Vec<OverlayAugmentEntry> =
+                    Vec::with_capacity(all_champ_augs.len());
                 for r in &all_champ_augs {
                     if detected_augments.contains(&r.augment_id) {
                         augments.push(map_aug(r.clone()));
@@ -760,7 +748,9 @@ impl AppCore {
 
                 let adaptive_build_augment = augments
                     .iter()
-                    .find(|a| a.detected_now && a.verdict == Some(diff_types::AugmentVerdict::BestPick))
+                    .find(|a| {
+                        a.detected_now && a.verdict == Some(diff_types::AugmentVerdict::BestPick)
+                    })
                     .or_else(|| augments.first())
                     .map(|a| a.name.clone());
 

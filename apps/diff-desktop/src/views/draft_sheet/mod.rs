@@ -1,46 +1,35 @@
 //! Draft view — sticky champion dock, 3-column build sheet (Builds / Runes / Spells)
-//! and Item explorer (By slot / Core sets / Early game), ported 1:1 from
-//! `DraftBuildSheet.tsx` + `draftHelpers.ts` + `draft.css`.
+//! and Item explorer (By slot / Core sets / Early game).
 
+mod state;
 use std::collections::HashSet;
 
 use diff_graphics::{ImageLookup, accent_dither_overlay_image, champion_region_profile};
-use diff_types::{
-    ChampionBuild, ChampionId, GameMode, ItemId, ItemSetStat, ItemSlotStat, Role, RuneId, RuneInfo,
-    SkillKey,
-};
+use diff_types::{ChampionId, ItemId, ItemSetStat, ItemSlotStat, Role, RuneId, RuneInfo, SkillKey};
 use diff_ui::{
-    ACCENT_EMERALD, ACCENT_GOLD, ACCENT_RED, FONT_DISPLAY, FONT_MONO, FONT_SANS, SURFACE_0,
-    SURFACE_1, SURFACE_2, SURFACE_3, TEXT_LOW, TEXT_PRIMARY, TEXT_SECONDARY, c, c_alpha,
-    dither_rule_accent, game_icon, white_a,
+    ACCENT_EMERALD, ACCENT_GOLD, FONT_DISPLAY, FONT_MONO, FONT_SANS, SURFACE_0, SURFACE_1,
+    SURFACE_2, SURFACE_3, TEXT_LOW, TEXT_PRIMARY, TEXT_SECONDARY, c, c_alpha, dither_rule_accent,
+    game_icon, white_a,
 };
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, Context, MouseButton, SharedString, div, img, linear_color_stop, linear_gradient,
-    px, relative, svg,
+    AnyElement, Context, SharedString, div, img, linear_color_stop, linear_gradient, px, relative,
+    svg,
 };
 
-use crate::data::{fmt_int, fmt_pct, role_label, tier_label};
+use crate::data::{fmt_pct, role_label};
 use crate::models::{
-    DraftExplorerMode, DraftRuneTab, DraftSheetSort, DRAFT_SLOT_LABELS,
-    build_draft_rune_options, compute_skill_priority, draft_slot_items, ensure_core_sets,
-    map_set_to_slots, split_rune_style_rows,
+    DRAFT_SLOT_LABELS, DraftExplorerMode, DraftRuneTab, DraftSheetSort, build_draft_rune_options,
+    compute_skill_priority, draft_slot_items, ensure_core_sets, map_set_to_slots,
+    split_rune_style_rows,
 };
 use crate::shell::DiffDesktopShell;
-use crate::views::draft_deck::{ability_icon_url, draft_style_meta, fmt_compact_draft, wr_color_draft};
+use crate::views::draft_deck::{
+    ability_icon_url, draft_style_meta, fmt_compact_draft, wr_color_draft,
+};
 
-const CDRAGON_STYLE_ICONS: [u32; 5] = [8000, 8100, 8200, 8300, 8400];
-
-fn cdrag_style_icon(style_id: u32) -> String {
-    let file = match style_id {
-        8100 => "7200_domination.png",
-        8200 => "7202_sorcery.png",
-        8300 => "7203_whimsy.png",
-        8400 => "7204_resolve.png",
-        _ => "7201_precision.png",
-    };
-    format!("https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/perk-images/styles/{file}")
-}
+use crate::views::shared::cdragon_style_icon_url as cdrag_style_icon;
+use state::{cx_items, make_customize_listener};
 
 fn style_name(style_id: u32) -> &'static str {
     draft_style_meta(style_id).0
@@ -77,10 +66,6 @@ impl DiffDesktopShell {
         )
     }
 
-    fn ds_item_icon_el(&self, id: ItemId, size: f32, radius: f32) -> AnyElement {
-        self.ds_item_icon(id, size, radius)
-    }
-
     fn ds_rune_img(&self, rune: &RuneInfo, size: f32, lit: bool, tree_hex: u32) -> AnyElement {
         let inner = game_icon(
             &self.image_cache,
@@ -89,11 +74,7 @@ impl DiffDesktopShell {
             &rune.name,
             size,
             size / 2.0,
-            if lit {
-                c(tree_hex)
-            } else {
-                white_a(0.14)
-            },
+            if lit { c(tree_hex) } else { white_a(0.14) },
             false,
             true,
         );
@@ -104,7 +85,13 @@ impl DiffDesktopShell {
             .into_any_element()
     }
 
-    fn ds_skill_icon(&self, champ_key: Option<&str>, patch: &str, skill: SkillKey, size: f32) -> AnyElement {
+    fn ds_skill_icon(
+        &self,
+        champ_key: Option<&str>,
+        patch: &str,
+        skill: SkillKey,
+        size: f32,
+    ) -> AnyElement {
         let letter = match skill {
             SkillKey::Q => "Q",
             SkillKey::W => "W",
@@ -160,7 +147,7 @@ impl DiffDesktopShell {
                 .text_size(px(12.0))
                 .text_color(c(TEXT_LOW))
                 .child(if self.draft_build_loading {
-                    "Loading build sheet…"
+                    "Loading build sheetâ€¦"
                 } else {
                     "Select a champion from your team or Pick suggestions to preview its build."
                 })
@@ -176,14 +163,18 @@ impl DiffDesktopShell {
         let role = build.role;
 
         let small = vp_w <= 1250.0;
-        let gap = if small { 10.0 } else { (vp_w * 0.0135).clamp(12.0, 24.0) };
+        let gap = if small {
+            10.0
+        } else {
+            (vp_w * 0.0135).clamp(12.0, 24.0)
+        };
         let pad = (vp_w * 0.0165).clamp(14.0, 30.0);
         let rail_w = (vp_w * 0.152).clamp(168.0, 266.0);
         let center_w = vp_w - rail_w * 2.0;
         let scroll_inner_w = center_w - pad - (pad - 4.0).max(0.0);
         let sheet_w = scroll_inner_w;
 
-        // ── Build sheet derived data ──
+        // â”€â”€ Build sheet derived data â”€â”€
         let all_sets = ensure_core_sets(build);
         let mut available_sizes: Vec<usize> = all_sets
             .iter()
@@ -213,11 +204,8 @@ impl DiffDesktopShell {
             }
         };
         let sort_by = self.draft_sheet_sort;
-        let mut ranked_sets: Vec<(usize, ItemSetStat)> = sets_for_size
-            .iter()
-            .cloned()
-            .enumerate()
-            .collect();
+        let mut ranked_sets: Vec<(usize, ItemSetStat)> =
+            sets_for_size.iter().cloned().enumerate().collect();
         ranked_sets.sort_by(|(_, a), (_, b)| match sort_by {
             DraftSheetSort::Win => b
                 .win_rate
@@ -235,8 +223,7 @@ impl DiffDesktopShell {
         };
         let active_set = sets_for_size.get(safe_set_idx).cloned();
 
-        let mut boot_candidates: Vec<ItemId> =
-            build.items.boots.iter().copied().collect();
+        let mut boot_candidates: Vec<ItemId> = build.items.boots.to_vec();
         boot_candidates.extend(build.analytics.boots.iter().filter_map(|b| b.item_id));
 
         let base_mapped: [Option<ItemId>; 6] = match &active_set {
@@ -260,16 +247,17 @@ impl DiffDesktopShell {
         let active_path_ids: Vec<ItemId> = active_slots.iter().filter_map(|x| *x).collect();
 
         // Spell options (deduped, capped to top 3)
-        let mut spell_options: Vec<diff_types::SpellPairStat> = if !build.analytics.summoner_spells.is_empty() {
-            build.analytics.summoner_spells.clone()
-        } else {
-            vec![diff_types::SpellPairStat {
-                spells: build.summoner_spells,
-                win_rate: build.win_rate,
-                pick_rate: 100.0,
-                games: build.analytics.total_games,
-            }]
-        };
+        let mut spell_options: Vec<diff_types::SpellPairStat> =
+            if !build.analytics.summoner_spells.is_empty() {
+                build.analytics.summoner_spells.clone()
+            } else {
+                vec![diff_types::SpellPairStat {
+                    spells: build.summoner_spells,
+                    win_rate: build.win_rate,
+                    pick_rate: 100.0,
+                    games: build.analytics.total_games,
+                }]
+            };
         {
             let mut seen = HashSet::new();
             spell_options.retain(|sp| {
@@ -291,16 +279,21 @@ impl DiffDesktopShell {
 
         // Rune options
         let all_rune_options = build_draft_rune_options(build, &self.catalog);
-        let displayed_rune_options: Vec<_> = if self.draft_sheet_rune_tab == DraftRuneTab::Recommended {
-            let recs: Vec<_> = all_rune_options.iter().filter(|r| r.recommended).cloned().collect();
-            if recs.is_empty() {
-                all_rune_options.clone()
+        let displayed_rune_options: Vec<_> =
+            if self.draft_sheet_rune_tab == DraftRuneTab::Recommended {
+                let recs: Vec<_> = all_rune_options
+                    .iter()
+                    .filter(|r| r.recommended)
+                    .cloned()
+                    .collect();
+                if recs.is_empty() {
+                    all_rune_options.clone()
+                } else {
+                    recs
+                }
             } else {
-                recs
-            }
-        } else {
-            all_rune_options.clone()
-        };
+                all_rune_options.clone()
+            };
         let safe_rune_idx = if self.draft_sheet_rune_idx < displayed_rune_options.len() {
             self.draft_sheet_rune_idx
         } else {
@@ -345,7 +338,8 @@ impl DiffDesktopShell {
             .map(|s| s.selected_perk_ids.clone())
             .unwrap_or_default();
         let primary_selected: HashSet<RuneId> = selected_perks.iter().take(4).copied().collect();
-        let sub_selected: HashSet<RuneId> = selected_perks.iter().skip(4).take(2).copied().collect();
+        let sub_selected: HashSet<RuneId> =
+            selected_perks.iter().skip(4).take(2).copied().collect();
         let shard_perks: Vec<RuneId> = selected_perks.iter().skip(6).take(3).copied().collect();
 
         // Starting items
@@ -357,7 +351,10 @@ impl DiffDesktopShell {
                     .items
                     .starter
                     .iter()
-                    .map(|id| diff_types::ItemStack { item_id: *id, count: 1 })
+                    .map(|id| diff_types::ItemStack {
+                        item_id: *id,
+                        count: 1,
+                    })
                     .collect(),
                 win_rate: build.win_rate,
                 pick_rate: 100.0,
@@ -385,7 +382,7 @@ impl DiffDesktopShell {
         };
         let active_start_ids: Vec<ItemId> = starting_sets
             .get(safe_start_idx)
-            .map(&start_display_ids)
+            .map(start_display_ids)
             .unwrap_or_else(|| {
                 if is_support {
                     vec![ItemId(3865)]
@@ -420,15 +417,14 @@ impl DiffDesktopShell {
                     .count()
             })
             .unwrap_or(0);
-        let mut short_variants: Vec<(usize, ItemSetStat)> = ranked_sets.iter().take(4).cloned().collect();
+        let mut short_variants: Vec<(usize, ItemSetStat)> =
+            ranked_sets.iter().take(4).cloned().collect();
         if !has_custom_slots
             && !short_variants.iter().any(|(idx, _)| *idx == safe_set_idx)
+            && let Some(found) = ranked_sets.iter().find(|(idx, _)| *idx == safe_set_idx)
+            && let Some(last) = short_variants.last_mut()
         {
-            if let Some(found) = ranked_sets.iter().find(|(idx, _)| *idx == safe_set_idx) {
-                if let Some(last) = short_variants.last_mut() {
-                    *last = found.clone();
-                }
-            }
+            *last = found.clone();
         }
         let filtered_core_sets: Vec<(usize, ItemSetStat)> = match self.draft_sheet_contains {
             None => ranked_sets.clone(),
@@ -477,7 +473,7 @@ impl DiffDesktopShell {
             .draft_sheet_focused_early
             .and_then(|id| early_items.iter().find(|e| e.item_id == Some(id)).cloned());
 
-        // ── Small UI helpers ──
+        // â”€â”€ Small UI helpers â”€â”€
         let tabs_small = |active: bool| -> gpui::Div {
             div()
                 .h(px(24.0))
@@ -523,18 +519,18 @@ impl DiffDesktopShell {
                 .child(label.to_string())
         };
 
-        // ── 1. STICKY DOCK ──
+        // â”€â”€ 1. STICKY DOCK â”€â”€
         let dock_h = (root_h * 0.078).clamp(60.0, 78.0);
         let icon_size = (vp_w * 0.0215).clamp(25.0, 36.0);
         let route_icon = (vp_w * 0.0205).clamp(25.0, 34.0);
 
         let dock_sub = format!(
-            "{} · {}",
+            "{} Â· {}",
             role.map(role_label).unwrap_or("Flex"),
             if build.win_rate > 0.0 {
                 format!("{} WR", fmt_pct(build.win_rate))
             } else if self.draft_build_loading {
-                "Loading…".into()
+                "Loadingâ€¦".into()
             } else {
                 "Meta".into()
             }
@@ -616,16 +612,11 @@ impl DiffDesktopShell {
                     .right_0()
                     .child(dither_rule_accent(accent, 0.35)),
             )
-            .child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .bg(linear_gradient(
-                        90.0,
-                        linear_color_stop(c_alpha(SURFACE_0, 0.72), 0.0),
-                        linear_color_stop(c_alpha(SURFACE_0, 0.12), 0.55),
-                    )),
-            )
+            .child(div().absolute().inset_0().bg(linear_gradient(
+                90.0,
+                linear_color_stop(c_alpha(SURFACE_0, 0.72), 0.0),
+                linear_color_stop(c_alpha(SURFACE_0, 0.12), 0.55),
+            )))
             .child(game_icon(
                 &self.image_cache,
                 &self.rt,
@@ -668,7 +659,8 @@ impl DiffDesktopShell {
             ("diff/icon-arrow-up.svg", "Picks", 0),
         ];
         for (icon, label, sec) in jumps {
-            let active = (dock_active_section == crate::models::DraftDockSection::Sheet && sec == 1)
+            let active = (dock_active_section == crate::models::DraftDockSection::Sheet
+                && sec == 1)
                 || (dock_active_section == crate::models::DraftDockSection::Matrix && sec == 2);
             dock = dock.child(
                 div()
@@ -696,12 +688,11 @@ impl DiffDesktopShell {
                         };
                         cx.notify();
                     }))
-                    .child(
-                        svg()
-                            .path(icon)
-                            .size(px(14.0))
-                            .text_color(if active { c(accent) } else { c(TEXT_SECONDARY) }),
-                    )
+                    .child(svg().path(icon).size(px(14.0)).text_color(if active {
+                        c(accent)
+                    } else {
+                        c(TEXT_SECONDARY)
+                    }))
                     .when(sec != 0, |el| el.child(label))
                     .when(active, |el| {
                         el.child(
@@ -716,7 +707,7 @@ impl DiffDesktopShell {
                     }),
             );
         }
-        // External link → open full builds page
+        // External link â†’ open full builds page
         let open_role = role;
         let open_mode = build.mode;
         let open_champ_id = build.champion_id;
@@ -819,12 +810,16 @@ impl DiffDesktopShell {
                                 .size(px(14.0))
                                 .text_color(c(SURFACE_0)),
                         )
-                        .child(if syncing { "Syncing…" } else { "Sync setup" })
+                        .child(if syncing {
+                            "Syncingâ€¦"
+                        } else {
+                            "Sync setup"
+                        })
                     }),
             );
         }
 
-        // ── 2. 3-COLUMN BUILD SHEET ──
+        // â”€â”€ 2. 3-COLUMN BUILD SHEET â”€â”€
         let col1_w = sheet_w * 0.34;
         let col2_w = sheet_w * 0.37;
         let col3_w = sheet_w * 0.29;
@@ -977,7 +972,7 @@ impl DiffDesktopShell {
                     .text_size(px(12.0))
                     .text_color(c(TEXT_LOW))
                     .child(if self.draft_build_loading {
-                        "Loading build variants…"
+                        "Loading build variantsâ€¦"
                     } else {
                         "No build variants available"
                     }),
@@ -990,7 +985,10 @@ impl DiffDesktopShell {
             .min_w(px(0.0))
             .flex()
             .flex_col()
-            .child(heading(h3_style("Builds").into_any_element(), sort_tabs.into_any_element()))
+            .child(heading(
+                h3_style("Builds").into_any_element(),
+                sort_tabs.into_any_element(),
+            ))
             .child(b_row_head)
             .child(builds_rows)
             .child(
@@ -1056,7 +1054,7 @@ impl DiffDesktopShell {
             );
 
         let rune_page_offset = (safe_rune_idx / 3) * 3;
-        let rune_page_total = ((displayed_rune_options.len() + 2) / 3).max(1);
+        let rune_page_total = displayed_rune_options.len().div_ceil(3).max(1);
 
         let mut rune_cards = div().grid().grid_cols(3).gap(px(6.0));
         for (local_idx, opt) in displayed_rune_options
@@ -1101,7 +1099,8 @@ impl DiffDesktopShell {
                     .rounded(px(8.0))
                     .border_1()
                     .when(is_selected, |el| {
-                        el.border_color(c_alpha(accent, 0.55)).bg(c_alpha(accent, 0.12))
+                        el.border_color(c_alpha(accent, 0.55))
+                            .bg(c_alpha(accent, 0.12))
                     })
                     .when(!is_selected, |el| {
                         el.border_color(white_a(0.088))
@@ -1132,7 +1131,8 @@ impl DiffDesktopShell {
                             .gap(px(4.0))
                             .when_some(keystone.map(|k| k.icon_url.clone()), |el, url| {
                                 el.child(
-                                    match self.image_cache.get_or_request_uncropped(&url, &self.rt) {
+                                    match self.image_cache.get_or_request_uncropped(&url, &self.rt)
+                                    {
                                         ImageLookup::Ready(ri) => img(ri)
                                             .w(px(26.0))
                                             .h(px(26.0))
@@ -1148,22 +1148,27 @@ impl DiffDesktopShell {
                                     },
                                 )
                             })
-                            .child(match self.image_cache.get_or_request_uncropped(&side_icon_url, &self.rt) {
-                                ImageLookup::Ready(ri) => img(ri)
-                                    .w(px(20.0))
-                                    .h(px(20.0))
-                                    .rounded_full()
-                                    .object_fit(gpui::ObjectFit::Cover)
-                                    .border_1()
-                                    .border_color(white_a(0.14))
-                                    .into_any_element(),
-                                _ => div()
-                                    .w(px(20.0))
-                                    .h(px(20.0))
-                                    .rounded_full()
-                                    .bg(c(SURFACE_0))
-                                    .into_any_element(),
-                            }),
+                            .child(
+                                match self
+                                    .image_cache
+                                    .get_or_request_uncropped(&side_icon_url, &self.rt)
+                                {
+                                    ImageLookup::Ready(ri) => img(ri)
+                                        .w(px(20.0))
+                                        .h(px(20.0))
+                                        .rounded_full()
+                                        .object_fit(gpui::ObjectFit::Cover)
+                                        .border_1()
+                                        .border_color(white_a(0.14))
+                                        .into_any_element(),
+                                    _ => div()
+                                        .w(px(20.0))
+                                        .h(px(20.0))
+                                        .rounded_full()
+                                        .bg(c(SURFACE_0))
+                                        .into_any_element(),
+                                },
+                            ),
                     )
                     .child(
                         div()
@@ -1175,7 +1180,9 @@ impl DiffDesktopShell {
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_size(px(11.5))
                                     .text_color(draft_wr_class(opt.win_rate, Some(opt.games)))
-                                    .child(opt.win_rate.map(fmt_pct).unwrap_or_else(|| "—".into())),
+                                    .child(
+                                        opt.win_rate.map(fmt_pct).unwrap_or_else(|| "â€”".into()),
+                                    ),
                             )
                             .child(
                                 div()
@@ -1192,9 +1199,9 @@ impl DiffDesktopShell {
         }
 
         let caption_text = if self.draft_sheet_custom_perks.is_some() {
-            "Custom page · Click Sync to apply".to_string()
+            "Custom page Â· Click Sync to apply".to_string()
         } else if let Some(opt) = &active_rune_option {
-            format!("{} · {} games", opt.label, fmt_compact_draft(opt.games))
+            format!("{} Â· {} games", opt.label, fmt_compact_draft(opt.games))
         } else {
             "Meta runes".into()
         };
@@ -1235,13 +1242,12 @@ impl DiffDesktopShell {
                         .cursor_pointer()
                         .hover(|s| s.bg(c(SURFACE_3)))
                         .on_click(cx.listener(|this, _, _, cx| {
-                            let total = ((this
+                            let total = this
                                 .draft_build
                                 .as_ref()
                                 .map(|b| build_draft_rune_options(b, &this.catalog).len())
                                 .unwrap_or(1)
-                                + 2)
-                                / 3)
+                                .div_ceil(3)
                                 .max(1);
                             let cur = this.draft_sheet_rune_idx / 3;
                             let prev = (cur + total - 1) % total;
@@ -1275,13 +1281,12 @@ impl DiffDesktopShell {
                         .cursor_pointer()
                         .hover(|s| s.bg(c(SURFACE_3)))
                         .on_click(cx.listener(|this, _, _, cx| {
-                            let total = ((this
+                            let total = this
                                 .draft_build
                                 .as_ref()
                                 .map(|b| build_draft_rune_options(b, &this.catalog).len())
                                 .unwrap_or(1)
-                                + 2)
-                                / 3)
+                                .div_ceil(3)
                                 .max(1);
                             let cur = this.draft_sheet_rune_idx / 3;
                             let next = (cur + 1) % total;
@@ -1303,7 +1308,7 @@ impl DiffDesktopShell {
         let rune_row_h = (root_h * 0.046).clamp(34.0, 46.0);
 
         let (_, primary_hex, _) = draft_style_meta(primary_style_id);
-        let (p_name, _, _) = draft_style_meta(primary_style_id);
+        let (_p_name, _, _) = draft_style_meta(primary_style_id);
         let mut primary_col = div()
             .flex()
             .flex_col()
@@ -1329,7 +1334,11 @@ impl DiffDesktopShell {
             .h(px(rune_row_h));
         for r in primary_keystones.iter().take(if ks_four { 4 } else { 5 }) {
             let lit = primary_selected.contains(&r.id);
-            let size = if ks_four { keystone_size * 0.9 } else { keystone_size };
+            let size = if ks_four {
+                keystone_size * 0.9
+            } else {
+                keystone_size
+            };
             ks_row = ks_row.child(
                 div()
                     .id(SharedString::from(format!("ds-ks-{}", r.id.0)))
@@ -1406,10 +1415,12 @@ impl DiffDesktopShell {
                 let el: AnyElement = match info
                     .map(|r| r.icon_url.as_str())
                     .filter(|u| !u.is_empty())
-                    .and_then(|u| match self.image_cache.get_or_request_uncropped(u, &self.rt) {
-                        ImageLookup::Ready(ri) => Some(ri),
-                        _ => None,
-                    }) {
+                    .and_then(
+                        |u| match self.image_cache.get_or_request_uncropped(u, &self.rt) {
+                            ImageLookup::Ready(ri) => Some(ri),
+                            _ => None,
+                        },
+                    ) {
                     Some(ri) => img(ri)
                         .w(px(size))
                         .h(px(size))
@@ -1471,7 +1482,7 @@ impl DiffDesktopShell {
                     div()
                         .text_size(px(12.0))
                         .text_color(c(0x71717a))
-                        .child("›"),
+                        .child("â€ş"),
                 );
             }
             let letter = match sk {
@@ -1544,20 +1555,20 @@ impl DiffDesktopShell {
                 .unwrap_or_else(|| "Spells".into());
             let mut icons = div().flex().items_center().gap(px(3.0));
             for sid in sp.spells {
-                if let Some(info) = self.catalog.summoner_spells.get(&sid) {
-                    if !info.icon_url.is_empty() {
-                        icons = icons.child(game_icon(
-                            &self.image_cache,
-                            &self.rt,
-                            Some(&info.icon_url),
-                            &info.name,
-                            24.0,
-                            5.0,
-                            white_a(0.17),
-                            true,
-                            true,
-                        ));
-                    }
+                if let Some(info) = self.catalog.summoner_spells.get(&sid)
+                    && !info.icon_url.is_empty()
+                {
+                    icons = icons.child(game_icon(
+                        &self.image_cache,
+                        &self.rt,
+                        Some(&info.icon_url),
+                        &info.name,
+                        24.0,
+                        5.0,
+                        white_a(0.17),
+                        true,
+                        true,
+                    ));
                 }
             }
             spell_rows = spell_rows.child(
@@ -1657,24 +1668,22 @@ impl DiffDesktopShell {
                 .justify_between()
                 .gap(px(8.0))
                 .child(route_label(core_label))
-                .child(
-                    div().flex().items_center().gap(px(4.0)).children(
-                        active_path_ids.iter().enumerate().flat_map(|(idx, &id)| {
-                            let mut v: Vec<AnyElement> = Vec::new();
-                            if idx > 0 && path_inline_arrow {
-                                v.push(
-                                    div()
-                                        .text_size(px(12.0))
-                                        .text_color(c(0x71717a))
-                                        .child("›")
-                                        .into_any_element(),
-                                );
-                            }
-                            v.push(self.ds_item_icon(id, route_icon, 7.0));
-                            v
-                        }),
-                    ),
-                ),
+                .child(div().flex().items_center().gap(px(4.0)).children(
+                    active_path_ids.iter().enumerate().flat_map(|(idx, &id)| {
+                        let mut v: Vec<AnyElement> = Vec::new();
+                        if idx > 0 && path_inline_arrow {
+                            v.push(
+                                div()
+                                    .text_size(px(12.0))
+                                    .text_color(c(0x71717a))
+                                    .child("â€ş")
+                                    .into_any_element(),
+                            );
+                        }
+                        v.push(self.ds_item_icon(id, route_icon, 7.0));
+                        v
+                    }),
+                )),
         );
         if !situational_ids.is_empty() {
             route_rows = route_rows.child(
@@ -1707,7 +1716,7 @@ impl DiffDesktopShell {
                 div()
                     .text_size(px(11.0))
                     .text_color(c(TEXT_SECONDARY))
-                    .child("WR · Games")
+                    .child("WR Â· Games")
                     .into_any_element(),
             ))
             .child(spell_rows)
@@ -1732,10 +1741,11 @@ impl DiffDesktopShell {
                                     .hover(|s| s.text_color(c(0xffffff)))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.draft_sheet_explorer = DraftExplorerMode::Slots;
-                                        this.draft_dock_section = crate::models::DraftDockSection::Matrix;
+                                        this.draft_dock_section =
+                                            crate::models::DraftDockSection::Matrix;
                                         cx.notify();
                                     }))
-                                    .child("Edit ↓"),
+                                    .child("Edit â†“"),
                             ),
                     )
                     .child(route_rows),
@@ -1750,7 +1760,7 @@ impl DiffDesktopShell {
             .child(col2)
             .child(col3);
 
-        // ── 3. ITEM EXPLORER ──
+        // â”€â”€ 3. ITEM EXPLORER â”€â”€
         let explorer_tabs = div()
             .flex()
             .items_center()
@@ -1760,42 +1770,44 @@ impl DiffDesktopShell {
             .border_1()
             .border_color(white_a(0.088))
             .bg(c(SURFACE_1))
-            .children([
-                (DraftExplorerMode::Slots, "By slot"),
-                (DraftExplorerMode::Sets, "Core sets"),
-                (DraftExplorerMode::Early, "Early game"),
-            ]
-            .into_iter()
-            .map(|(m, label)| {
-                let active = self.draft_sheet_explorer == m;
-                div()
-                    .id(SharedString::from(format!("ds-explore-{label}")))
-                    .px(px(12.0))
-                    .py(px(6.0))
-                    .rounded(px(6.0))
-                    .cursor_pointer()
-                    .font_family(FONT_SANS)
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_size(px(12.0))
-                    .when(active, |el| {
-                        el.bg(c(SURFACE_3))
-                            .text_color(c(accent))
-                            .border_1()
-                            .border_color(white_a(0.10))
-                    })
-                    .when(!active, |el| {
-                        el.text_color(c(TEXT_SECONDARY))
-                            .hover(|s| s.text_color(c(0xffffff)).bg(white_a(0.065)))
-                    })
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if m != DraftExplorerMode::Sets {
-                            this.draft_sheet_contains = None;
-                        }
-                        this.draft_sheet_explorer = m;
-                        cx.notify();
-                    }))
-                    .child(label)
-            }));
+            .children(
+                [
+                    (DraftExplorerMode::Slots, "By slot"),
+                    (DraftExplorerMode::Sets, "Core sets"),
+                    (DraftExplorerMode::Early, "Early game"),
+                ]
+                .into_iter()
+                .map(|(m, label)| {
+                    let active = self.draft_sheet_explorer == m;
+                    div()
+                        .id(SharedString::from(format!("ds-explore-{label}")))
+                        .px(px(12.0))
+                        .py(px(6.0))
+                        .rounded(px(6.0))
+                        .cursor_pointer()
+                        .font_family(FONT_SANS)
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_size(px(12.0))
+                        .when(active, |el| {
+                            el.bg(c(SURFACE_3))
+                                .text_color(c(accent))
+                                .border_1()
+                                .border_color(white_a(0.10))
+                        })
+                        .when(!active, |el| {
+                            el.text_color(c(TEXT_SECONDARY))
+                                .hover(|s| s.text_color(c(0xffffff)).bg(white_a(0.065)))
+                        })
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if m != DraftExplorerMode::Sets {
+                                this.draft_sheet_contains = None;
+                            }
+                            this.draft_sheet_explorer = m;
+                            cx.notify();
+                        }))
+                        .child(label)
+                }),
+            );
 
         let explore_sort_tabs = div()
             .flex()
@@ -1872,8 +1884,11 @@ impl DiffDesktopShell {
                     .gap(px(10.0))
                     .child(label_caps("Your path"))
                     .child(
-                        div().flex().items_center().gap(px(4.0)).children(
-                            (0..6).map(|slot_idx| {
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(4.0))
+                            .children((0..6).map(|slot_idx| {
                                 let cur = active_slots[slot_idx];
                                 let placeholder = if slot_idx == 1 {
                                     "B".to_string()
@@ -1901,8 +1916,7 @@ impl DiffDesktopShell {
                                         .into_any_element(),
                                 };
                                 el
-                            }),
-                        ),
+                            })),
                     );
                 if has_custom_slots {
                     tools = tools.child(
@@ -1957,52 +1971,49 @@ impl DiffDesktopShell {
                                 this.draft_sheet_explorer = DraftExplorerMode::Sets;
                                 cx.notify();
                             }))
-                            .child(format!("{matching_sets_count} matching sets →")),
+                            .child(format!("{matching_sets_count} matching sets â†’")),
                     );
                 }
                 tools = tools.child(div().flex_1()).child(
                     div()
                         .text_size(px(12.0))
                         .text_color(c(TEXT_SECONDARY))
-                        .child("WR · Pick rate · Avg. buy time"),
+                        .child("WR Â· Pick rate Â· Avg. buy time"),
                 );
 
                 let tile_icon = if vp_w <= 1440.0 { 31.0 } else { 36.0 };
                 let col_gap = if vp_w <= 1440.0 { 6.0 } else { 10.0 };
                 let mut cols = div().grid().grid_cols(6).gap(px(col_gap));
                 for slot_idx in 0..6 {
-                    let items: Vec<ItemSlotStat> = sort_slot_list(&draft_slot_items(build, slot_idx))
-                        .into_iter()
-                        .take(6)
-                        .collect();
-                    let mut col = div()
-                        .flex()
-                        .flex_col()
-                        .min_w(px(0.0))
-                        .child(
-                            div()
-                                .mb(px(9.0))
-                                .py(px(7.0))
-                                .border_b_1()
-                                .border_color(white_a(0.088))
-                                .flex()
-                                .items_center()
-                                .gap(px(6.0))
-                                .font_family(FONT_DISPLAY)
-                                .font_weight(gpui::FontWeight::BOLD)
-                                .text_size(px(if vp_w <= 1440.0 { 13.0 } else { 14.5 }))
-                                .text_color(c(0xe4e4e7))
-                                .child(DRAFT_SLOT_LABELS[slot_idx])
-                                .child(
-                                    div()
-                                        .ml_auto()
-                                        .font_family(FONT_MONO)
-                                        .font_weight(gpui::FontWeight::MEDIUM)
-                                        .text_size(px(11.0))
-                                        .text_color(c(TEXT_SECONDARY))
-                                        .child(items.len().to_string()),
-                                ),
-                        );
+                    let items: Vec<ItemSlotStat> =
+                        sort_slot_list(&draft_slot_items(build, slot_idx))
+                            .into_iter()
+                            .take(6)
+                            .collect();
+                    let mut col = div().flex().flex_col().min_w(px(0.0)).child(
+                        div()
+                            .mb(px(9.0))
+                            .py(px(7.0))
+                            .border_b_1()
+                            .border_color(white_a(0.088))
+                            .flex()
+                            .items_center()
+                            .gap(px(6.0))
+                            .font_family(FONT_DISPLAY)
+                            .font_weight(gpui::FontWeight::BOLD)
+                            .text_size(px(if vp_w <= 1440.0 { 13.0 } else { 14.5 }))
+                            .text_color(c(0xe4e4e7))
+                            .child(DRAFT_SLOT_LABELS[slot_idx])
+                            .child(
+                                div()
+                                    .ml_auto()
+                                    .font_family(FONT_MONO)
+                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                    .text_size(px(11.0))
+                                    .text_color(c(TEXT_SECONDARY))
+                                    .child(items.len().to_string()),
+                            ),
+                    );
                     if items.is_empty() {
                         col = col.child(
                             div()
@@ -2015,7 +2026,7 @@ impl DiffDesktopShell {
                                 .justify_center()
                                 .text_size(px(12.0))
                                 .text_color(c(TEXT_SECONDARY))
-                                .child("—"),
+                                .child("â€”"),
                         );
                     }
                     for st in items {
@@ -2070,7 +2081,7 @@ impl DiffDesktopShell {
                                             .right(px(8.0))
                                             .text_size(px(11.0))
                                             .text_color(c(accent))
-                                            .child("✓"),
+                                            .child("âś“"),
                                     )
                                 })
                                 .child(
@@ -2103,7 +2114,11 @@ impl DiffDesktopShell {
                                                         .child(format!(
                                                             "{} {}",
                                                             fmt_compact_draft(st.games),
-                                                            if st.games == 1 { "game" } else { "games" }
+                                                            if st.games == 1 {
+                                                                "game"
+                                                            } else {
+                                                                "games"
+                                                            }
                                                         )),
                                                 ),
                                         ),
@@ -2141,11 +2156,7 @@ impl DiffDesktopShell {
                                         .text_color(c(TEXT_SECONDARY))
                                         .child(format!("{} PR", fmt_pct(st.pick_rate)))
                                         .when_some(st.avg_time_min, |el, t| {
-                                            el.child(
-                                                div()
-                                                    .ml_auto()
-                                                    .child(format!("{t}m")),
-                                            )
+                                            el.child(div().ml_auto().child(format!("{t}m")))
                                         }),
                                 ),
                         );
@@ -2258,8 +2269,7 @@ impl DiffDesktopShell {
                                     .iter()
                                     .position(|x| *x == this.draft_sheet_contains)
                                     .unwrap_or(0);
-                                this.draft_sheet_contains =
-                                    list[(cur + 1) % list.len()];
+                                this.draft_sheet_contains = list[(cur + 1) % list.len()];
                                 cx.notify();
                             }))
                             .child(contains_label)
@@ -2276,7 +2286,7 @@ impl DiffDesktopShell {
                             .text_size(px(12.0))
                             .text_color(c(TEXT_SECONDARY))
                             .child(format!(
-                                "{} sets · {} games",
+                                "{} sets Â· {} games",
                                 filtered_core_sets.len(),
                                 fmt_compact_draft(build.analytics.total_games)
                             )),
@@ -2301,7 +2311,7 @@ impl DiffDesktopShell {
                                 this.draft_dock_section = crate::models::DraftDockSection::Sheet;
                                 cx.notify();
                             }))
-                            .child("View setup ↑"),
+                            .child("View setup â†‘"),
                     );
 
                 let set_cols = (((sheet_w - 24.0) / 192.0).floor() as usize).clamp(2, 6) as u16;
@@ -2323,7 +2333,7 @@ impl DiffDesktopShell {
                                 div()
                                     .text_size(px(12.0))
                                     .text_color(c(0x71717a))
-                                    .child("›"),
+                                    .child("â€ş"),
                             );
                         }
                         icons = icons.child(self.ds_item_icon(st.item_id, 36.0, 8.0));
@@ -2369,14 +2379,16 @@ impl DiffDesktopShell {
                                             .font_weight(gpui::FontWeight::BOLD)
                                             .text_size(px(10.5))
                                             .when(is_selected, |el| el.text_color(c(accent)))
-                                            .when(!is_selected, |el| el.text_color(c(TEXT_SECONDARY)))
+                                            .when(!is_selected, |el| {
+                                                el.text_color(c(TEXT_SECONDARY))
+                                            })
                                             .child(label),
                                     )
                                     .child(
                                         div()
                                             .text_size(px(12.0))
                                             .text_color(c(accent))
-                                            .child(if is_selected { "✓" } else { "" }),
+                                            .child(if is_selected { "âś“" } else { "" }),
                                     ),
                             )
                             .child(div().my(px(10.0)).child(icons))
@@ -2480,7 +2492,8 @@ impl DiffDesktopShell {
                             .rounded(px(10.0))
                             .border_1()
                             .when(chosen, |el| {
-                                el.border_color(c_alpha(accent, 0.55)).bg(c_alpha(accent, 0.10))
+                                el.border_color(c_alpha(accent, 0.55))
+                                    .bg(c_alpha(accent, 0.10))
                             })
                             .when(!chosen, |el| {
                                 el.border_color(white_a(0.05))
@@ -2517,7 +2530,7 @@ impl DiffDesktopShell {
                                             .text_size(px(10.5))
                                             .text_color(c(TEXT_SECONDARY))
                                             .child(format!(
-                                                "{} picked · {} games",
+                                                "{} picked Â· {} games",
                                                 fmt_pct(st.pick_rate),
                                                 fmt_compact_draft(st.games)
                                             )),
@@ -2543,7 +2556,8 @@ impl DiffDesktopShell {
                             .rounded(px(10.0))
                             .border_1()
                             .when(focused, |el| {
-                                el.border_color(c_alpha(accent, 0.55)).bg(c_alpha(accent, 0.10))
+                                el.border_color(c_alpha(accent, 0.55))
+                                    .bg(c_alpha(accent, 0.10))
                             })
                             .when(!focused, |el| {
                                 el.border_color(white_a(0.05))
@@ -2585,7 +2599,11 @@ impl DiffDesktopShell {
                                                     .child(format!(
                                                         "{} {}",
                                                         fmt_compact_draft(st.games),
-                                                        if st.games == 1 { "game" } else { "games" }
+                                                        if st.games == 1 {
+                                                            "game"
+                                                        } else {
+                                                            "games"
+                                                        }
                                                     )),
                                             ),
                                     ),
@@ -2600,12 +2618,17 @@ impl DiffDesktopShell {
                                     .child(item_name),
                             )
                             .child(
-                                div().mt(px(4.0)).h(px(2.0)).rounded(px(999.0)).bg(white_a(0.12)).child(
-                                    div()
-                                        .h_full()
-                                        .w(relative((st.pick_rate / 100.0).clamp(0.0, 1.0)))
-                                        .bg(c(accent)),
-                                ),
+                                div()
+                                    .mt(px(4.0))
+                                    .h(px(2.0))
+                                    .rounded(px(999.0))
+                                    .bg(white_a(0.12))
+                                    .child(
+                                        div()
+                                            .h_full()
+                                            .w(relative((st.pick_rate / 100.0).clamp(0.0, 1.0)))
+                                            .bg(c(accent)),
+                                    ),
                             )
                             .child(
                                 div()
@@ -2627,11 +2650,12 @@ impl DiffDesktopShell {
                         let id = st.item_id.unwrap();
                         let info = self.catalog.items.get(&id);
                         format!(
-                            "{} · {}g{} · {} games",
-                            info.map(|i| i.name.clone()).unwrap_or_else(|| format!("#{}", id.0)),
+                            "{} Â· {}g{} Â· {} games",
+                            info.map(|i| i.name.clone())
+                                .unwrap_or_else(|| format!("#{}", id.0)),
                             info.map(|i| i.gold).unwrap_or(0),
                             st.avg_time_min
-                                .map(|t| format!(" · Average purchase at {t} min"))
+                                .map(|t| format!(" Â· Average purchase at {t} min"))
                                 .unwrap_or_default(),
                             fmt_compact_draft(st.games)
                         )
@@ -2707,130 +2731,4 @@ impl DiffDesktopShell {
             .child(explorer)
             .into_any_element()
     }
-
-    fn draft_sheet_active_setup(&self) -> Option<diff_types::RunePageSetup> {
-        let build = self.draft_build.as_ref()?;
-        let all = build_draft_rune_options(build, &self.catalog);
-        let displayed: Vec<_> = if self.draft_sheet_rune_tab == DraftRuneTab::Recommended {
-            let recs: Vec<_> = all.iter().filter(|r| r.recommended).cloned().collect();
-            if recs.is_empty() { all.clone() } else { recs }
-        } else {
-            all.clone()
-        };
-        let idx = if self.draft_sheet_rune_idx < displayed.len() {
-            self.draft_sheet_rune_idx
-        } else {
-            0
-        };
-        let opt = displayed.get(idx).cloned().or_else(|| all.first().cloned());
-        match opt {
-            Some(opt) => {
-                let mut setup = opt.setup;
-                if let Some(custom) = &self.draft_sheet_custom_perks {
-                    setup.selected_perk_ids = custom.clone();
-                }
-                Some(setup)
-            }
-            None => Some(build.runes.clone()),
-        }
-    }
-
-    fn draft_sheet_active_slots(&self) -> [Option<ItemId>; 6] {
-        let Some(build) = self.draft_build.as_ref() else {
-            return [None; 6];
-        };
-        let all_sets = ensure_core_sets(build);
-        let set_size = if self.draft_sheet_set_size == 0 {
-            3
-        } else {
-            self.draft_sheet_set_size
-        };
-        let exact: Vec<ItemSetStat> = all_sets
-            .iter()
-            .filter(|s| s.items.len() == set_size)
-            .cloned()
-            .collect();
-        let sets = if exact.is_empty() { all_sets } else { exact };
-        let idx = if self.draft_sheet_selected_set < sets.len() {
-            self.draft_sheet_selected_set
-        } else {
-            0
-        };
-        let mut boot_candidates: Vec<ItemId> = build.items.boots.iter().copied().collect();
-        boot_candidates.extend(build.analytics.boots.iter().filter_map(|b| b.item_id));
-        let mut slots = match sets.get(idx) {
-            Some(set) => {
-                let ids: Vec<ItemId> = set.items.iter().map(|x| x.item_id).collect();
-                map_set_to_slots(&ids, &boot_candidates)
-            }
-            None => {
-                let mut ids: Vec<ItemId> = build.items.boots.iter().take(1).copied().collect();
-                ids.extend(build.items.core.iter().copied());
-                map_set_to_slots(&ids, &boot_candidates)
-            }
-        };
-        for (i, custom) in self.draft_sheet_custom_slots.iter().enumerate() {
-            if let Some(v) = custom {
-                slots[i] = *v;
-            }
-        }
-        slots
-    }
 }
-
-fn cx_items(this: &DiffDesktopShell) -> Vec<Option<ItemId>> {
-    // Collect all item ids from the active build's core sets (for the "Contains" cycler)
-    let Some(build) = this.draft_build.as_ref() else {
-        return Vec::new();
-    };
-    let all = ensure_core_sets(build);
-    let size = if this.draft_sheet_set_size == 0 {
-        3
-    } else {
-        this.draft_sheet_set_size
-    };
-    let exact: Vec<ItemSetStat> = all.iter().filter(|s| s.items.len() == size).cloned().collect();
-    let sets = if exact.is_empty() { all } else { exact };
-    let mut ids = Vec::new();
-    let mut seen = HashSet::new();
-    for s in sets {
-        for st in s.items {
-            if seen.insert(st.item_id) {
-                ids.push(Some(st.item_id));
-            }
-        }
-    }
-    ids
-}
-
-fn make_customize_listener(
-    row_index: usize,
-    is_secondary: bool,
-    perk_id: RuneId,
-    cx: &mut Context<DiffDesktopShell>,
-) -> impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static {
-    cx.listener(move |this, _, _, cx| {
-        let Some(setup) = this.draft_sheet_active_setup() else {
-            return;
-        };
-        let mut next = this
-            .draft_sheet_custom_perks
-            .clone()
-            .unwrap_or(setup.selected_perk_ids);
-        while next.len() < 9 {
-            next.push(RuneId(5008));
-        }
-        if !is_secondary {
-            if row_index < next.len() {
-                next[row_index] = perk_id;
-            }
-        } else if next[4] != perk_id && next[5] != perk_id {
-            next[4] = next[5];
-            next[5] = perk_id;
-        }
-        this.draft_sheet_custom_perks = Some(next);
-        this.draft_sheet_synced = false;
-        cx.notify();
-    })
-}
-

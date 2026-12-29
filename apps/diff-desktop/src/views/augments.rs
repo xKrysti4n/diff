@@ -6,10 +6,9 @@
 use diff_graphics::ImageLookup;
 use diff_types::{AugmentRarity, AugmentVerdict};
 use diff_ui::{
-    ACCENT_EMERALD, ACCENT_GOLD, ACCENT_RED, FONT_DISPLAY, FONT_MONO, FONT_SANS,
-    SURFACE_0, SURFACE_1, SURFACE_2, SURFACE_3, TEXT_LOW, TEXT_MUTED, TEXT_PRIMARY,
-    TEXT_SECONDARY, border_high, border_line, c, c_alpha, game_icon, tooltip_card,
-    view_masthead, white_a,
+    ACCENT_EMERALD, ACCENT_GOLD, ACCENT_RED, FONT_DISPLAY, FONT_MONO, FONT_SANS, SURFACE_0,
+    SURFACE_1, SURFACE_2, SURFACE_3, TEXT_LOW, TEXT_PRIMARY, TEXT_SECONDARY, border_high,
+    border_line, c, c_alpha, game_icon, tooltip_card, view_masthead, white_a,
 };
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, SharedString, div, px, svg};
@@ -17,7 +16,7 @@ use gpui_component::input::Input;
 use gpui_component::scroll::Scrollbar;
 use gpui_component::tooltip::Tooltip;
 
-use crate::data::{fmt_compact_games, fmt_pct, strip_html};
+use crate::data::{fmt_pct, strip_html};
 use crate::models::PaletteMode;
 use crate::shell::DiffDesktopShell;
 
@@ -32,9 +31,17 @@ fn augment_wr_color(wr: f32) -> u32 {
 }
 
 impl DiffDesktopShell {
-    fn augment_icon_box(&self, info: Option<&diff_types::AugmentInfo>, r_hex: u32, size: f32) -> AnyElement {
+    fn augment_icon_box(
+        &self,
+        info: Option<&diff_types::AugmentInfo>,
+        r_hex: u32,
+        size: f32,
+    ) -> AnyElement {
         let icon_url = info.map(|a| a.icon_url.as_str()).unwrap_or("");
-        let glyph: AnyElement = match self.image_cache.get_or_request_uncropped(icon_url, &self.rt) {
+        let glyph: AnyElement = match self
+            .image_cache
+            .get_or_request_uncropped(icon_url, &self.rt)
+        {
             ImageLookup::Ready(img) => gpui::img(img)
                 .w(px(size - 8.0))
                 .h(px(size - 8.0))
@@ -164,42 +171,44 @@ impl DiffDesktopShell {
             .bg(c(SURFACE_1))
             .border_1()
             .border_color(border_line())
-            .children([
-                (None, "All"),
-                (Some(AugmentRarity::Prismatic), "Prismatic"),
-                (Some(AugmentRarity::Gold), "Gold"),
-                (Some(AugmentRarity::Silver), "Silver"),
-            ]
-            .into_iter()
-            .map(|(rar, label)| {
-                let active = self.augments.rarity == rar;
-                div()
-                    .id(SharedString::from(format!("aug-rar-{label}")))
-                    .h(px(27.0))
-                    .px(px(11.0))
-                    .rounded(px(5.0))
-                    .cursor_pointer()
-                    .flex()
-                    .items_center()
-                    .text_size(px(12.0))
-                    .font_family(FONT_SANS)
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .when(active, |el| {
-                        el.bg(c(SURFACE_3))
-                            .text_color(c(TEXT_PRIMARY))
-                            .border_1()
-                            .border_color(border_line())
-                    })
-                    .when(!active, |el| {
-                        el.text_color(c(TEXT_SECONDARY))
-                            .hover(|s| s.text_color(c(0xffffff)))
-                    })
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.augments.rarity = rar;
-                        cx.notify();
-                    }))
-                    .child(label)
-            }));
+            .children(
+                [
+                    (None, "All"),
+                    (Some(AugmentRarity::Prismatic), "Prismatic"),
+                    (Some(AugmentRarity::Gold), "Gold"),
+                    (Some(AugmentRarity::Silver), "Silver"),
+                ]
+                .into_iter()
+                .map(|(rar, label)| {
+                    let active = self.augments.rarity == rar;
+                    div()
+                        .id(SharedString::from(format!("aug-rar-{label}")))
+                        .h(px(27.0))
+                        .px(px(11.0))
+                        .rounded(px(5.0))
+                        .cursor_pointer()
+                        .flex()
+                        .items_center()
+                        .text_size(px(12.0))
+                        .font_family(FONT_SANS)
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .when(active, |el| {
+                            el.bg(c(SURFACE_3))
+                                .text_color(c(TEXT_PRIMARY))
+                                .border_1()
+                                .border_color(border_line())
+                        })
+                        .when(!active, |el| {
+                            el.text_color(c(TEXT_SECONDARY))
+                                .hover(|s| s.text_color(c(0xffffff)))
+                        })
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.augments.rarity = rar;
+                            cx.notify();
+                        }))
+                        .child(label)
+                }),
+            );
 
         let search_field = div()
             .h(px(33.0))
@@ -278,99 +287,93 @@ impl DiffDesktopShell {
                                     .child("ARAM Mayhem"),
                             ),
                     )
-                    .child(
-                        div()
-                            .grid()
-                            .grid_cols(3)
-                            .gap(px(12.0))
-                            .children(detected_cards.into_iter().map(|(rec, is_best)| {
-                                let info = self.catalog.augments.get(&rec.augment_id);
-                                let name = info
-                                    .map(|a| a.name.clone())
-                                    .unwrap_or_else(|| format!("Augment #{}", rec.augment_id.0));
-                                let (v_lbl, v_col) = if is_best {
-                                    ("Best Pick", c(ACCENT_EMERALD))
-                                } else if rec.verdict == Some(AugmentVerdict::Reroll) {
-                                    ("Reroll", c(ACCENT_RED))
-                                } else {
-                                    ("Pickable", c(0x73b5ff))
-                                };
-                                let r_hex = diff_ui::rarity_hex(rec.rarity);
-                                let r_name = format!("{:?}", rec.rarity);
-                                div()
-                                    .p(px(16.0))
-                                    .rounded(px(12.0))
-                                    .border_1()
-                                    .when(is_best, |d| {
-                                        d.bg(c_alpha(ACCENT_EMERALD, 0.06))
-                                            .border_color(c_alpha(ACCENT_EMERALD, 0.35))
-                                    })
-                                    .when(!is_best, |d| {
-                                        d.bg(c(SURFACE_1)).border_color(border_line())
-                                    })
-                                    .flex()
-                                    .flex_col()
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .items_center()
-                                            .justify_between()
-                                            .child(
-                                                div()
-                                                    .font_family(FONT_SANS)
-                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                    .text_size(px(12.0))
-                                                    .text_color(v_col)
-                                                    .child(v_lbl),
-                                            )
-                                            .child(
-                                                div()
-                                                    .font_family(FONT_MONO)
-                                                    .text_size(px(11.5))
-                                                    .text_color(c(TEXT_SECONDARY))
-                                                    .child(format!(
-                                                        "{:+.1}pp · {}",
-                                                        rec.delta_pp,
-                                                        fmt_pct(rec.win_rate)
-                                                    )),
-                                            ),
-                                    )
-                                    .child(
-                                        div()
-                                            .mt(px(12.0))
-                                            .flex()
-                                            .items_center()
-                                            .gap(px(12.0))
-                                            .child(self.augment_icon_box(info, r_hex, 40.0))
-                                            .child(
-                                                div()
-                                                    .min_w_0()
-                                                    .flex()
-                                                    .flex_col()
-                                                    .child(
-                                                        div()
-                                                            .truncate()
-                                                            .font_family(FONT_SANS)
-                                                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                            .text_size(px(13.0))
-                                                            .text_color(c(TEXT_PRIMARY))
-                                                            .child(name),
-                                                    )
-                                                    .child(
-                                                        div()
-                                                            .text_size(px(11.0))
-                                                            .font_weight(gpui::FontWeight::MEDIUM)
-                                                            .text_color(c(r_hex))
-                                                            .child(format!(
-                                                                "{} · Tier {}",
-                                                                r_name,
-                                                                crate::data::tier_label(rec.tier)
-                                                            )),
-                                                    ),
-                                            ),
-                                    )
-                            })),
-                    )
+                    .child(div().grid().grid_cols(3).gap(px(12.0)).children(
+                        detected_cards.into_iter().map(|(rec, is_best)| {
+                            let info = self.catalog.augments.get(&rec.augment_id);
+                            let name = info
+                                .map(|a| a.name.clone())
+                                .unwrap_or_else(|| format!("Augment #{}", rec.augment_id.0));
+                            let (v_lbl, v_col) = if is_best {
+                                ("Best Pick", c(ACCENT_EMERALD))
+                            } else if rec.verdict == Some(AugmentVerdict::Reroll) {
+                                ("Reroll", c(ACCENT_RED))
+                            } else {
+                                ("Pickable", c(0x73b5ff))
+                            };
+                            let r_hex = diff_ui::rarity_hex(rec.rarity);
+                            let r_name = format!("{:?}", rec.rarity);
+                            div()
+                                .p(px(16.0))
+                                .rounded(px(12.0))
+                                .border_1()
+                                .when(is_best, |d| {
+                                    d.bg(c_alpha(ACCENT_EMERALD, 0.06))
+                                        .border_color(c_alpha(ACCENT_EMERALD, 0.35))
+                                })
+                                .when(!is_best, |d| d.bg(c(SURFACE_1)).border_color(border_line()))
+                                .flex()
+                                .flex_col()
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .child(
+                                            div()
+                                                .font_family(FONT_SANS)
+                                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                .text_size(px(12.0))
+                                                .text_color(v_col)
+                                                .child(v_lbl),
+                                        )
+                                        .child(
+                                            div()
+                                                .font_family(FONT_MONO)
+                                                .text_size(px(11.5))
+                                                .text_color(c(TEXT_SECONDARY))
+                                                .child(format!(
+                                                    "{:+.1}pp · {}",
+                                                    rec.delta_pp,
+                                                    fmt_pct(rec.win_rate)
+                                                )),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .mt(px(12.0))
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(12.0))
+                                        .child(self.augment_icon_box(info, r_hex, 40.0))
+                                        .child(
+                                            div()
+                                                .min_w_0()
+                                                .flex()
+                                                .flex_col()
+                                                .child(
+                                                    div()
+                                                        .truncate()
+                                                        .font_family(FONT_SANS)
+                                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                        .text_size(px(13.0))
+                                                        .text_color(c(TEXT_PRIMARY))
+                                                        .child(name),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_size(px(11.0))
+                                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                                        .text_color(c(r_hex))
+                                                        .child(format!(
+                                                            "{} · Tier {}",
+                                                            r_name,
+                                                            crate::data::tier_label(rec.tier)
+                                                        )),
+                                                ),
+                                        ),
+                                )
+                        }),
+                    ))
                     .into_any_element(),
             )
         };
@@ -428,14 +431,11 @@ impl DiffDesktopShell {
                         .filter(|s| !s.is_empty());
                     let r_hex = diff_ui::rarity_hex(rec.rarity);
                     let r_name = format!("{:?}", rec.rarity);
-                    let is_detected = self
-                        .augments
-                        .detected_options
-                        .contains(&rec.augment_id);
+                    let is_detected = self.augments.detected_options.contains(&rec.augment_id);
                     let tip_name = name.clone();
                     let tip_sub = format!(
-                        "{} · Tier {} · {} WR",
-                        format!("{:?}", rec.rarity),
+                        "{:?} · Tier {} · {} WR",
+                        rec.rarity,
                         crate::data::tier_label(rec.tier),
                         fmt_pct(rec.win_rate)
                     );
@@ -463,9 +463,7 @@ impl DiffDesktopShell {
                         )))
                         .px(px(10.0))
                         .py(px(14.0))
-                        .when(i > 0, |el| {
-                            el.border_t_1().border_color(white_a(0.055))
-                        })
+                        .when(i > 0, |el| el.border_t_1().border_color(white_a(0.055)))
                         .when(is_detected, |el| {
                             el.rounded(px(8.0)).bg(c_alpha(ACCENT_GOLD, 0.10))
                         })

@@ -11,9 +11,9 @@ use gpui::{AnyElement, BoxShadow, Hsla, ObjectFit, RenderImage, div, img, point,
 
 use crate::assets::{FONT_DISPLAY, FONT_MONO, FONT_SANS};
 use crate::theme::{
-    ACCENT_EMERALD, ACCENT_GOLD, ACCENT_SKY, SURFACE_0, SURFACE_1, SURFACE_2, SURFACE_3, TEXT_DIM,
-    TEXT_LOW, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY, black_a, border_high, border_line, c,
-    c_alpha, white_a,
+    ACCENT_EMERALD, ACCENT_GOLD, ACCENT_SKY, SURFACE_0, SURFACE_1, SURFACE_3, TEXT_DIM, TEXT_LOW,
+    TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY, black_a, border_high, border_line, c, c_alpha,
+    white_a,
 };
 
 /// Floating glass tooltip matching `<GameTooltip />` from `DESIGN.md`.
@@ -92,6 +92,8 @@ pub fn tooltip_card(
 
 /// Crisp, full-color game icon (champion, item, rune, spell, augment) fetched via the
 /// shared LRU cache with initials fallback when loading or missing.
+// Flat positional parameters keep GPUI icon call sites concise across dozens of views.
+#[allow(clippy::too_many_arguments)]
 pub fn game_icon(
     cache: &Arc<SharedImageCache>,
     rt: &tokio::runtime::Handle,
@@ -248,13 +250,11 @@ pub fn toggle_switch(checked: bool) -> gpui::Div {
                 .border_color(white_a(0.12))
         })
         .cursor_pointer()
-        .child(
-            div()
-                .w(px(14.0))
-                .h(px(14.0))
-                .rounded_full()
-                .bg(if checked { c(0x0e0e10) } else { c(0x8e8e98) }),
-        )
+        .child(div().w(px(14.0)).h(px(14.0)).rounded_full().bg(if checked {
+            c(0x0e0e10)
+        } else {
+            c(0x8e8e98)
+        }))
 }
 
 /// LED status dot (live emerald / in-game sky / offline muted).
@@ -311,39 +311,25 @@ pub fn view_masthead(
                 .child(img(rift_img).w_full().h_full().object_fit(ObjectFit::Fill)),
         )
         // Mask: linear-gradient(to right, transparent 4%, #000 62%)
-        .child(
-            div()
-                .absolute()
-                .inset_0()
-                .bg(gpui::linear_gradient(
-                    90.0,
-                    gpui::linear_color_stop(c(SURFACE_0), 0.0),
-                    gpui::linear_color_stop(c_alpha(SURFACE_0, 0.0), 0.68),
-                )),
-        )
+        .child(div().absolute().inset_0().bg(gpui::linear_gradient(
+            90.0,
+            gpui::linear_color_stop(c(SURFACE_0), 0.0),
+            gpui::linear_color_stop(c_alpha(SURFACE_0, 0.0), 0.68),
+        )))
         // Mask: linear-gradient(to top, transparent, #000 18%)
-        .child(
-            div()
-                .absolute()
-                .inset_0()
-                .bg(gpui::linear_gradient(
-                    180.0,
-                    gpui::linear_color_stop(c_alpha(SURFACE_0, 0.0), 0.0),
-                    gpui::linear_color_stop(c(SURFACE_0), 1.0),
-                )),
-        )
+        .child(div().absolute().inset_0().bg(gpui::linear_gradient(
+            180.0,
+            gpui::linear_color_stop(c_alpha(SURFACE_0, 0.0), 0.0),
+            gpui::linear_color_stop(c(SURFACE_0), 1.0),
+        )))
         // `.ds-mast::before`: 4x4 px faded dot-matrix grain on left
         .child(
-            div()
-                .absolute()
-                .inset_0()
-                .overflow_hidden()
-                .child(
-                    img(masthead_dither_grain_image())
-                        .w(px(640.0))
-                        .h_full()
-                        .object_fit(ObjectFit::Cover),
-                ),
+            div().absolute().inset_0().overflow_hidden().child(
+                img(masthead_dither_grain_image())
+                    .w(px(640.0))
+                    .h_full()
+                    .object_fit(ObjectFit::Cover),
+            ),
         )
         // Content container `.ds-mast-in`
         .child(

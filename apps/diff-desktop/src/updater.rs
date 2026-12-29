@@ -21,6 +21,8 @@ pub const DEFAULT_UPDATE_PUBLIC_KEY: &str =
 pub const SIGNATURE_FORMAT_VERSION: u32 = 1;
 pub const SIGNATURE_ALGORITHM: &str = "ed25519-sha256";
 const SIGNATURE_DOMAIN_PREFIX: &str = "diff-release-v1";
+/// Maximum permitted release artifact size (256 MiB) to guard against oversized downloads.
+pub const MAX_UPDATE_ARCHIVE_BYTES: u64 = 256 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReleaseInfo {
@@ -51,9 +53,41 @@ pub struct VerifiedArtifact {
     pub sha256: String,
 }
 
+/// Resolves the trusted Ed25519 public key from an optional build-time override,
+/// ignoring missing, empty, or whitespace-only overrides so an unset CI secret
+/// (`DIFF_UPDATE_PUBLIC_KEY=""`) can never wipe out the pinned production key.
+pub fn resolve_configured_public_key(env_override: Option<&str>) -> &str {
+    env_override
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(DEFAULT_UPDATE_PUBLIC_KEY)
+}
+
 /// Returns the trusted Ed25519 public key configured for this build.
 pub fn configured_public_key() -> &'static str {
-    option_env!("DIFF_UPDATE_PUBLIC_KEY").unwrap_or(DEFAULT_UPDATE_PUBLIC_KEY)
+    resolve_configured_public_key(option_env!("DIFF_UPDATE_PUBLIC_KEY"))
+}
+
+/// Returns the raw 32-byte Ed25519 public key of a signing keypair encoded as standard base64.
+pub fn signing_key_public_base64(signing_key: &Ed25519KeyPair) -> String {
+    use ring::signature::KeyPair as _;
+    BASE64.encode(signing_key.public_key().as_ref())
+}
+
+/// Verifies that an Ed25519 signing keypair corresponds to the given trusted public key.
+pub fn verify_signing_key_matches_public_key(
+    signing_key: &Ed25519KeyPair,
+    trusted_public_key: &str,
+) -> Result<(), String> {
+    use ring::signature::KeyPair as _;
+    let expected = parse_verifying_key(trusted_public_key)?;
+    if signing_key.public_key().as_ref() != expected.as_bytes() {
+        return Err(
+            "Signing key public half does not match the configured trusted update public key."
+                .into(),
+        );
+    }
+    Ok(())
 }
 
 /// Validated 32-byte Ed25519 public key used to verify signed release artifacts.
@@ -234,14 +268,13 @@ fn validate_safe_file_name(name: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Strictly verifies a downloaded update artifact against its detached `.sig` envelope
-/// and a trusted Ed25519 public key before any installation or extraction occurs.
-pub fn verify_artifact_signature(
-    artifact_path: &Path,
+/// Validates a detached `.sig` envelope's schema, bounds, filename binding, and Ed25519
+/// cryptographic signature BEFORE downloading the full update payload.
+pub fn verify_signature_envelope_metadata(
     expected_file_name: &str,
     signature_json: &[u8],
     trusted_public_key: &str,
-) -> Result<VerifiedArtifact, String> {
+) -> Result<UpdateSignature, String> {
     validate_safe_file_name(expected_file_name)?;
     let verifying_key = parse_verifying_key(trusted_public_key)?;
 
@@ -272,21 +305,16 @@ pub fn verify_artifact_signature(
     if envelope.size == 0 {
         return Err("Update signature declares an empty artifact; rejecting update.".into());
     }
-
-    let (actual_size, actual_sha256) = compute_file_sha256(artifact_path)?;
-    if actual_size == 0 {
-        return Err("Downloaded update package is empty; rejecting update.".into());
-    }
-    if actual_size != envelope.size {
+    if envelope.size > MAX_UPDATE_ARCHIVE_BYTES {
         return Err(format!(
-            "Update package size mismatch (got {actual_size} bytes, signed {} bytes).",
-            envelope.size
+            "Update signature declares oversized artifact ({} bytes > {} byte limit).",
+            envelope.size, MAX_UPDATE_ARCHIVE_BYTES
         ));
     }
 
     let signed_sha256 = envelope.sha256.trim().to_ascii_lowercase();
-    if signed_sha256.len() != 64 || actual_sha256 != signed_sha256 {
-        return Err("Update package SHA-256 digest does not match signed metadata.".into());
+    if signed_sha256.len() != 64 || !signed_sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("Update signature contains an invalid SHA-256 hex digest.".into());
     }
 
     let sig_bytes = BASE64
@@ -298,6 +326,37 @@ pub fn verify_artifact_signature(
 
     let payload = canonical_signing_payload(&envelope.file, envelope.size, &signed_sha256);
     verifying_key.verify(payload.as_bytes(), &sig_bytes)?;
+
+    Ok(UpdateSignature {
+        sha256: signed_sha256,
+        ..envelope
+    })
+}
+
+/// Strictly verifies a downloaded update artifact against its detached `.sig` envelope
+/// and a trusted Ed25519 public key before any installation or extraction occurs.
+pub fn verify_artifact_signature(
+    artifact_path: &Path,
+    expected_file_name: &str,
+    signature_json: &[u8],
+    trusted_public_key: &str,
+) -> Result<VerifiedArtifact, String> {
+    let envelope =
+        verify_signature_envelope_metadata(expected_file_name, signature_json, trusted_public_key)?;
+
+    let (actual_size, actual_sha256) = compute_file_sha256(artifact_path)?;
+    if actual_size == 0 {
+        return Err("Downloaded update package is empty; rejecting update.".into());
+    }
+    if actual_size != envelope.size {
+        return Err(format!(
+            "Update package size mismatch (got {actual_size} bytes, signed {} bytes).",
+            envelope.size
+        ));
+    }
+    if actual_sha256 != envelope.sha256 {
+        return Err("Update package SHA-256 digest does not match signed metadata.".into());
+    }
 
     Ok(VerifiedArtifact {
         file: envelope.file,
@@ -588,7 +647,7 @@ where
         .build()
         .map_err(|e| format!("Failed to initialize download client: {e}"))?;
 
-    // 1. Fetch detached signature first so missing/unsigned releases are rejected immediately.
+    // 1. Fetch & cryptographically verify detached signature metadata BEFORE downloading payload.
     let sig_resp = client
         .get(&sig_url)
         .send()
@@ -607,8 +666,9 @@ where
     if sig_bytes.len() > 64 * 1024 {
         return Err("Update signature file exceeds maximum allowed size.".into());
     }
+    let signed_meta = verify_signature_envelope_metadata(safe_name, &sig_bytes, trusted_key)?;
 
-    // 2. Download the update payload to a staging `.part` file.
+    // 2. Download the update payload into an isolated per-attempt staging directory.
     let resp = client
         .get(download_url)
         .send()
@@ -621,14 +681,28 @@ where
             resp.status().as_u16()
         ));
     }
+    if let Some(content_len) = resp.content_length()
+        && content_len != signed_meta.size
+    {
+        return Err(format!(
+            "Update response size ({content_len} bytes) does not match signed metadata ({} bytes).",
+            signed_meta.size
+        ));
+    }
 
-    let total_len = resp.content_length();
-    let updates_dir = std::env::temp_dir().join("diff-updates");
+    let total_len = Some(signed_meta.size);
+    let stage_id = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let updates_dir = std::env::temp_dir()
+        .join("diff-updates")
+        .join(format!("stage-{}-{stage_id}", std::process::id()));
     std::fs::create_dir_all(&updates_dir)
         .map_err(|e| format!("Failed to create updates directory: {e}"))?;
 
     let dest = updates_dir.join(safe_name);
-    let tmp_dest = updates_dir.join(format!("{safe_name}.{}.part", std::process::id()));
+    let tmp_dest = updates_dir.join(format!("{safe_name}.part"));
 
     let mut file = tokio::fs::File::create(&tmp_dest)
         .await
@@ -639,27 +713,37 @@ where
     let mut last_pct: u8 = 0;
 
     while let Some(bytes) = resp.chunk().await.map_err(|e| {
-        let _ = std::fs::remove_file(&tmp_dest);
+        let _ = std::fs::remove_dir_all(&updates_dir);
         format!("Download interrupted: {e}")
     })? {
+        downloaded = downloaded.saturating_add(bytes.len() as u64);
+        if downloaded > signed_meta.size {
+            drop(file);
+            let _ = std::fs::remove_dir_all(&updates_dir);
+            return Err(format!(
+                "Downloaded update exceeded signed size limit ({} bytes); rejecting update.",
+                signed_meta.size
+            ));
+        }
         if let Err(e) = file.write_all(&bytes).await {
-            let _ = std::fs::remove_file(&tmp_dest);
+            drop(file);
+            let _ = std::fs::remove_dir_all(&updates_dir);
             return Err(format!("Failed to write update file: {e}"));
         }
-        downloaded += bytes.len() as u64;
-        if let Some(total) = total_len {
-            if total > 0 {
-                let pct = ((downloaded.saturating_mul(100)) / total).min(99) as u8;
-                if pct != last_pct {
-                    last_pct = pct;
-                    on_progress(pct);
-                }
+        if let Some(total) = total_len
+            && total > 0
+        {
+            let pct = ((downloaded.saturating_mul(100)) / total).min(99) as u8;
+            if pct != last_pct {
+                last_pct = pct;
+                on_progress(pct);
             }
         }
     }
 
     if let Err(e) = file.flush().await {
-        let _ = std::fs::remove_file(&tmp_dest);
+        drop(file);
+        let _ = std::fs::remove_dir_all(&updates_dir);
         return Err(format!("Failed to flush update file: {e}"));
     }
     drop(file);
@@ -676,7 +760,7 @@ where
         }
         Err(err) => {
             warn!(error = %err, path = %tmp_dest.display(), "Rejected update package");
-            let _ = std::fs::remove_file(&tmp_dest);
+            let _ = std::fs::remove_dir_all(&updates_dir);
             return Err(err);
         }
     }
@@ -717,15 +801,51 @@ pub fn build_self_update_script(
             .to_string(),
     );
 
+    let backup_ps = escape_ps_single_quoted(
+        &install_dir
+            .join(format!(".diff-rollback-{pid}"))
+            .display()
+            .to_string(),
+    );
+
     let apply_body = if is_installer {
         format!(
-            r#"try {{
+            r#"$required = @('diff-desktop.exe', 'diff-service.exe', 'diff-overlay.exe')
+$backedUp = $false
+try {{
+    # Snapshot current working binaries so a failed installer run can be rolled back cleanly.
+    Remove-Item -LiteralPath '{backup_ps}' -Recurse -Force -ErrorAction SilentlyContinue
+    New-Item -ItemType Directory -Force -Path '{backup_ps}' | Out-Null
+    foreach ($bin in $required) {{
+        $existing = Join-Path '{dir_ps}' $bin
+        if (Test-Path -LiteralPath $existing) {{
+            Copy-Item -LiteralPath $existing -Destination (Join-Path '{backup_ps}' $bin) -Force
+        }}
+    }}
+    $backedUp = $true
+
     $proc = Start-Process -FilePath '{dl_ps}' -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CLOSEAPPLICATIONS', '/DIR="{dir_ps}"') -PassThru -Wait
     if ($proc.ExitCode -ne 0) {{
         throw "Installer exited with code $($proc.ExitCode)"
     }}
+    foreach ($bin in $required) {{
+        $installed = Join-Path '{dir_ps}' $bin
+        if (-not (Test-Path -LiteralPath $installed) -or (Get-Item -LiteralPath $installed).Length -le 0) {{
+            throw "Installer finished without valid $bin"
+        }}
+    }}
+    Remove-Item -LiteralPath '{backup_ps}' -Recurse -Force -ErrorAction SilentlyContinue
 }} catch {{
-    Set-Content -LiteralPath '{log_ps}' -Value "Installer update failed: $($_.Exception.Message)" -Encoding UTF8 -ErrorAction SilentlyContinue
+    Set-Content -LiteralPath '{log_ps}' -Value "Installer update failed (rolled back): $($_.Exception.Message)" -Encoding UTF8 -ErrorAction SilentlyContinue
+    if ($backedUp -and (Test-Path -LiteralPath '{backup_ps}')) {{
+        foreach ($bin in $required) {{
+            $bak = Join-Path '{backup_ps}' $bin
+            if (Test-Path -LiteralPath $bak) {{
+                Copy-Item -LiteralPath $bak -Destination (Join-Path '{dir_ps}' $bin) -Force -ErrorAction SilentlyContinue
+            }}
+        }}
+        Remove-Item -LiteralPath '{backup_ps}' -Recurse -Force -ErrorAction SilentlyContinue
+    }}
 }} finally {{
     Remove-Item -LiteralPath '{dl_ps}' -Force -ErrorAction SilentlyContinue
     Start-Sleep -Milliseconds 400
@@ -742,29 +862,40 @@ pub fn build_self_update_script(
                 .display()
                 .to_string(),
         );
-        let backup_ps = escape_ps_single_quoted(
-            &install_dir
-                .join(format!(".diff-rollback-{pid}"))
-                .display()
-                .to_string(),
-        );
         format!(
             r#"$required = @('diff-desktop.exe', 'diff-service.exe', 'diff-overlay.exe')
 $backedUp = $false
 try {{
     Remove-Item -LiteralPath '{extract_ps}' -Recurse -Force -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath '{backup_ps}' -Recurse -Force -ErrorAction SilentlyContinue
-    Expand-Archive -LiteralPath '{dl_ps}' -DestinationPath '{extract_ps}' -Force
+    New-Item -ItemType Directory -Force -Path '{extract_ps}' | Out-Null
 
-    # Verify archive contains all required non-empty binaries before modifying install_dir.
+    # Strictly inspect and extract only exact top-level expected binaries (guards against zip-slip and unexpected files).
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $zip = [System.IO.Compression.ZipFile]::OpenRead('{dl_ps}')
     $staged = @{{}}
+    try {{
+        if ($zip.Entries.Count -ne $required.Count) {{
+            throw "Portable update archive has unexpected entry count ($($zip.Entries.Count))"
+        }}
+        foreach ($entry in $zip.Entries) {{
+            if ($entry.FullName -notmatch '^[A-Za-z0-9._-]+$' -or ($required -cnotcontains $entry.FullName)) {{
+                throw "Portable update archive contains unexpected entry: $($entry.FullName)"
+            }}
+            if ($entry.Length -le 0) {{
+                throw "Portable update archive contains empty binary: $($entry.FullName)"
+            }}
+            $outPath = Join-Path '{extract_ps}' $entry.FullName
+            [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $outPath, $true)
+            $staged[$entry.FullName] = $outPath
+        }}
+    }} finally {{
+        $zip.Dispose()
+    }}
     foreach ($bin in $required) {{
-        $match = Get-ChildItem -LiteralPath '{extract_ps}' -Recurse -File |
-            Where-Object {{ $_.Name -ceq $bin }} | Select-Object -First 1
-        if (-not $match -or $match.Length -le 0) {{
+        if (-not $staged.ContainsKey($bin)) {{
             throw "Portable update archive is missing required binary: $bin"
         }}
-        $staged[$bin] = $match.FullName
     }}
 
     # Snapshot current working binaries for automatic rollback if copy fails.
@@ -836,10 +967,13 @@ pub fn launch_self_update(downloaded_path: &Path, is_installer: bool) -> Result<
         .ok_or_else(|| "Failed to resolve install directory".to_string())?;
     let pid = std::process::id();
 
-    let updates_dir = std::env::temp_dir().join("diff-updates");
+    let updates_dir = downloaded_path
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| std::env::temp_dir().join("diff-updates"));
     std::fs::create_dir_all(&updates_dir)
         .map_err(|e| format!("Failed to create updater script dir: {e}"))?;
-    let script_path = updates_dir.join("apply-update.ps1");
+    let script_path = updates_dir.join(format!("apply-update-{pid}.ps1"));
 
     let script = build_self_update_script(
         pid,
@@ -912,15 +1046,52 @@ mod tests {
     }
 
     #[test]
-    fn parses_default_pinned_minisign_public_key() {
+    fn parses_default_pinned_minisign_public_key_and_handles_empty_env_override() {
         parse_verifying_key(DEFAULT_UPDATE_PUBLIC_KEY)
             .expect("default pinned minisign public key must parse cleanly");
+        parse_verifying_key(configured_public_key())
+            .expect("configured public key must always parse cleanly");
+
+        // Missing, empty, and whitespace-only DIFF_UPDATE_PUBLIC_KEY must fall back to default.
+        assert_eq!(
+            resolve_configured_public_key(None),
+            DEFAULT_UPDATE_PUBLIC_KEY
+        );
+        assert_eq!(
+            resolve_configured_public_key(Some("")),
+            DEFAULT_UPDATE_PUBLIC_KEY
+        );
+        assert_eq!(
+            resolve_configured_public_key(Some("   \t\r\n  ")),
+            DEFAULT_UPDATE_PUBLIC_KEY
+        );
+        assert_eq!(
+            resolve_configured_public_key(Some("  custom-key  ")),
+            "custom-key"
+        );
+
         assert!(parse_verifying_key("").is_err());
+        assert!(parse_verifying_key("   ").is_err());
         assert!(parse_verifying_key("not-valid-base64!!!").is_err());
+        // All-zero 32-byte key must be rejected.
+        assert!(parse_verifying_key(&BASE64.encode([0u8; 32])).is_err());
     }
 
     #[test]
-    fn signed_update_verification_accepts_valid_and_rejects_tampered_or_missing() {
+    fn signing_key_public_key_matching_detects_mismatch() {
+        let key_a = Ed25519KeyPair::from_seed_unchecked(&[11u8; 32]).unwrap();
+        let key_b = Ed25519KeyPair::from_seed_unchecked(&[22u8; 32]).unwrap();
+        let pub_a = signing_key_public_base64(&key_a);
+        let pub_b = signing_key_public_base64(&key_b);
+
+        verify_signing_key_matches_public_key(&key_a, &pub_a)
+            .expect("matching keypair must verify");
+        assert!(verify_signing_key_matches_public_key(&key_a, &pub_b).is_err());
+        assert!(verify_signing_key_matches_public_key(&key_a, DEFAULT_UPDATE_PUBLIC_KEY).is_err());
+    }
+
+    #[test]
+    fn signed_update_verification_rejects_all_tamper_and_metadata_attacks() {
         let dir = test_temp_dir("sig");
         let artifact = dir.join("diff-0.3.0-setup.exe");
         std::fs::write(&artifact, b"synthetic-signed-installer-payload-v1").unwrap();
@@ -938,12 +1109,50 @@ mod tests {
         assert_eq!(verified.file, "diff-0.3.0-setup.exe");
         assert_eq!(verified.size, 37);
 
-        // 2. Missing / empty signature is rejected.
+        // 2. Missing / empty signature or invalid JSON metadata is rejected.
         assert!(
             verify_artifact_signature(&artifact, "diff-0.3.0-setup.exe", b"", &pub_b64).is_err()
         );
+        assert!(
+            verify_artifact_signature(&artifact, "diff-0.3.0-setup.exe", b"{bad-json", &pub_b64)
+                .is_err()
+        );
 
-        // 3. Wrong public key is rejected.
+        // 3. Unsupported signature version or algorithm is rejected.
+        let mut bad_ver = sig.clone();
+        bad_ver.version = 2;
+        assert!(
+            verify_signature_envelope_metadata(
+                "diff-0.3.0-setup.exe",
+                &serde_json::to_vec(&bad_ver).unwrap(),
+                &pub_b64
+            )
+            .is_err()
+        );
+        let mut bad_alg = sig.clone();
+        bad_alg.algorithm = "sha256-only".into();
+        assert!(
+            verify_signature_envelope_metadata(
+                "diff-0.3.0-setup.exe",
+                &serde_json::to_vec(&bad_alg).unwrap(),
+                &pub_b64
+            )
+            .is_err()
+        );
+
+        // 4. Oversized declared size is rejected before downloading.
+        let mut huge = sig.clone();
+        huge.size = MAX_UPDATE_ARCHIVE_BYTES + 1;
+        assert!(
+            verify_signature_envelope_metadata(
+                "diff-0.3.0-setup.exe",
+                &serde_json::to_vec(&huge).unwrap(),
+                &pub_b64
+            )
+            .is_err()
+        );
+
+        // 5. Wrong public key is rejected.
         let other_key = Ed25519KeyPair::from_seed_unchecked(&[9u8; 32]).unwrap();
         let other_pub = BASE64.encode(other_key.public_key().as_ref());
         assert!(
@@ -951,20 +1160,31 @@ mod tests {
                 .is_err()
         );
 
-        // 4. Renamed/substituted filename is rejected.
+        // 6. Renamed/substituted or path-traversal filename is rejected.
         assert!(
             verify_artifact_signature(&artifact, "diff-0.3.1-setup.exe", &sig_json, &pub_b64)
                 .is_err()
         );
+        assert!(
+            verify_artifact_signature(&artifact, "../diff-0.3.0-setup.exe", &sig_json, &pub_b64)
+                .is_err()
+        );
 
-        // 5. Modified artifact bytes are rejected (even with identical length!).
+        // 7. Truncated download is rejected.
+        std::fs::write(&artifact, b"synthetic-signed-").unwrap();
+        assert!(
+            verify_artifact_signature(&artifact, "diff-0.3.0-setup.exe", &sig_json, &pub_b64)
+                .is_err()
+        );
+
+        // 8. Modified artifact bytes are rejected (even with identical length!).
         std::fs::write(&artifact, b"synthetic-TAMPER-installer-payload-v1").unwrap();
         assert!(
             verify_artifact_signature(&artifact, "diff-0.3.0-setup.exe", &sig_json, &pub_b64)
                 .is_err()
         );
 
-        // 6. Corrupted signature bytes are rejected.
+        // 9. Corrupted signature bytes are rejected.
         std::fs::write(&artifact, b"synthetic-signed-installer-payload-v1").unwrap();
         let mut bad_sig = sig.clone();
         bad_sig.signature = BASE64.encode([0u8; 64]);
@@ -975,6 +1195,66 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn installer_rollback_preserves_working_installation_on_failed_installer() {
+        let root = test_temp_dir("inst-rollback");
+        let install_dir = root.join("install");
+        let updates_dir = root.join("updates");
+        std::fs::create_dir_all(&install_dir).unwrap();
+        std::fs::create_dir_all(&updates_dir).unwrap();
+
+        let desktop = install_dir.join("diff-desktop.exe");
+        let service = install_dir.join("diff-service.exe");
+        let overlay = install_dir.join("diff-overlay.exe");
+        std::fs::write(&desktop, b"working-desktop-v1").unwrap();
+        std::fs::write(&service, b"working-service-v1").unwrap();
+        std::fs::write(&overlay, b"working-overlay-v1").unwrap();
+
+        // Synthetic failing installer script (.cmd) that deletes diff-desktop.exe and exits 1.
+        let failing_installer = updates_dir.join("failing-setup.cmd");
+        std::fs::write(
+            &failing_installer,
+            format!(
+                "@echo off\r\ndel /f /q \"{}\"\r\nexit /b 1\r\n",
+                desktop.display()
+            ),
+        )
+        .unwrap();
+
+        let dummy_relaunch = root.join("never-exists.exe");
+        let script = build_self_update_script(
+            999_998,
+            &failing_installer,
+            &install_dir,
+            &dummy_relaunch,
+            &updates_dir,
+            true,
+        );
+        let script_path = updates_dir.join("test-inst-rollback.ps1");
+        std::fs::write(&script_path, script).unwrap();
+
+        let status = std::process::Command::new("powershell.exe")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+            ])
+            .arg(&script_path)
+            .status()
+            .expect("run installer rollback script");
+        assert!(status.success());
+
+        assert_eq!(std::fs::read(&desktop).unwrap(), b"working-desktop-v1");
+        assert_eq!(std::fs::read(&service).unwrap(), b"working-service-v1");
+        assert_eq!(std::fs::read(&overlay).unwrap(), b"working-overlay-v1");
+        assert!(updates_dir.join("last-update-error.log").exists());
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[cfg(windows)]

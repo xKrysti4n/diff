@@ -13,16 +13,23 @@ use image::{Frame, Rgba, RgbaImage};
 use smallvec::SmallVec;
 
 fn rgb_from_hex(hex: u32) -> (u8, u8, u8) {
-    (((hex >> 16) & 0xff) as u8, ((hex >> 8) & 0xff) as u8, (hex & 0xff) as u8)
+    (
+        ((hex >> 16) & 0xff) as u8,
+        ((hex >> 8) & 0xff) as u8,
+        (hex & 0xff) as u8,
+    )
 }
 
 fn to_render_image(img: RgbaImage) -> Arc<RenderImage> {
     Arc::new(RenderImage::new(SmallVec::from_elem(Frame::new(img), 1)))
 }
 
+type DitherRuleCache = Mutex<HashMap<(u32, u8, bool), Arc<RenderImage>>>;
+type AccentDitherCache = Mutex<HashMap<(u32, bool), Arc<RenderImage>>>;
+
 /// `.dither-rule`: 3px tall dot-matrix divider (3x3 px pitch) with optional horizontal edge fade.
 pub fn dither_rule_image(color_hex: u32, max_alpha: f32, fade_edges: bool) -> Arc<RenderImage> {
-    static CACHE: OnceLock<Mutex<HashMap<(u32, u8, bool), Arc<RenderImage>>>> = OnceLock::new();
+    static CACHE: OnceLock<DitherRuleCache> = OnceLock::new();
     let alpha_key = (max_alpha.clamp(0.0, 1.0) * 255.0).round() as u8;
     let map = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
     if let Some(hit) = map.lock().unwrap().get(&(color_hex, alpha_key, fade_edges)) {
@@ -121,7 +128,7 @@ pub fn tier_cell_dither_image(tier_hex: u32) -> Arc<RenderImage> {
 /// `.bv-choice.is-on::before` / `.df-variant.is-on::before`:
 /// 4x4 px accented dot-matrix texture (`top_right = true` for Build cards, `false` for left-fade rows).
 pub fn accent_dither_overlay_image(accent_hex: u32, top_right: bool) -> Arc<RenderImage> {
-    static CACHE: OnceLock<Mutex<HashMap<(u32, bool), Arc<RenderImage>>>> = OnceLock::new();
+    static CACHE: OnceLock<AccentDitherCache> = OnceLock::new();
     let map = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
     if let Some(hit) = map.lock().unwrap().get(&(accent_hex, top_right)) {
         return Arc::clone(hit);

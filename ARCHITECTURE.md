@@ -5,7 +5,7 @@ This document defines the production contract for diff on Windows x64. The deskt
 ```mermaid
 flowchart LR
     UI[diff-desktop · GPUI] <-->|UI pipe| S[diff-service · tray]
-    S <-->|HUD pipe| H[diff-overlay · egui / DX12]
+    S <-->|HUD pipe| H[diff-overlay · egui / D3D11]
     S --> C[diff-core]
     S --> L[diff-league]
     L --> Game[League Client]

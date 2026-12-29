@@ -9,7 +9,7 @@ use crate::CoreError;
 #[async_trait]
 pub trait MetaDataProvider: Send + Sync {
     async fn get_tier_list(&self, filter: &TierListFilter)
-        -> Result<Vec<TierListEntry>, CoreError>;
+    -> Result<Vec<TierListEntry>, CoreError>;
 
     async fn get_champion_build(
         &self,

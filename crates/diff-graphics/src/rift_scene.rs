@@ -214,7 +214,12 @@ pub fn atmosphere(raw_hour: f64) -> Atmosphere {
         ((hour + 3.65) % 24.0) / 9.25
     };
     let elevation = (p * std::f64::consts::PI).sin().max(0.0);
-    let mx = if sun { 293.0 + 34.0 * p } else { 293.0 + 49.0 * p }.round() as i32;
+    let mx = if sun {
+        293.0 + 34.0 * p
+    } else {
+        293.0 + 49.0 * p
+    }
+    .round() as i32;
     let my = if sun {
         56.0 - 32.0 * elevation.powf(0.38)
     } else {
@@ -229,17 +234,21 @@ pub fn atmosphere(raw_hour: f64) -> Atmosphere {
         my,
         stars: mix(n1, n2, f),
         hour,
-        daylight: if sun { clamp(elevation * 3.0, 0.0, 1.0) } else { 0.0 },
+        daylight: if sun {
+            clamp(elevation * 3.0, 0.0, 1.0)
+        } else {
+            0.0
+        },
     }
 }
 
 /// Returns local wall-clock `(hour_float, ms_until_next_minute)`.
 /// Honors optional `DIFF_SCENE_HOUR` environment variable for deterministic visual comparison.
 pub fn current_local_hour_and_next_tick_ms() -> (f64, u64) {
-    if let Ok(raw) = std::env::var("DIFF_SCENE_HOUR") {
-        if let Ok(h) = raw.trim().parse::<f64>() {
-            return (((h % 24.0) + 24.0) % 24.0, 60_000);
-        }
+    if let Ok(raw) = std::env::var("DIFF_SCENE_HOUR")
+        && let Ok(h) = raw.trim().parse::<f64>()
+    {
+        return (((h % 24.0) + 24.0) % 24.0, 60_000);
     }
 
     #[cfg(windows)]
@@ -272,7 +281,7 @@ pub fn current_local_hour_and_next_tick_ms() -> (f64, u64) {
         let hour = st.w_hour as f64 + st.w_minute as f64 / 60.0;
         let elapsed_ms = st.w_second as u64 * 1000 + st.w_milliseconds as u64;
         let delay = 60_026u64.saturating_sub(elapsed_ms).max(1_000);
-        return (hour, delay);
+        (hour, delay)
     }
 
     #[cfg(not(windows))]
@@ -386,10 +395,9 @@ impl Atlas {
             let (x2, y2) = coords[k + 1];
             for i in x..x2 {
                 wobble = wobble * 0.68 + (self.random() - 0.5) * rough;
-                let height = (y as f64
-                    + ((y2 - y) as f64 * (i - x) as f64) / (x2 - x) as f64
-                    + wobble)
-                    .round() as i32;
+                let height =
+                    (y as f64 + ((y2 - y) as f64 * (i - x) as f64) / (x2 - x) as f64 + wobble)
+                        .round() as i32;
                 for j in height..(self.h as i32) {
                     let frac = ((j - height) as f64 / 18.0).min(1.0);
                     self.set(i as f64, j as f64, base + haze * frac);
@@ -434,7 +442,13 @@ impl Atlas {
             (height - 5) as f64,
             1.53,
         );
-        self.rect((x - r) as f64, (y + 7) as f64, 2.0, (height - 6) as f64, 3.0);
+        self.rect(
+            (x - r) as f64,
+            (y + 7) as f64,
+            2.0,
+            (height - 6) as f64,
+            3.0,
+        );
         for i in -r..=r {
             self.line((x + i) as f64, (y + 8) as f64, x as f64, y as f64, 1.34);
         }
@@ -457,7 +471,7 @@ impl Atlas {
         let mut k = y + 12;
         while k < base - 1 {
             let mut i = x - r + 1;
-            while i <= x + r - 1 {
+            while i < x + r {
                 let tone = if self.roll(3) == 0 { 6.7 } else { 0.6 };
                 self.rect(i as f64, k as f64, 1.0, 2.0, tone);
                 i += 2;
@@ -471,11 +485,29 @@ impl Atlas {
             for kk in 0..(y - 8) {
                 self.set(x as f64, kk as f64, 5.6);
             }
-            self.line((x - 4) as f64, (y - 5) as f64, (x + 4) as f64, (y - 5) as f64, 8.1);
+            self.line(
+                (x - 4) as f64,
+                (y - 5) as f64,
+                (x + 4) as f64,
+                (y - 5) as f64,
+                8.1,
+            );
             self.set(x as f64, (y - 5) as f64, 12.0);
         } else if height >= 17 {
-            self.line(x as f64, (y - 3) as f64, (x + 4) as f64, (y - 2) as f64, 2.0);
-            self.line((x + 1) as f64, (y - 2) as f64, (x + 6) as f64, (y - 2) as f64, 2.0);
+            self.line(
+                x as f64,
+                (y - 3) as f64,
+                (x + 4) as f64,
+                (y - 2) as f64,
+                2.0,
+            );
+            self.line(
+                (x + 1) as f64,
+                (y - 2) as f64,
+                (x + 6) as f64,
+                (y - 2) as f64,
+                2.0,
+            );
             self.set((x + 1) as f64, (y - 1) as f64, 2.0);
         }
     }
@@ -533,7 +565,12 @@ pub fn render_rift_bgra(light: &Atmosphere) -> RgbaImage {
             d.set(x as f64, y as f64, lum);
         }
     }
-    d.glow(mx, my, if sun { 80 } else { 110 }, if sun { 1.7 } else { 3.05 });
+    d.glow(
+        mx,
+        my,
+        if sun { 80 } else { 110 },
+        if sun { 1.7 } else { 3.05 },
+    );
 
     for i in 0..190 {
         let x = d.roll(w as i32);
@@ -966,7 +1003,13 @@ pub fn render_valley_bgra(light: &Atmosphere, east: bool) -> RgbaImage {
             let mut j = 4;
             while j < height - 1 {
                 let lit = d.roll(4) == 1;
-                d.rect((x + kx) as f64, (y + j) as f64, 1.0, 3.0, if lit { 7.2 } else { 0.68 });
+                d.rect(
+                    (x + kx) as f64,
+                    (y + j) as f64,
+                    1.0,
+                    3.0,
+                    if lit { 7.2 } else { 0.68 },
+                );
                 if lit {
                     d.glow(x + kx, y + j, 4, 1.0);
                 }
@@ -1041,44 +1084,45 @@ pub fn render_valley_bgra(light: &Atmosphere, east: bool) -> RgbaImage {
         }
     };
 
-    let cliffs = |d: &mut Atlas, path: &[(i32, i32)], base: f64, depth: f64, dir: i32| -> Vec<Option<i32>> {
-        let mut heights = vec![None; w];
-        for k in 1..path.len() {
-            let (x, y) = path[k - 1];
-            let (x2, y2) = path[k];
-            let mut offset = 0;
-            for i in x..x2 {
-                if d.roll(4) == 0 {
-                    offset = d.roll(6) - 3;
-                }
-                let top = mix(y as f64, y2 as f64, (i - x) as f64 / (x2 - x) as f64).round()
-                    as i32
-                    + offset
-                    + d.roll(2);
-                if i >= 0 && (i as usize) < w {
-                    heights[i as usize] = Some(top);
-                }
-                let crag = d.random() * 0.48
-                    + (i as f64 * 0.68).sin() * 0.22
-                    + (i as f64 * 0.28).cos() * 0.18;
-                let len = (d.roll(80) + 10) as f64;
-                for j in top..(h as i32) {
-                    let amt = clamp(1.0 - (j - top) as f64 / len, 0.0, 1.0) * crag;
-                    let v = base + depth * clamp((j - top) as f64 / 100.0, 0.0, 1.0) + amt;
-                    d.set(i as f64, j as f64, v);
-                }
-                if (y2 > y) == (dir > 0) {
-                    let rh = 1 + d.roll(4);
-                    d.rect(i as f64, top as f64, 1.0, rh as f64, base + 1.1);
-                }
-                if d.roll(4) == 0 {
-                    let ph = d.roll(13) + 4;
-                    d.pine(i as f64, (top + 2) as f64, ph as f64, base + 0.14);
+    let cliffs =
+        |d: &mut Atlas, path: &[(i32, i32)], base: f64, depth: f64, dir: i32| -> Vec<Option<i32>> {
+            let mut heights = vec![None; w];
+            for k in 1..path.len() {
+                let (x, y) = path[k - 1];
+                let (x2, y2) = path[k];
+                let mut offset = 0;
+                for i in x..x2 {
+                    if d.roll(4) == 0 {
+                        offset = d.roll(6) - 3;
+                    }
+                    let top = mix(y as f64, y2 as f64, (i - x) as f64 / (x2 - x) as f64).round()
+                        as i32
+                        + offset
+                        + d.roll(2);
+                    if i >= 0 && (i as usize) < w {
+                        heights[i as usize] = Some(top);
+                    }
+                    let crag = d.random() * 0.48
+                        + (i as f64 * 0.68).sin() * 0.22
+                        + (i as f64 * 0.28).cos() * 0.18;
+                    let len = (d.roll(80) + 10) as f64;
+                    for j in top..(h as i32) {
+                        let amt = clamp(1.0 - (j - top) as f64 / len, 0.0, 1.0) * crag;
+                        let v = base + depth * clamp((j - top) as f64 / 100.0, 0.0, 1.0) + amt;
+                        d.set(i as f64, j as f64, v);
+                    }
+                    if (y2 > y) == (dir > 0) {
+                        let rh = 1 + d.roll(4);
+                        d.rect(i as f64, top as f64, 1.0, rh as f64, base + 1.1);
+                    }
+                    if d.roll(4) == 0 {
+                        let ph = d.roll(13) + 4;
+                        d.pine(i as f64, (top + 2) as f64, ph as f64, base + 0.14);
+                    }
                 }
             }
-        }
-        heights
-    };
+            heights
+        };
 
     let woods = |d: &mut Atlas, path: &[(i32, i32)], base: f64, n: i32, width: i32, factor: f64| {
         let surface = cliffs(d, path, base, 0.25, 1);
@@ -1222,7 +1266,13 @@ pub fn render_valley_bgra(light: &Atmosphere, east: bool) -> RgbaImage {
         let y = 91 + d.roll(28);
         let l = d.roll(3) + 1;
         d.line((x - l) as f64, y as f64, x as f64, (y + 1) as f64, 1.35);
-        d.line(x as f64, (y + 1) as f64, (x + l + 1) as f64, (y - 1) as f64, 1.35);
+        d.line(
+            x as f64,
+            (y + 1) as f64,
+            (x + l + 1) as f64,
+            (y - 1) as f64,
+            1.35,
+        );
     }
 
     if east {
@@ -1409,7 +1459,13 @@ pub fn render_valley_bgra(light: &Atmosphere, east: bool) -> RgbaImage {
             for j in 0..20 {
                 let span = ((j as f64 * 0.23).floor() as i32).max(1);
                 let base = x + (s as f64 * (20 - j) as f64 * 0.16).round() as i32;
-                d.rect((base - span) as f64, (140 + j) as f64, (span * 2) as f64, 1.0, 1.26);
+                d.rect(
+                    (base - span) as f64,
+                    (140 + j) as f64,
+                    (span * 2) as f64,
+                    1.0,
+                    1.26,
+                );
                 d.set((base - s * span) as f64, (140 + j) as f64, 3.9);
             }
             polyline(
@@ -1563,7 +1619,12 @@ pub fn render_valley_bgra(light: &Atmosphere, east: bool) -> RgbaImage {
             88,
             1.0,
         );
-        for &(x, y, a) in &[(147, 437, 158), (127, 447, 104), (99, 485, 101), (19, 506, 84)] {
+        for &(x, y, a) in &[
+            (147, 437, 158),
+            (127, 447, 104),
+            (99, 485, 101),
+            (19, 506, 84),
+        ] {
             d.pine(x as f64, y as f64, a as f64, 0.11);
         }
     } else {
@@ -1617,7 +1678,10 @@ pub fn render_valley_bgra(light: &Atmosphere, east: bool) -> RgbaImage {
             let falloff = clamp(inner / 78.0, 0.0, 1.0);
             let blend = falloff * falloff * (3.0 - 2.0 * falloff);
             let base = clamp((h - y) as f64 / 66.0, 0.0, 1.0);
-            v * base * blend * (0.87 + 0.04 * stars) * (0.86 + 0.14 * clamp(y as f64 / 71.0, 0.0, 1.0))
+            v * base
+                * blend
+                * (0.87 + 0.04 * stars)
+                * (0.86 + 0.14 * clamp(y as f64 / 71.0, 0.0, 1.0))
         },
         |x, _y| {
             // Replicates CSS mask-image: linear-gradient(to left/right, transparent, #000 38%)

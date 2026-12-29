@@ -21,13 +21,11 @@ gpui = "=0.3.0"
 gpui-base = { version = "1.1.0", default-features = false, features = ["gpui-pre"] }
 gpui-component = { version = "1.1.0", default-features = false, features = ["gpui-pre"] }
 gpui_platform_windows = "=0.3.0"
-image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
 raw-window-handle = "0.6"
 reqwest.workspace = true
 ring.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-smallvec = "1"
 tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
@@ -50,3 +48,4 @@ winresource.workspace = true
 gpui = { version = "=0.3.0", features = ["test-support"] }
 gpui-base = { version = "1.1.0", default-features = false, features = ["gpui-pre", "test-support"] }
 gpui-component = { version = "1.1.0", default-features = false, features = ["gpui-pre", "test-support"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }

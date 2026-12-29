@@ -5,16 +5,16 @@ use diff_core::AppCore;
 use diff_types::{AppEvent, AppPhase, ChampionId, GameMode, LcuStatus};
 use futures_util::{SinkExt, StreamExt};
 use tokio::sync::RwLock;
+use tokio_tungstenite::Connector;
+use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::HeaderValue;
-use tokio_tungstenite::tungstenite::Message;
-use tokio_tungstenite::Connector;
 use tracing::{debug, info, warn};
 
 use crate::lcu::client::LcuClient;
 use crate::lcu::lockfile::find_lockfile;
 use crate::lcu::models::{
-    map_champ_select_to_draft, map_gameflow_phase, map_queue_to_game_mode, LcuChampSelectSession,
+    LcuChampSelectSession, map_champ_select_to_draft, map_gameflow_phase, map_queue_to_game_mode,
 };
 
 #[derive(Clone, Default)]
@@ -206,11 +206,11 @@ async fn run_ws_loop(
             if core.get_config().await.mock_mode {
                 continue;
             }
-            if let Some(data) = payload.get("data") {
-                if let Ok(session) = serde_json::from_value::<LcuChampSelectSession>(data.clone()) {
-                    let mode = resolve_game_mode(client).await;
-                    publish_draft_and_auto_import(core, session, mode, last_auto_imported).await;
-                }
+            if let Some(data) = payload.get("data")
+                && let Ok(session) = serde_json::from_value::<LcuChampSelectSession>(data.clone())
+            {
+                let mode = resolve_game_mode(client).await;
+                publish_draft_and_auto_import(core, session, mode, last_auto_imported).await;
             }
         }
     }
@@ -276,28 +276,26 @@ async fn publish_draft_and_auto_import(
     core.bus.publish(AppEvent::DraftUpdated(draft));
 
     // Auto-import runes & spells once when local player locks in a champion
-    if let Some(slot) = local_slot {
-        if let Some(champ_id) = slot.champion_id {
-            if slot.completed && *last_auto_imported != Some((champ_id, mode)) {
-                *last_auto_imported = Some((champ_id, mode));
-                let cfg = core.get_config().await;
-                if cfg.auto_import_runes {
-                    if let Err(err) = core
-                        .import_champion_runes(champ_id, mode, slot.assigned_role)
-                        .await
-                    {
-                        warn!(error = %err, "Auto-import runes failed");
-                    }
-                }
-                if cfg.auto_import_spells {
-                    if let Err(err) = core
-                        .import_champion_spells(champ_id, mode, slot.assigned_role)
-                        .await
-                    {
-                        warn!(error = %err, "Auto-import spells failed");
-                    }
-                }
-            }
+    if let Some(slot) = local_slot
+        && let Some(champ_id) = slot.champion_id
+        && slot.completed
+        && *last_auto_imported != Some((champ_id, mode))
+    {
+        *last_auto_imported = Some((champ_id, mode));
+        let cfg = core.get_config().await;
+        if cfg.auto_import_runes
+            && let Err(err) = core
+                .import_champion_runes(champ_id, mode, slot.assigned_role)
+                .await
+        {
+            warn!(error = %err, "Auto-import runes failed");
+        }
+        if cfg.auto_import_spells
+            && let Err(err) = core
+                .import_champion_spells(champ_id, mode, slot.assigned_role)
+                .await
+        {
+            warn!(error = %err, "Auto-import spells failed");
         }
     }
 }

@@ -3,7 +3,7 @@
 //! Supports both square game icons (champions, items, runes, spells, augments) and
 //! Bayer 4x4 dithered hero splash backdrops.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -49,18 +49,22 @@ pub enum ImageLookup {
     Failed,
 }
 
+/// Cap on remembered failed image URLs so repeated bad URLs cannot grow unboundedly.
+const MAX_FAILED_URLS: usize = 1024;
+
 struct CachedEntry {
     image: Arc<RenderImage>,
     decoded_bytes: usize,
     gpu_texture_bytes: usize,
+    last_used: u64,
 }
 
 struct CacheInner {
     entries: HashMap<String, CachedEntry>,
-    lru: VecDeque<String>,
     in_flight: HashSet<String>,
     failed: HashSet<String>,
     pending_gpu_drops: Vec<Arc<RenderImage>>,
+    access_seq: u64,
     decoded_bytes: usize,
     gpu_texture_bytes: usize,
     max_decoded_bytes: usize,
@@ -74,10 +78,10 @@ impl CacheInner {
     fn new(max_decoded_bytes: usize, max_gpu_bytes: usize) -> Self {
         Self {
             entries: HashMap::new(),
-            lru: VecDeque::new(),
             in_flight: HashSet::new(),
             failed: HashSet::new(),
             pending_gpu_drops: Vec::new(),
+            access_seq: 0,
             decoded_bytes: 0,
             gpu_texture_bytes: 0,
             max_decoded_bytes,
@@ -88,11 +92,18 @@ impl CacheInner {
         }
     }
 
-    fn touch(&mut self, key: &str) {
-        if let Some(pos) = self.lru.iter().position(|k| k == key) {
-            self.lru.remove(pos);
+    #[inline]
+    fn next_seq(&mut self) -> u64 {
+        self.access_seq = self.access_seq.wrapping_add(1);
+        self.access_seq
+    }
+
+    fn record_failure(&mut self, key: String) {
+        self.in_flight.remove(&key);
+        if self.failed.len() >= MAX_FAILED_URLS {
+            self.failed.clear();
         }
-        self.lru.push_back(key.to_string());
+        self.failed.insert(key);
     }
 
     fn insert(
@@ -111,26 +122,32 @@ impl CacheInner {
             self.pending_gpu_drops.push(old.image);
         }
 
+        let seq = self.next_seq();
         self.decoded_bytes += decoded_bytes;
         self.gpu_texture_bytes += gpu_texture_bytes;
         self.entries.insert(
-            key.clone(),
+            key,
             CachedEntry {
                 image,
                 decoded_bytes,
                 gpu_texture_bytes,
+                last_used: seq,
             },
         );
-        self.touch(&key);
         self.evict_over_budget();
     }
 
     fn evict_over_budget(&mut self) {
         while (self.decoded_bytes > self.max_decoded_bytes
             || self.gpu_texture_bytes > self.max_gpu_bytes)
-            && self.lru.len() > 1
+            && self.entries.len() > 1
         {
-            let Some(oldest_key) = self.lru.pop_front() else {
+            let Some(oldest_key) = self
+                .entries
+                .iter()
+                .min_by_key(|(_, entry)| entry.last_used)
+                .map(|(k, _)| k.clone())
+            else {
                 break;
             };
             if let Some(evicted) = self.entries.remove(&oldest_key) {
@@ -202,11 +219,7 @@ impl SharedImageCache {
     }
 
     /// Lookup or request a game icon (cropped 4.5% to strip black Riot border, resized to 96x96).
-    pub fn get_or_request(
-        self: &Arc<Self>,
-        url: &str,
-        rt: &tokio::runtime::Handle,
-    ) -> ImageLookup {
+    pub fn get_or_request(self: &Arc<Self>, url: &str, rt: &tokio::runtime::Handle) -> ImageLookup {
         self.get_or_request_icon_mode(url, true, rt)
     }
 
@@ -227,10 +240,12 @@ impl SharedImageCache {
     ) -> ImageLookup {
         let should_spawn = {
             let mut g = self.inner.lock().unwrap();
-            if let Some(img) = g.entries.get(url).map(|e| e.image.clone()) {
+            if g.entries.contains_key(url) {
+                let seq = g.next_seq();
                 g.hits += 1;
-                g.touch(url);
-                return ImageLookup::Ready(img);
+                let entry = g.entries.get_mut(url).unwrap();
+                entry.last_used = seq;
+                return ImageLookup::Ready(entry.image.clone());
             }
             if g.failed.contains(url) {
                 return ImageLookup::Failed;
@@ -264,10 +279,12 @@ impl SharedImageCache {
         let cache_key = format!("draft_card:{url}");
         let should_spawn = {
             let mut g = self.inner.lock().unwrap();
-            if let Some(img) = g.entries.get(&cache_key).map(|e| e.image.clone()) {
+            if g.entries.contains_key(&cache_key) {
+                let seq = g.next_seq();
                 g.hits += 1;
-                g.touch(&cache_key);
-                return ImageLookup::Ready(img);
+                let entry = g.entries.get_mut(&cache_key).unwrap();
+                entry.last_used = seq;
+                return ImageLookup::Ready(entry.image.clone());
             }
             if g.failed.contains(&cache_key) {
                 return ImageLookup::Failed;
@@ -303,10 +320,12 @@ impl SharedImageCache {
         let cache_key = format!("draft_lane:{side}:{url}");
         let should_spawn = {
             let mut g = self.inner.lock().unwrap();
-            if let Some(img) = g.entries.get(&cache_key).map(|e| e.image.clone()) {
+            if g.entries.contains_key(&cache_key) {
+                let seq = g.next_seq();
                 g.hits += 1;
-                g.touch(&cache_key);
-                return ImageLookup::Ready(img);
+                let entry = g.entries.get_mut(&cache_key).unwrap();
+                entry.last_used = seq;
+                return ImageLookup::Ready(entry.image.clone());
             }
             if g.failed.contains(&cache_key) {
                 return ImageLookup::Failed;
@@ -345,10 +364,12 @@ impl SharedImageCache {
         let cache_key = format!("bayer_splash:{region:?}:{url}");
         let should_spawn = {
             let mut g = self.inner.lock().unwrap();
-            if let Some(img) = g.entries.get(&cache_key).map(|e| e.image.clone()) {
+            if g.entries.contains_key(&cache_key) {
+                let seq = g.next_seq();
                 g.hits += 1;
-                g.touch(&cache_key);
-                return ImageLookup::Ready(img);
+                let entry = g.entries.get_mut(&cache_key).unwrap();
+                entry.last_used = seq;
+                return ImageLookup::Ready(entry.image.clone());
             }
             if g.failed.contains(&cache_key) {
                 return ImageLookup::Failed;
@@ -366,7 +387,13 @@ impl SharedImageCache {
             let url_owned = url.to_string();
             rt.spawn(async move {
                 cache
-                    .load_dithered_splash_off_thread(cache_key, url_owned, region, cross, champion_key)
+                    .load_dithered_splash_off_thread(
+                        cache_key,
+                        url_owned,
+                        region,
+                        cross,
+                        champion_key,
+                    )
                     .await;
             });
         }
@@ -419,8 +446,7 @@ impl SharedImageCache {
                     None => {
                         warn!(%url, "Failed to decode game icon");
                         let mut g = self.inner.lock().unwrap();
-                        g.in_flight.remove(&url);
-                        g.failed.insert(url);
+                        g.record_failure(url);
                         self.notify.notify_waiters();
                     }
                 }
@@ -428,8 +454,7 @@ impl SharedImageCache {
             Err(err) => {
                 debug!(%url, error = %err, "Failed to fetch game icon");
                 let mut g = self.inner.lock().unwrap();
-                g.in_flight.remove(&url);
-                g.failed.insert(url);
+                g.record_failure(url);
                 self.notify.notify_waiters();
             }
         }
@@ -443,8 +468,47 @@ impl SharedImageCache {
 
         match self.read_or_fetch(&url).await {
             Ok(raw) => {
+                let decoded = tokio::task::spawn_blocking(move || decode_draft_card_bgra(&raw))
+                    .await
+                    .ok()
+                    .and_then(|r| r.ok());
+                match decoded {
+                    Some((img, decoded_bytes, gpu_texture_bytes)) => {
+                        let render_img =
+                            Arc::new(RenderImage::new(SmallVec::from_elem(Frame::new(img), 1)));
+                        {
+                            let mut g = self.inner.lock().unwrap();
+                            g.insert(cache_key, render_img, decoded_bytes, gpu_texture_bytes);
+                        }
+                        self.notify.notify_waiters();
+                    }
+                    None => {
+                        warn!(%url, "Failed to decode draft card artwork");
+                        let mut g = self.inner.lock().unwrap();
+                        g.record_failure(cache_key);
+                        self.notify.notify_waiters();
+                    }
+                }
+            }
+            Err(err) => {
+                debug!(%url, error = %err, "Failed to fetch draft card artwork");
+                let mut g = self.inner.lock().unwrap();
+                g.record_failure(cache_key);
+                self.notify.notify_waiters();
+            }
+        }
+    }
+
+    async fn load_draft_lane_off_thread(&self, cache_key: String, url: String, is_enemy: bool) {
+        let _permit = match self.semaphore.acquire().await {
+            Ok(p) => p,
+            Err(_) => return,
+        };
+
+        match self.read_or_fetch(&url).await {
+            Ok(raw) => {
                 let decoded =
-                    tokio::task::spawn_blocking(move || decode_draft_card_bgra(&raw))
+                    tokio::task::spawn_blocking(move || decode_draft_lane_bgra(&raw, is_enemy))
                         .await
                         .ok()
                         .and_then(|r| r.ok());
@@ -459,53 +523,9 @@ impl SharedImageCache {
                         self.notify.notify_waiters();
                     }
                     None => {
-                        warn!(%url, "Failed to decode draft card artwork");
-                        let mut g = self.inner.lock().unwrap();
-                        g.in_flight.remove(&cache_key);
-                        g.failed.insert(cache_key);
-                        self.notify.notify_waiters();
-                    }
-                }
-            }
-            Err(err) => {
-                debug!(%url, error = %err, "Failed to fetch draft card artwork");
-                let mut g = self.inner.lock().unwrap();
-                g.in_flight.remove(&cache_key);
-                g.failed.insert(cache_key);
-                self.notify.notify_waiters();
-            }
-        }
-    }
-
-    async fn load_draft_lane_off_thread(&self, cache_key: String, url: String, is_enemy: bool) {
-        let _permit = match self.semaphore.acquire().await {
-            Ok(p) => p,
-            Err(_) => return,
-        };
-
-        match self.read_or_fetch(&url).await {
-            Ok(raw) => {
-                let decoded = tokio::task::spawn_blocking(move || {
-                    decode_draft_lane_bgra(&raw, is_enemy)
-                })
-                .await
-                .ok()
-                .and_then(|r| r.ok());
-                match decoded {
-                    Some((img, decoded_bytes, gpu_texture_bytes)) => {
-                        let render_img =
-                            Arc::new(RenderImage::new(SmallVec::from_elem(Frame::new(img), 1)));
-                        {
-                            let mut g = self.inner.lock().unwrap();
-                            g.insert(cache_key, render_img, decoded_bytes, gpu_texture_bytes);
-                        }
-                        self.notify.notify_waiters();
-                    }
-                    None => {
                         warn!(%url, "Failed to decode draft lane splash");
                         let mut g = self.inner.lock().unwrap();
-                        g.in_flight.remove(&cache_key);
-                        g.failed.insert(cache_key);
+                        g.record_failure(cache_key);
                         self.notify.notify_waiters();
                     }
                 }
@@ -513,8 +533,7 @@ impl SharedImageCache {
             Err(err) => {
                 debug!(%url, error = %err, "Failed to fetch draft lane splash");
                 let mut g = self.inner.lock().unwrap();
-                g.in_flight.remove(&cache_key);
-                g.failed.insert(cache_key);
+                g.record_failure(cache_key);
                 self.notify.notify_waiters();
             }
         }
@@ -560,8 +579,7 @@ impl SharedImageCache {
                     None => {
                         warn!(%url, "Failed to decode/dither hero splash");
                         let mut g = self.inner.lock().unwrap();
-                        g.in_flight.remove(&cache_key);
-                        g.failed.insert(cache_key);
+                        g.record_failure(cache_key);
                         self.notify.notify_waiters();
                     }
                 }
@@ -569,8 +587,7 @@ impl SharedImageCache {
             Err(err) => {
                 debug!(%url, error = %err, "Failed to fetch hero splash");
                 let mut g = self.inner.lock().unwrap();
-                g.in_flight.remove(&cache_key);
-                g.failed.insert(cache_key);
+                g.record_failure(cache_key);
                 self.notify.notify_waiters();
             }
         }
@@ -632,12 +649,17 @@ fn decode_icon_bgra(raw: &[u8], crop_border: bool) -> Result<(RgbaImage, usize, 
         rgba
     };
     let mut resized = if base.width() != ICON_DECODE_DIM || base.height() != ICON_DECODE_DIM {
-        image::imageops::resize(&base, ICON_DECODE_DIM, ICON_DECODE_DIM, FilterType::Triangle)
+        image::imageops::resize(
+            &base,
+            ICON_DECODE_DIM,
+            ICON_DECODE_DIM,
+            FilterType::Triangle,
+        )
     } else {
         base
     };
 
-    for px in resized.chunks_exact_mut(4) {
+    for px in resized.as_chunks_mut::<4>().0 {
         px.swap(0, 2);
     }
 
@@ -647,13 +669,7 @@ fn decode_icon_bgra(raw: &[u8], crop_border: bool) -> Result<(RgbaImage, usize, 
 
 /// Cover-crop `src` into exact `(dst_w, dst_h)` using CSS `object-position: (pos_x, pos_y)`
 /// (in `0.0..=1.0`) with sharp `CatmullRom` resampling.
-fn cover_crop_resize(
-    src: &RgbaImage,
-    dst_w: u32,
-    dst_h: u32,
-    pos_x: f32,
-    pos_y: f32,
-) -> RgbaImage {
+fn cover_crop_resize(src: &RgbaImage, dst_w: u32, dst_h: u32, pos_x: f32, pos_y: f32) -> RgbaImage {
     let (sw, sh) = src.dimensions();
     let sw_f = sw.max(1) as f32;
     let sh_f = sh.max(1) as f32;
@@ -750,4 +766,58 @@ fn decode_draft_lane_bgra(raw: &[u8], is_enemy: bool) -> Result<(RgbaImage, usiz
 
     let (decoded_bytes, gpu_texture_bytes) = image_byte_accounting(&img);
     Ok((img, decoded_bytes, gpu_texture_bytes))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use image::Rgba;
+
+    #[test]
+    fn lru_cache_evicts_least_recently_used_and_queues_gpu_drops() {
+        // Each 64x64 BGRA image = 16,384 bytes decoded & GPU. Budget fits exactly 2 images.
+        let cache = SharedImageCache::new(32_768, 32_768);
+        let mk = |v: u8| RgbaImage::from_pixel(64, 64, Rgba([v, v, v, 255]));
+
+        cache.insert_bgra("a".into(), mk(1));
+        cache.insert_bgra("b".into(), mk(2));
+        assert_eq!(cache.stats().entry_count, 2);
+        assert_eq!(cache.stats().evictions, 0);
+
+        // Touch "a" by updating its timestamp via lookup-equivalent insert or direct inner check:
+        {
+            let mut g = cache.inner.lock().unwrap();
+            let seq = g.next_seq();
+            g.entries.get_mut("a").unwrap().last_used = seq;
+        }
+
+        // Inserting "c" must evict "b" (oldest) and keep "a" + "c".
+        cache.insert_bgra("c".into(), mk(3));
+        let stats = cache.stats();
+        assert_eq!(stats.entry_count, 2);
+        assert_eq!(stats.evictions, 1);
+        assert!(stats.decoded_bytes <= 32_768);
+        assert!(stats.gpu_texture_bytes <= 32_768);
+
+        let dropped = cache.take_evicted_gpu_images();
+        assert_eq!(dropped.len(), 1);
+        assert!(cache.take_evicted_gpu_images().is_empty());
+
+        let g = cache.inner.lock().unwrap();
+        assert!(g.entries.contains_key("a"));
+        assert!(!g.entries.contains_key("b"));
+        assert!(g.entries.contains_key("c"));
+    }
+
+    #[test]
+    fn failure_set_is_bounded() {
+        let cache = SharedImageCache::new(1024 * 1024, 1024 * 1024);
+        {
+            let mut g = cache.inner.lock().unwrap();
+            for i in 0..(MAX_FAILED_URLS + 10) {
+                g.record_failure(format!("https://example.invalid/{i}.png"));
+            }
+        }
+        assert!(cache.stats().failed_count <= MAX_FAILED_URLS);
+    }
 }

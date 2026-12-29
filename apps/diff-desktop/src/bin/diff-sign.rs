@@ -3,18 +3,32 @@
 //! Subcommands:
 //! - `diff-sign sign <artifact> [--key-env VAR]` — writes `<artifact>.sig` using an Ed25519 key.
 //! - `diff-sign verify <artifact> <sig> [--pubkey KEY]` — strictly verifies `<artifact>` against `<sig>`.
+//! - `diff-sign pubkey [--key-env VAR]` — prints the base64 Ed25519 public key for a signing key.
+//! - `diff-sign check-key [--key-env VAR] [--pubkey KEY]` — verifies that the signing key matches the trusted public key.
 
 use std::path::PathBuf;
 
 use diff_desktop::updater::{
-    configured_public_key, parse_signing_key, sign_artifact, verify_artifact_signature,
+    configured_public_key, parse_signing_key, sign_artifact, signing_key_public_base64,
+    verify_artifact_signature, verify_signing_key_matches_public_key,
 };
 
 fn usage() -> ! {
     eprintln!(
-        "Usage:\n  diff-sign sign <artifact> [--key-env DIFF_UPDATE_SIGNING_KEY]\n  diff-sign verify <artifact> <sig> [--pubkey <key>]"
+        "Usage:\n  diff-sign sign <artifact> [--key-env DIFF_UPDATE_SIGNING_KEY]\n  diff-sign verify <artifact> <sig> [--pubkey <key>]\n  diff-sign pubkey [--key-env DIFF_UPDATE_SIGNING_KEY]\n  diff-sign check-key [--key-env DIFF_UPDATE_SIGNING_KEY] [--pubkey <key>]"
     );
     std::process::exit(2);
+}
+
+fn load_signing_key(key_env: &str) -> ring::signature::Ed25519KeyPair {
+    let raw_key = std::env::var(key_env).unwrap_or_else(|_| {
+        eprintln!("Missing signing key in environment variable {key_env}");
+        std::process::exit(1);
+    });
+    parse_signing_key(&raw_key).unwrap_or_else(|e| {
+        eprintln!("{e}");
+        std::process::exit(1);
+    })
 }
 
 fn main() {
@@ -40,14 +54,7 @@ fn main() {
                 }
             }
 
-            let raw_key = std::env::var(&key_env).unwrap_or_else(|_| {
-                eprintln!("Missing signing key in environment variable {key_env}");
-                std::process::exit(1);
-            });
-            let signing_key = parse_signing_key(&raw_key).unwrap_or_else(|e| {
-                eprintln!("{e}");
-                std::process::exit(1);
-            });
+            let signing_key = load_signing_key(&key_env);
             let file_name = artifact
                 .file_name()
                 .and_then(|n| n.to_str())
@@ -106,6 +113,42 @@ fn main() {
                     std::process::exit(1);
                 }
             }
+        }
+        "pubkey" => {
+            let mut key_env = "DIFF_UPDATE_SIGNING_KEY".to_string();
+            let mut idx = 1;
+            while idx < args.len() {
+                if args[idx] == "--key-env" && idx + 1 < args.len() {
+                    key_env = args[idx + 1].clone();
+                    idx += 2;
+                } else {
+                    usage();
+                }
+            }
+            let signing_key = load_signing_key(&key_env);
+            println!("{}", signing_key_public_base64(&signing_key));
+        }
+        "check-key" => {
+            let mut key_env = "DIFF_UPDATE_SIGNING_KEY".to_string();
+            let mut pubkey = configured_public_key().to_string();
+            let mut idx = 1;
+            while idx < args.len() {
+                if args[idx] == "--key-env" && idx + 1 < args.len() {
+                    key_env = args[idx + 1].clone();
+                    idx += 2;
+                } else if args[idx] == "--pubkey" && idx + 1 < args.len() {
+                    pubkey = args[idx + 1].clone();
+                    idx += 2;
+                } else {
+                    usage();
+                }
+            }
+            let signing_key = load_signing_key(&key_env);
+            if let Err(err) = verify_signing_key_matches_public_key(&signing_key, &pubkey) {
+                eprintln!("{err}");
+                std::process::exit(1);
+            }
+            println!("Signing key matches configured trusted public key.");
         }
         _ => usage(),
     }

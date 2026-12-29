@@ -1,19 +1,32 @@
 use super::*;
 
+pub(super) struct OverviewRenderCtx<'a> {
+    pub build: &'a ChampionBuild,
+    pub choices: &'a [BuildChoice],
+    pub selected_idx: usize,
+    pub accent: u32,
+    pub is_ranked: bool,
+    pub champ_key: Option<&'a str>,
+    pub gap: f32,
+    pub right_col_w: f32,
+}
+
 impl DiffDesktopShell {
     pub(super) fn bv_render_overview(
         &self,
-        build: &ChampionBuild,
-        choices: &[BuildChoice],
-        selected_idx: usize,
-        profile: &diff_graphics::RegionProfile,
-        accent: u32,
-        is_ranked: bool,
-        champ_key: Option<&str>,
-        gap: f32,
-        right_col_w: f32,
+        ctx: OverviewRenderCtx<'_>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let OverviewRenderCtx {
+            build,
+            choices,
+            selected_idx,
+            accent,
+            is_ranked,
+            champ_key,
+            gap,
+            right_col_w,
+        } = ctx;
         let active_choice = choices.get(selected_idx);
         let route = item_route(build, active_choice);
 
@@ -631,7 +644,7 @@ impl DiffDesktopShell {
 
         // ── Skill order matrix ──
         let max_order = compute_skill_priority(&build.skill_order);
-        let mut skillmap_header = div()
+        let skillmap_header = div()
             .flex()
             .items_center()
             .gap(px(3.0))

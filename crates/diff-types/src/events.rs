@@ -158,8 +158,8 @@ pub struct OverlayPayload {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", content = "payload", rename_all = "camelCase")]
 pub enum OverlayCommand {
-    SyncState(StateSnapshot),
-    SyncPayload(OverlayPayload),
+    SyncState(Box<StateSnapshot>),
+    SyncPayload(Box<OverlayPayload>),
     ToggleVisibility,
     ToggleClickThrough,
     FocusAugmentSearch,

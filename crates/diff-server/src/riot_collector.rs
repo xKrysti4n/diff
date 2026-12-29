@@ -2,15 +2,15 @@ use std::collections::HashSet;
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use anyhow::{anyhow, Result};
-use reqwest::header::{HeaderMap, HeaderValue};
+use anyhow::{Result, anyhow};
 use reqwest::StatusCode;
-use rusqlite::{params, Connection};
+use reqwest::header::{HeaderMap, HeaderValue};
+use rusqlite::{Connection, params};
 use serde::Serialize;
 use tracing::{info, warn};
 
 use crate::riot_models::{
-    platform_to_regional, short_patch, LeagueListDto, MatchDto, MatchTimelineDto,
+    LeagueListDto, MatchDto, MatchTimelineDto, platform_to_regional, short_patch,
 };
 
 #[derive(Debug, Clone, Serialize)]
@@ -82,7 +82,9 @@ impl RiotCollector {
         riot_id: &str,
     ) -> Result<String> {
         let Some((game_name, tag_line)) = riot_id.split_once('#') else {
-            return Err(anyhow!("RIOT_SEED_RIOT_ID must be formatted as GameName#TagLine"));
+            return Err(anyhow!(
+                "RIOT_SEED_RIOT_ID must be formatted as GameName#TagLine"
+            ));
         };
         let regional = platform_to_regional(platform);
         let url = format!(
@@ -146,7 +148,8 @@ impl RiotCollector {
                 );
                 match self.get_json::<LeagueListDto>(&url).await {
                     Ok(mut list) => {
-                        list.entries.sort_by(|a, b| b.league_points.cmp(&a.league_points));
+                        list.entries
+                            .sort_by_key(|e| std::cmp::Reverse(e.league_points));
                         if let Ok(conn) = db.lock() {
                             for entry in list.entries.into_iter().take(40) {
                                 if !entry.puuid.is_empty() {
@@ -167,7 +170,10 @@ impl RiotCollector {
                     "No seed PUUIDs retrieved from League-V4 (check RIOT_API_KEY and platform={platform})"
                 ));
             }
-            info!(seeded, platform, "Seeded puuid_queue from Challenger/Grandmaster");
+            info!(
+                seeded,
+                platform, "Seeded puuid_queue from Challenger/Grandmaster"
+            );
         }
 
         let mut fetched_matches = 0u32;
@@ -251,9 +257,8 @@ impl RiotCollector {
                     continue;
                 }
 
-                let url = format!(
-                    "https://{regional}.api.riotgames.com/lol/match/v5/matches/{match_id}"
-                );
+                let url =
+                    format!("https://{regional}.api.riotgames.com/lol/match/v5/matches/{match_id}");
                 let m: MatchDto = match self.get_json(&url).await {
                     Ok(m) => m,
                     Err(err) => {
@@ -298,14 +303,14 @@ impl RiotCollector {
                 );
                 match self.get_json::<MatchTimelineDto>(&tl_url).await {
                     Ok(tl) => {
-                        if let Ok(tl_json) = serde_json::to_string(&tl) {
-                            if let Ok(conn) = db.lock() {
-                                let _ = conn.execute(
+                        if let Ok(tl_json) = serde_json::to_string(&tl)
+                            && let Ok(conn) = db.lock()
+                        {
+                            let _ = conn.execute(
                                     "INSERT OR IGNORE INTO match_timelines (match_id, payload_json, ingested_at)
                                      VALUES (?1, ?2, ?3)",
                                     params![m.metadata.match_id, tl_json, now],
                                 );
-                            }
                         }
                     }
                     Err(err) => {
@@ -314,7 +319,10 @@ impl RiotCollector {
                 }
 
                 fetched_matches += 1;
-                if fetched_matches == 1 || fetched_matches % 5 == 0 || fetched_matches == max_matches {
+                if fetched_matches == 1
+                    || fetched_matches % 5 == 0
+                    || fetched_matches == max_matches
+                {
                     info!(
                         fetched_matches,
                         max_matches,

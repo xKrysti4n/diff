@@ -8,19 +8,20 @@ use std::collections::{HashMap, HashSet};
 
 use anyhow::Result;
 use diff_types::{
-    build_key, AugmentId, AugmentRarity, AugmentRecommendation, BuildAnalytics, ChampionBuild,
-    ChampionId, GameMode, ItemBuildPath, ItemId, ItemSetStat, ItemSlotStat, ItemStack,
-    MatchupEntry, MetaSnapshot, Role, RuneId, RunePageSetup, SkillKey, SpellPairStat,
-    SummonerSpellId, Tier, TierListEntry,
+    AugmentId, AugmentRarity, AugmentRecommendation, BuildAnalytics, ChampionBuild, ChampionId,
+    GameMode, ItemBuildPath, ItemId, ItemSetStat, ItemSlotStat, ItemStack, MatchupEntry,
+    MetaSnapshot, Role, RuneId, RunePageSetup, SkillKey, SpellPairStat, SummonerSpellId, Tier,
+    TierListEntry, build_key,
 };
 use rusqlite::Connection;
 
 use crate::riot_models::{
-    map_queue_id, map_team_position, short_patch, MatchDto, MatchTimelineDto,
+    MatchDto, MatchTimelineDto, map_queue_id, map_team_position, short_patch,
 };
 
 const BAYESIAN_PRIOR_GAMES: f32 = 30.0;
 const BAYESIAN_PRIOR_WR: f32 = 0.50;
+type ChampRoleKey = (GameMode, u32, Option<Role>);
 const COMPLETED_BOOT_IDS: &[u32] = &[
     3006, 3009, 3020, 3047, 3111, 3158, 3005, 3170, 3171, 3172, 3173, 3174, 3175,
 ];
@@ -132,22 +133,22 @@ pub fn aggregate_from_db(conn: &Connection) -> Result<MetaSnapshot> {
 
     let mut matches = Vec::new();
     for row in rows {
-        if let Ok(json) = row {
-            if let Ok(m) = serde_json::from_str::<MatchDto>(&json) {
-                matches.push(m);
-            }
+        if let Ok(json) = row
+            && let Ok(m) = serde_json::from_str::<MatchDto>(&json)
+        {
+            matches.push(m);
         }
     }
 
     let mut timelines: HashMap<String, MatchTimelineDto> = HashMap::new();
-    if let Ok(mut t_stmt) = conn.prepare("SELECT match_id, payload_json FROM match_timelines") {
-        if let Ok(t_rows) = t_stmt.query_map([], |row| {
+    if let Ok(mut t_stmt) = conn.prepare("SELECT match_id, payload_json FROM match_timelines")
+        && let Ok(t_rows) = t_stmt.query_map([], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        }) {
-            for row in t_rows.flatten() {
-                if let Ok(tl) = serde_json::from_str::<MatchTimelineDto>(&row.1) {
-                    timelines.insert(row.0, tl);
-                }
+        })
+    {
+        for row in t_rows.flatten() {
+            if let Ok(tl) = serde_json::from_str::<MatchTimelineDto>(&row.1) {
+                timelines.insert(row.0, tl);
             }
         }
     }
@@ -177,10 +178,10 @@ fn extract_timeline_purchases(timeline: &MatchTimelineDto) -> HashMap<u32, Vec<(
                         .push((ev.item_id, ev.timestamp));
                 }
                 "ITEM_UNDO" if ev.before_id > 0 => {
-                    if let Some(list) = by_participant.get_mut(&ev.participant_id) {
-                        if let Some(pos) = list.iter().rposition(|(id, _)| *id == ev.before_id) {
-                            list.remove(pos);
-                        }
+                    if let Some(list) = by_participant.get_mut(&ev.participant_id)
+                        && let Some(pos) = list.iter().rposition(|(id, _)| *id == ev.before_id)
+                    {
+                        list.remove(pos);
                     }
                 }
                 _ => {}
@@ -255,26 +256,26 @@ pub fn aggregate_matches_with_timelines(
                 }
             }
 
-            if let Some(ref perks) = p.perks {
-                if perks.styles.len() >= 2 {
-                    let primary = perks.styles[0].style;
-                    let sub = perks.styles[1].style;
-                    let mut ids: Vec<u32> = perks.styles[0]
-                        .selections
-                        .iter()
-                        .chain(perks.styles[1].selections.iter())
-                        .map(|s| s.perk)
-                        .collect();
-                    ids.extend_from_slice(&[
-                        perks.stat_perks.offense,
-                        perks.stat_perks.flex,
-                        perks.stat_perks.defense,
-                    ]);
-                    let entry = acc.rune_pages.entry((primary, sub, ids)).or_default();
-                    entry.0 += 1;
-                    if p.win {
-                        entry.1 += 1;
-                    }
+            if let Some(ref perks) = p.perks
+                && perks.styles.len() >= 2
+            {
+                let primary = perks.styles[0].style;
+                let sub = perks.styles[1].style;
+                let mut ids: Vec<u32> = perks.styles[0]
+                    .selections
+                    .iter()
+                    .chain(perks.styles[1].selections.iter())
+                    .map(|s| s.perk)
+                    .collect();
+                ids.extend_from_slice(&[
+                    perks.stat_perks.offense,
+                    perks.stat_perks.flex,
+                    perks.stat_perks.defense,
+                ]);
+                let entry = acc.rune_pages.entry((primary, sub, ids)).or_default();
+                entry.0 += 1;
+                if p.win {
+                    entry.1 += 1;
                 }
             }
 
@@ -344,10 +345,10 @@ pub fn aggregate_matches_with_timelines(
                     }
                 }
                 // Include any final completed boot/item missed in timeline events
-                if player_boot.is_none() {
-                    if let Some(&b) = final_items.iter().find(|id| ALL_BOOT_IDS.contains(id)) {
-                        player_boot = Some((b, None));
-                    }
+                if player_boot.is_none()
+                    && let Some(&b) = final_items.iter().find(|id| ALL_BOOT_IDS.contains(id))
+                {
+                    player_boot = Some((b, None));
                 }
             } else {
                 // Fallback when Match-V5 Timeline hasn't been synced for this match yet:
@@ -366,10 +367,7 @@ pub fn aggregate_matches_with_timelines(
                 }
             }
 
-            let boot_entry = acc
-                .boots
-                .entry(player_boot.map(|(id, _)| id))
-                .or_default();
+            let boot_entry = acc.boots.entry(player_boot.map(|(id, _)| id)).or_default();
             boot_entry.0 += 1;
             if p.win {
                 boot_entry.1 += 1;
@@ -442,15 +440,15 @@ pub fn aggregate_matches_with_timelines(
             }
 
             // Same-role lane opponent matchup tracking
-            if let Some(r) = role {
-                if let Some(opp) = m.info.participants.iter().find(|other| {
+            if let Some(r) = role
+                && let Some(opp) = m.info.participants.iter().find(|other| {
                     other.team_id != p.team_id && map_team_position(&other.team_position) == Some(r)
-                }) {
-                    let entry = acc.matchups.entry(opp.champion_id).or_default();
-                    entry.0 += 1;
-                    if p.win {
-                        entry.1 += 1;
-                    }
+                })
+            {
+                let entry = acc.matchups.entry(opp.champion_id).or_default();
+                entry.0 += 1;
+                if p.win {
+                    entry.1 += 1;
                 }
             }
         }
@@ -459,13 +457,17 @@ pub fn aggregate_matches_with_timelines(
     // Precompute smoothed base win rates for Delta 2 matchup calculation
     let base_wrs: HashMap<(GameMode, u32, Option<Role>), f32> = accs
         .iter()
-        .map(|(&k, acc)| (k, bayesian_win_rate(acc.wins, acc.games, BAYESIAN_PRIOR_GAMES)))
+        .map(|(&k, acc)| {
+            (
+                k,
+                bayesian_win_rate(acc.wins, acc.games, BAYESIAN_PRIOR_GAMES),
+            )
+        })
         .collect();
 
     // Group composite scores by (mode, role) for Z-score tiering
     let mut group_scores: HashMap<(GameMode, Option<Role>), Vec<f32>> = HashMap::new();
-    let mut raw_scores: HashMap<(GameMode, u32, Option<Role>), (f32, f32, f32, f32)> =
-        HashMap::new();
+    let mut raw_scores: HashMap<ChampRoleKey, (f32, f32, f32, f32)> = HashMap::new();
 
     for (&(mode, cid, role), acc) in &accs {
         let total_m = (*mode_games.get(&mode).unwrap_or(&1)).max(1) as f32;
@@ -475,7 +477,10 @@ pub fn aggregate_matches_with_timelines(
         let br = ((bans / total_m) * 100.0).min(100.0);
 
         let composite = wr * 0.75 + (pr + 1.0).ln() * 2.5 + br * 0.08;
-        group_scores.entry((mode, role)).or_default().push(composite);
+        group_scores
+            .entry((mode, role))
+            .or_default()
+            .push(composite);
         raw_scores.insert((mode, cid, role), (wr, pr, br, composite));
     }
 
@@ -531,7 +536,7 @@ pub fn aggregate_matches_with_timelines(
             .map(|m| m.opponent_id)
             .collect();
 
-        matchups.sort_by(|a, b| b.matches.cmp(&a.matches));
+        matchups.sort_by_key(|m| std::cmp::Reverse(m.matches));
         matchups.truncate(6);
 
         tier_lists.entry(mode).or_default().push(TierListEntry {
@@ -551,8 +556,8 @@ pub fn aggregate_matches_with_timelines(
             .rune_pages
             .iter()
             .max_by(|a, b| {
-                let sa = bayesian_win_rate(a.1 .1, a.1 .0, 10.0) + (a.1 .0 as f32).ln() * 1.5;
-                let sb = bayesian_win_rate(b.1 .1, b.1 .0, 10.0) + (b.1 .0 as f32).ln() * 1.5;
+                let sa = bayesian_win_rate(a.1.1, a.1.0, 10.0) + (a.1.0 as f32).ln() * 1.5;
+                let sb = bayesian_win_rate(b.1.1, b.1.0, 10.0) + (b.1.0 as f32).ln() * 1.5;
                 sa.total_cmp(&sb)
             })
             .map(|((primary, sub, ids), _)| RunePageSetup {
@@ -641,7 +646,7 @@ pub fn aggregate_matches_with_timelines(
                 games: g,
             })
             .collect();
-        spell_stats.sort_by(|a, b| b.games.cmp(&a.games));
+        spell_stats.sort_by_key(|s| std::cmp::Reverse(s.games));
         spell_stats.truncate(8);
 
         // Starting item sets (from timelines)
@@ -662,7 +667,7 @@ pub fn aggregate_matches_with_timelines(
                 with_boots: false,
             })
             .collect();
-        starting_sets.sort_by(|a, b| b.games.cmp(&a.games));
+        starting_sets.sort_by_key(|s| std::cmp::Reverse(s.games));
         starting_sets.truncate(8);
 
         // Early items < 10m (from timelines)
@@ -681,7 +686,7 @@ pub fn aggregate_matches_with_timelines(
                 },
             })
             .collect();
-        early_items.sort_by(|a, b| b.games.cmp(&a.games));
+        early_items.sort_by_key(|s| std::cmp::Reverse(s.games));
         early_items.truncate(10);
 
         // Boots slot breakdown (including No Boots)
@@ -700,7 +705,7 @@ pub fn aggregate_matches_with_timelines(
                 },
             })
             .collect();
-        boot_stats.sort_by(|a, b| b.games.cmp(&a.games));
+        boot_stats.sort_by_key(|s| std::cmp::Reverse(s.games));
         boot_stats.truncate(8);
 
         let build_slot_vec = |map: &HashMap<u32, (u32, u32, u64, u32)>| -> Vec<ItemSlotStat> {
@@ -718,7 +723,7 @@ pub fn aggregate_matches_with_timelines(
                     },
                 })
                 .collect();
-            v.sort_by(|a, b| b.games.cmp(&a.games));
+            v.sort_by_key(|s| std::cmp::Reverse(s.games));
             v.truncate(10);
             v
         };
@@ -754,7 +759,7 @@ pub fn aggregate_matches_with_timelines(
                 with_boots: false,
             });
         }
-        core_sets.sort_by(|a, b| b.games.cmp(&a.games));
+        core_sets.sort_by_key(|s| std::cmp::Reverse(s.games));
         core_sets.truncate(24);
 
         let top_starter: Vec<ItemId> = starting_sets
@@ -966,7 +971,11 @@ mod tests {
 
         let ahri = snap
             .builds
-            .get(&build_key(GameMode::RankedSolo, ChampionId(103), Some(Role::Mid)))
+            .get(&build_key(
+                GameMode::RankedSolo,
+                ChampionId(103),
+                Some(Role::Mid),
+            ))
             .expect("ahri build");
         assert_eq!(ahri.items.boots, vec![ItemId(3020)]);
         assert_eq!(ahri.items.core.len(), 3);

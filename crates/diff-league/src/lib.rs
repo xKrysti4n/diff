@@ -10,12 +10,12 @@ pub mod live_client;
 pub mod replay;
 
 pub use error::LeagueError;
-pub use lcu::{run_lcu_watcher, LcuClient, LcuHandle, LockfileInfo};
+pub use lcu::{LcuClient, LcuHandle, LockfileInfo, run_lcu_watcher};
 pub use live_client::run_live_client_poller;
 pub use replay::{FixtureStore, RecordedLcuFixture};
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use async_trait::async_trait;
 use diff_core::{CoreError, EventBus, LeagueClientPort};
@@ -25,8 +25,6 @@ use diff_types::{
     SummonerSpellId,
 };
 use tracing::info;
-
-
 
 #[derive(Debug, Default)]
 pub struct MockLeagueAdapter;
@@ -122,7 +120,13 @@ impl MockLeagueAdapter {
                     enemies: vec![],
                     ally_bans: vec![],
                     enemy_bans: vec![],
-                    bench_champions: vec![ChampionId(10), ChampionId(51), ChampionId(61), ChampionId(122), ChampionId(412)],
+                    bench_champions: vec![
+                        ChampionId(10),
+                        ChampionId(51),
+                        ChampionId(61),
+                        ChampionId(122),
+                        ChampionId(412),
+                    ],
                     local_champion: Some(ChampionId(222)),
                     win_probability: Some(56.1),
                     ally_damage: Some(DamageProfile {

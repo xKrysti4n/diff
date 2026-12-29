@@ -1,7 +1,7 @@
 use std::thread;
 use std::time::Duration;
 
-use diff_ipc::{read_frame, IpcMessage};
+use diff_ipc::{IpcMessage, read_frame};
 use egui_winit::winit::event_loop::EventLoopProxy;
 use tracing::{debug, info};
 
@@ -18,8 +18,12 @@ pub fn spawn_ipc_listener(proxy: EventLoopProxy<OverlayEvent>) {
 
         rt.block_on(async move {
             #[cfg(windows)]
+            let pipe_name = std::env::var("DIFF_OVERLAY_PIPE")
+                .ok()
+                .filter(|s| !s.trim().is_empty());
+            #[cfg(windows)]
             loop {
-                match diff_ipc::pipe::connect_client(None) {
+                match diff_ipc::pipe::connect_client(pipe_name.as_deref()) {
                     Ok(mut pipe) => {
                         info!("Connected to diff-core over Named Pipe IPC");
                         let _ = proxy.send_event(OverlayEvent::IpcConnectionChanged(true));

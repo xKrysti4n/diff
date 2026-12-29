@@ -359,15 +359,13 @@ mod imp {
         if event != EVENT_SYSTEM_MINIMIZESTART {
             return;
         }
-        if let Ok(guard) = tray_state_slot().lock() {
-            if let Some(ref st) = *guard {
-                let main_raw = st.handle.main_hwnd.load(Ordering::Relaxed);
-                if main_raw != 0
-                    && hwnd.0 as isize == main_raw
-                    && st.handle.minimize_to_tray_enabled()
-                {
-                    hide_hwnd(main_raw);
-                }
+        if let Ok(guard) = tray_state_slot().lock()
+            && let Some(ref st) = *guard
+        {
+            let main_raw = st.handle.main_hwnd.load(Ordering::Relaxed);
+            if main_raw != 0 && hwnd.0 as isize == main_raw && st.handle.minimize_to_tray_enabled()
+            {
+                hide_hwnd(main_raw);
             }
         }
     }
@@ -418,11 +416,11 @@ mod imp {
                 let mouse_msg = (lparam.0 & 0xFFFF) as u32;
                 match mouse_msg {
                     WM_LBUTTONUP | WM_LBUTTONDBLCLK => {
-                        if let Ok(guard) = tray_state_slot().lock() {
-                            if let Some(ref st) = *guard {
-                                st.handle.show_window();
-                                let _ = st.tx.send(TrayCommand::ShowWindow);
-                            }
+                        if let Ok(guard) = tray_state_slot().lock()
+                            && let Some(ref st) = *guard
+                        {
+                            st.handle.show_window();
+                            let _ = st.tx.send(TrayCommand::ShowWindow);
                         }
                     }
                     WM_RBUTTONUP | WM_CONTEXTMENU => {
@@ -434,23 +432,23 @@ mod imp {
             }
             WM_COMMAND => {
                 let cmd = wparam.0 & 0xFFFF;
-                if let Ok(guard) = tray_state_slot().lock() {
-                    if let Some(ref st) = *guard {
-                        match cmd {
-                            CMD_OPEN => {
-                                st.handle.show_window();
-                                let _ = st.tx.send(TrayCommand::ShowWindow);
-                            }
-                            CMD_CHECK_UPDATES => {
-                                st.handle.show_window();
-                                let _ = st.tx.send(TrayCommand::CheckForUpdates);
-                            }
-                            CMD_QUIT => {
-                                st.handle.set_allow_close(true);
-                                let _ = st.tx.send(TrayCommand::Quit);
-                            }
-                            _ => {}
+                if let Ok(guard) = tray_state_slot().lock()
+                    && let Some(ref st) = *guard
+                {
+                    match cmd {
+                        CMD_OPEN => {
+                            st.handle.show_window();
+                            let _ = st.tx.send(TrayCommand::ShowWindow);
                         }
+                        CMD_CHECK_UPDATES => {
+                            st.handle.show_window();
+                            let _ = st.tx.send(TrayCommand::CheckForUpdates);
+                        }
+                        CMD_QUIT => {
+                            st.handle.set_allow_close(true);
+                            let _ = st.tx.send(TrayCommand::Quit);
+                        }
+                        _ => {}
                     }
                 }
                 LRESULT(0)

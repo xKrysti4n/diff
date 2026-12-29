@@ -174,7 +174,15 @@ fn stale_response_ignored_on_fast_mode_switch_and_error_recovery() {
     // Late RankedSolo response arrives -> MUST be ignored
     let accepted_stale = model.apply_response(
         seq1,
-        Ok(vec![entry(103, Some(Role::Mid), Tier::SPlus, 52.8, 12.0, 9.0, 40_000)]),
+        Ok(vec![entry(
+            103,
+            Some(Role::Mid),
+            Tier::SPlus,
+            52.8,
+            12.0,
+            9.0,
+            40_000,
+        )]),
         &catalog,
     );
     assert!(!accepted_stale);
@@ -225,7 +233,10 @@ fn escape_sequence_and_champion_selection_navigation_event() {
     // 1. Open menu + search text + search focused -> Escape closes menu first
     model.open_menu = Some(OpenMenu::Mode);
     model.set_search("aatrox".into(), &catalog);
-    assert_eq!(model.handle_escape(true, &catalog), EscapeAction::ClosedMenu);
+    assert_eq!(
+        model.handle_escape(true, &catalog),
+        EscapeAction::ClosedMenu
+    );
     assert_eq!(model.open_menu, None);
     assert_eq!(model.search, "aatrox");
 
@@ -242,12 +253,18 @@ fn escape_sequence_and_champion_selection_navigation_event() {
     assert_eq!(model.last_selected, Some(evt));
 
     // 2. Next Escape clears search
-    assert_eq!(model.handle_escape(true, &catalog), EscapeAction::ClearedSearch);
+    assert_eq!(
+        model.handle_escape(true, &catalog),
+        EscapeAction::ClearedSearch
+    );
     assert!(model.search.is_empty());
     assert_eq!(model.rows.len(), 2);
 
     // 3. Next Escape blurs search
-    assert_eq!(model.handle_escape(true, &catalog), EscapeAction::BlurSearch);
+    assert_eq!(
+        model.handle_escape(true, &catalog),
+        EscapeAction::BlurSearch
+    );
 
     // 4. Subsequent Escape when blurred does nothing
     assert_eq!(model.handle_escape(false, &catalog), EscapeAction::Nothing);
@@ -359,8 +376,10 @@ async fn local_core_service_matches_tauri_dataset() {
             .expect("tier list");
         assert!(!entries.is_empty(), "expected entries for {mode:?}");
 
-        let mut model = TierListModel::default();
-        model.mode = mode;
+        let mut model = TierListModel {
+            mode,
+            ..Default::default()
+        };
         let (seq, _) = model.begin_request();
         model.apply_response(seq, Ok(entries), &index);
         assert!(!model.rows.is_empty());

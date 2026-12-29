@@ -19,8 +19,8 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use diff_core::{LocalJsonMetaProvider, MetaDataProvider};
 use diff_types::{
-    build_key, AugmentRecommendation, ChampionBuild, ChampionId, GameMode, MetaSnapshot, Role,
-    TierListEntry, TierListFilter,
+    AugmentRecommendation, ChampionBuild, ChampionId, GameMode, MetaSnapshot, Role, TierListEntry,
+    TierListFilter, build_key,
 };
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
@@ -117,20 +117,20 @@ async fn tier_list(
     Json(filter): Json<TierListFilter>,
 ) -> Result<Json<Vec<TierListEntry>>, StatusCode> {
     let snap = state.snapshot.read().await;
-    if let Some(entries) = snap.tier_lists.get(&filter.mode) {
-        if !entries.is_empty() {
-            let filtered: Vec<TierListEntry> = entries
-                .iter()
-                .filter(|e| match filter.role {
-                    Some(r) if matches!(filter.mode, GameMode::RankedSolo | GameMode::Normal) => {
-                        e.role == Some(r)
-                    }
-                    _ => true,
-                })
-                .cloned()
-                .collect();
-            return Ok(Json(filtered));
-        }
+    if let Some(entries) = snap.tier_lists.get(&filter.mode)
+        && !entries.is_empty()
+    {
+        let filtered: Vec<TierListEntry> = entries
+            .iter()
+            .filter(|e| match filter.role {
+                Some(r) if matches!(filter.mode, GameMode::RankedSolo | GameMode::Normal) => {
+                    e.role == Some(r)
+                }
+                _ => true,
+            })
+            .cloned()
+            .collect();
+        return Ok(Json(filtered));
     }
     drop(snap);
 
@@ -167,14 +167,13 @@ async fn champion_build(
     if let Some(build) = snap.builds.get(&build_key(mode, ChampionId(id), role)) {
         return Ok(Json(build.clone()));
     }
-    if role.is_none() {
-        if let Some(build) = snap
+    if role.is_none()
+        && let Some(build) = snap
             .builds
             .values()
             .find(|b| b.mode == mode && b.champion_id == ChampionId(id))
-        {
-            return Ok(Json(build.clone()));
-        }
+    {
+        return Ok(Json(build.clone()));
     }
     let patch = if snap.patch.is_empty() {
         "15.24.1".to_string()
@@ -329,12 +328,12 @@ async fn main() -> Result<()> {
 
         let db_mutex = Mutex::new(db);
         let collector = RiotCollector::new(&api_key, rate_ms)?;
-        if let Ok(seed_id) = std::env::var("RIOT_SEED_RIOT_ID") {
-            if !seed_id.trim().is_empty() {
-                collector
-                    .seed_by_riot_id(&db_mutex, &platform, &seed_id)
-                    .await?;
-            }
+        if let Ok(seed_id) = std::env::var("RIOT_SEED_RIOT_ID")
+            && !seed_id.trim().is_empty()
+        {
+            collector
+                .seed_by_riot_id(&db_mutex, &platform, &seed_id)
+                .await?;
         }
         let report = collector
             .sync_matches(&db_mutex, &platform, queue_id, max_matches)
@@ -352,8 +351,14 @@ async fn main() -> Result<()> {
 
         // Print compact Top-15 Ranked Solo summary for direct comparison against OP.GG
         if let Some(ranked) = snap.tier_lists.get(&GameMode::RankedSolo) {
-            println!("\n=== diff-server Ranked Solo Top 15 (Patch {}, {} matches) ===", snap.patch, snap.total_matches);
-            println!("{:<6} {:<10} {:<8} {:>7} {:>7} {:>7}", "Tier", "ChampID", "Role", "WR%", "PR%", "Games");
+            println!(
+                "\n=== diff-server Ranked Solo Top 15 (Patch {}, {} matches) ===",
+                snap.patch, snap.total_matches
+            );
+            println!(
+                "{:<6} {:<10} {:<8} {:>7} {:>7} {:>7}",
+                "Tier", "ChampID", "Role", "WR%", "PR%", "Games"
+            );
             for e in ranked.iter().take(15) {
                 println!(
                     "{:<6} {:<10} {:<8} {:>6.1}% {:>6.1}% {:>7}",
@@ -375,7 +380,9 @@ async fn main() -> Result<()> {
         .unwrap_or(3080);
 
     if initial_snap.total_matches == 0 {
-        warn!("SQLite match_samples is empty — serving fallback data until /v1/sync or --sync is run");
+        warn!(
+            "SQLite match_samples is empty — serving fallback data until /v1/sync or --sync is run"
+        );
     } else {
         info!(
             matches = initial_snap.total_matches,

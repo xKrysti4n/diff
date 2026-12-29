@@ -161,9 +161,11 @@ pub fn map_position_to_role(pos: &str) -> Option<Role> {
 
 pub fn map_champ_select_to_draft(session: &LcuChampSelectSession, mode: GameMode) -> DraftState {
     let is_completed_pick = |cell_id: i64| -> bool {
-        session.actions.iter().flatten().any(|a| {
-            a.action_type == "pick" && a.actor_cell_id == cell_id && a.completed
-        })
+        session
+            .actions
+            .iter()
+            .flatten()
+            .any(|a| a.action_type == "pick" && a.actor_cell_id == cell_id && a.completed)
     };
 
     let map_member = |m: &LcuTeamMember| -> DraftSlot {
@@ -179,7 +181,9 @@ pub fn map_champ_select_to_draft(session: &LcuChampSelectSession, mode: GameMode
             champion_id: champ,
             assigned_role: map_position_to_role(&m.assigned_position),
             is_local_player: m.cell_id == session.local_player_cell_id,
-            completed: m.champion_id > 0 && (is_completed_pick(m.cell_id) || matches!(mode, GameMode::Aram | GameMode::AramMayhem)),
+            completed: m.champion_id > 0
+                && (is_completed_pick(m.cell_id)
+                    || matches!(mode, GameMode::Aram | GameMode::AramMayhem)),
         }
     };
 

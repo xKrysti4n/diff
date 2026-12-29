@@ -93,14 +93,14 @@ async fn connect_with_recovery_reports_unavailable_and_recovers_on_retry() {
         let welcome = UiWireMessage::Welcome {
             protocol_version: UI_PROTOCOL_VERSION,
             service_pid: std::process::id(),
-            snapshot: diff_types::StateSnapshot {
+            snapshot: Box::new(diff_types::StateSnapshot {
                 patch: "16.24.1".into(),
                 phase: diff_types::AppPhase::Disconnected,
                 mock_mode: true,
                 draft: None,
                 live_game: None,
-            },
-            config: diff_types::UserConfig::default(),
+            }),
+            config: Box::new(diff_types::UserConfig::default()),
             lcu_status: diff_types::LcuStatus {
                 connected: false,
                 port: None,

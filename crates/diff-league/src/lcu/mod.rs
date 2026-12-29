@@ -4,9 +4,9 @@ pub mod models;
 pub mod watcher;
 
 pub use client::LcuClient;
-pub use lockfile::{find_lockfile, parse_lockfile, LockfileInfo};
+pub use lockfile::{LockfileInfo, find_lockfile, parse_lockfile};
 pub use models::{
-    map_champ_select_to_draft, map_gameflow_phase, map_queue_to_game_mode, LcuChampSelectSession,
-    LcuGameflowSession,
+    LcuChampSelectSession, LcuGameflowSession, map_champ_select_to_draft, map_gameflow_phase,
+    map_queue_to_game_mode,
 };
-pub use watcher::{run_lcu_watcher, LcuHandle};
+pub use watcher::{LcuHandle, run_lcu_watcher};

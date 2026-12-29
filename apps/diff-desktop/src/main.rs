@@ -10,7 +10,7 @@ use diff_desktop::image_cache::{
 };
 use diff_desktop::models::AppTab;
 use diff_desktop::service_client::RemoteServiceBackend;
-use diff_desktop::shell::DiffDesktopShell;
+use diff_desktop::shell::{DiffDesktopShell, ShellLaunchOptions};
 use diff_desktop::theme::apply_obsidian_theme;
 use diff_desktop::tray::{DEFAULT_DESKTOP_MUTEX_NAME, DesktopSingleInstanceGuard};
 use diff_types::ChampionId;
@@ -26,10 +26,10 @@ use tracing::info;
 fn parse_window_size() -> (f32, f32) {
     if let Ok(raw) = std::env::var("DIFF_WINDOW_SIZE") {
         let mut parts = raw.split('x');
-        if let (Some(w), Some(h)) = (parts.next(), parts.next()) {
-            if let (Ok(wf), Ok(hf)) = (w.trim().parse::<f32>(), h.trim().parse::<f32>()) {
-                return (wf.clamp(500.0, 3840.0), hf.clamp(400.0, 2160.0));
-            }
+        if let (Some(w), Some(h)) = (parts.next(), parts.next())
+            && let (Ok(wf), Ok(hf)) = (w.trim().parse::<f32>(), h.trim().parse::<f32>())
+        {
+            return (wf.clamp(500.0, 3840.0), hf.clamp(400.0, 2160.0));
         }
     }
     (1360.0, 860.0)
@@ -89,6 +89,8 @@ fn main() {
     );
 
     let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(4)
+        .max_blocking_threads(4)
         .enable_all()
         .build()
         .expect("failed to start Tokio runtime");
@@ -169,10 +171,12 @@ fn main() {
                             backend,
                             rt_handle,
                             image_cache,
-                            initial_tab,
-                            initial_view,
-                            initial_champion,
-                            None,
+                            ShellLaunchOptions {
+                                initial_tab,
+                                initial_view,
+                                initial_champion,
+                                on_champion_selected: None,
+                            },
                             window,
                             cx,
                         )

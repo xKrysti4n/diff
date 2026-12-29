@@ -173,11 +173,11 @@ async fn stage3_close_ui_in_game_and_auto_reopen_after_match() {
     let mut saw_close_ui = false;
     let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
     while tokio::time::Instant::now() < deadline {
-        if let Ok(Ok(ev)) = tokio::time::timeout(Duration::from_millis(200), ui_rx.recv()).await {
-            if matches!(ev, UiEvent::CloseUiForGame) {
-                saw_close_ui = true;
-                break;
-            }
+        if let Ok(Ok(ev)) = tokio::time::timeout(Duration::from_millis(200), ui_rx.recv()).await
+            && matches!(ev, UiEvent::CloseUiForGame)
+        {
+            saw_close_ui = true;
+            break;
         }
     }
     assert!(

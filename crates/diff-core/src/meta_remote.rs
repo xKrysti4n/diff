@@ -66,12 +66,11 @@ impl MetaDataProvider for RemoteApiProvider {
         if let Some(r) = role {
             req = req.query(&[("role", format!("{r:?}"))]);
         }
-        if let Ok(resp) = req.send().await {
-            if resp.status().is_success() {
-                if let Ok(build) = resp.json::<ChampionBuild>().await {
-                    return Ok(build);
-                }
-            }
+        if let Ok(resp) = req.send().await
+            && resp.status().is_success()
+            && let Ok(build) = resp.json::<ChampionBuild>().await
+        {
+            return Ok(build);
         }
         self.fallback
             .get_champion_build(champion_id, mode, role, patch)
@@ -87,12 +86,11 @@ impl MetaDataProvider for RemoteApiProvider {
         if let Some(id) = champion_id {
             req = req.query(&[("champion_id", id.0)]);
         }
-        if let Ok(resp) = req.send().await {
-            if resp.status().is_success() {
-                if let Ok(list) = resp.json::<Vec<AugmentRecommendation>>().await {
-                    return Ok(list);
-                }
-            }
+        if let Ok(resp) = req.send().await
+            && resp.status().is_success()
+            && let Ok(list) = resp.json::<Vec<AugmentRecommendation>>().await
+        {
+            return Ok(list);
         }
         self.fallback.get_augment_tier_list(champion_id).await
     }

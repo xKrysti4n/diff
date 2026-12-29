@@ -25,12 +25,15 @@ Keep the service and overlay next to the desktop in the same profile. Exit throu
 ```powershell
 cargo install --locked cargo-nextest cargo-deny
 cargo nextest run --locked --workspace
-cargo deny check advisories
+cargo deny check advisories sources
 cargo bench --locked -p diff-core --bench augment_ranking
+cargo bench --locked -p diff-core --bench core_benchmarks
+cargo bench --locked -p diff-ipc --bench ipc_serialization
+cargo bench --locked -p diff-graphics --bench image_processing
 ```
 
 - [cargo-nextest](https://nexte.st/docs/running/) isolates test cases. Keep `cargo test-native` for doctests and the full CI path.
-- [cargo-deny](https://embarkstudios.github.io/cargo-deny/) checks dependency advisories. Inspect the affected dependency path and available fixes. The advisory database requires network access on first use.
-- [Criterion](https://bheisler.github.io/criterion.rs/book/) is a dev-dependency of diff-core. The [ranking benchmark](../crates/diff-core/benches/augment_ranking.rs) measures scoring and sorting on the fallback data with and without a champion. Fixture creation and network I/O stay outside the measured loop.
+- [cargo-deny](https://embarkstudios.github.io/cargo-deny/) enforces [deny.toml](../deny.toml) for security advisories and allowed dependency sources. Inspect any affected dependency path before changing versions.
+- [Criterion](https://bheisler.github.io/criterion.rs/book/) benchmarks cover augment ranking, draft recommendation scoring, perceptual dHash matching, champion build/tier list queries, IPC codec round trips, and Bayer 4x4 image processing using deterministic fixtures. Fixture creation and network I/O stay outside measured loops.
 
 See [testing](testing.md) and [performance](performance.md).

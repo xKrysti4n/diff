@@ -128,7 +128,7 @@ pub async fn run_live_client_poller(core: Arc<AppCore>) {
         match http.get(LIVE_CLIENT_URL).send().await {
             Ok(resp) if resp.status().is_success() => {
                 if let Ok(data) = resp.json::<AllGameData>().await {
-                    let catalog = core.get_catalog().await;
+                    let catalog = core.get_catalog_arc().await;
                     if let Some(live) = map_live_game_data(&data, &catalog) {
                         if !was_in_game {
                             info!(

@@ -2,7 +2,7 @@ use diff_types::AugmentRarity;
 use egui_winit::egui::{self, Color32, CornerRadius, Margin, RichText, Stroke};
 
 use crate::state::OverlayState;
-use crate::widgets::{theme, OverlayWidget};
+use crate::widgets::{OverlayWidget, theme};
 
 pub struct AugmentWidget;
 
@@ -60,90 +60,92 @@ impl OverlayWidget for AugmentWidget {
                             .color(theme::TEXT_MUTED),
                     );
                 } else {
-                    egui::ScrollArea::vertical().max_height(224.0).show(ui, |ui| {
-                        for aug in rows.into_iter().take(8) {
-                            let rarity_color = match aug.rarity {
-                                AugmentRarity::Prismatic => theme::VIOLET,
-                                AugmentRarity::Gold => theme::GOLD,
-                                AugmentRarity::Silver => theme::TEXT_SECONDARY,
-                            };
+                    egui::ScrollArea::vertical()
+                        .max_height(224.0)
+                        .show(ui, |ui| {
+                            for aug in rows.into_iter().take(8) {
+                                let rarity_color = match aug.rarity {
+                                    AugmentRarity::Prismatic => theme::VIOLET,
+                                    AugmentRarity::Gold => theme::GOLD,
+                                    AugmentRarity::Silver => theme::TEXT_SECONDARY,
+                                };
 
-                            let (frame_bg, frame_stroke) = if aug.detected_now {
-                                (
-                                    Color32::from_rgba_unmultiplied(242, 242, 243, 18),
-                                    Stroke::new(1.0, theme::TEXT_PRIMARY),
-                                )
-                            } else {
-                                (
-                                    Color32::from_rgba_unmultiplied(20, 20, 24, 220),
-                                    Stroke::new(
-                                        1.0,
-                                        Color32::from_rgba_unmultiplied(255, 255, 255, 16),
-                                    ),
-                                )
-                            };
+                                let (frame_bg, frame_stroke) = if aug.detected_now {
+                                    (
+                                        Color32::from_rgba_unmultiplied(242, 242, 243, 18),
+                                        Stroke::new(1.0, theme::TEXT_PRIMARY),
+                                    )
+                                } else {
+                                    (
+                                        Color32::from_rgba_unmultiplied(20, 20, 24, 220),
+                                        Stroke::new(
+                                            1.0,
+                                            Color32::from_rgba_unmultiplied(255, 255, 255, 16),
+                                        ),
+                                    )
+                                };
 
-                            egui::Frame::NONE
-                                .fill(frame_bg)
-                                .stroke(frame_stroke)
-                                .corner_radius(CornerRadius::same(7))
-                                .inner_margin(Margin::same(7))
-                                .show(ui, |ui| {
-                                    ui.horizontal(|ui| {
-                                        if aug.detected_now {
+                                egui::Frame::NONE
+                                    .fill(frame_bg)
+                                    .stroke(frame_stroke)
+                                    .corner_radius(CornerRadius::same(7))
+                                    .inner_margin(Margin::same(7))
+                                    .show(ui, |ui| {
+                                        ui.horizontal(|ui| {
+                                            if aug.detected_now {
+                                                ui.label(
+                                                    RichText::new("LIVE")
+                                                        .monospace()
+                                                        .size(9.5)
+                                                        .strong()
+                                                        .color(theme::EMERALD),
+                                                );
+                                            }
                                             ui.label(
-                                                RichText::new("LIVE")
-                                                    .monospace()
-                                                    .size(9.5)
+                                                RichText::new(&aug.name)
                                                     .strong()
-                                                    .color(theme::EMERALD),
+                                                    .size(12.0)
+                                                    .color(theme::TEXT_PRIMARY),
+                                            );
+                                            ui.with_layout(
+                                                egui::Layout::right_to_left(egui::Align::Center),
+                                                |ui| {
+                                                    let tier_str = match aug.tier {
+                                                        diff_types::Tier::SPlus => "S+",
+                                                        diff_types::Tier::S => "S",
+                                                        diff_types::Tier::A => "A",
+                                                        diff_types::Tier::B => "B",
+                                                        diff_types::Tier::C => "C",
+                                                        diff_types::Tier::D => "D",
+                                                    };
+                                                    ui.label(
+                                                        RichText::new(format!(
+                                                            "{tier_str} · {:.1}%",
+                                                            aug.win_rate
+                                                        ))
+                                                        .monospace()
+                                                        .size(11.0)
+                                                        .color(theme::EMERALD),
+                                                    );
+                                                    ui.label(
+                                                        RichText::new(format!("{:?}", aug.rarity))
+                                                            .size(10.0)
+                                                            .color(rarity_color),
+                                                    );
+                                                },
+                                            );
+                                        });
+                                        if let Some(ref note) = aug.synergy_note {
+                                            ui.label(
+                                                RichText::new(note)
+                                                    .size(10.5)
+                                                    .color(theme::TEXT_SECONDARY),
                                             );
                                         }
-                                        ui.label(
-                                            RichText::new(&aug.name)
-                                                .strong()
-                                                .size(12.0)
-                                                .color(theme::TEXT_PRIMARY),
-                                        );
-                                        ui.with_layout(
-                                            egui::Layout::right_to_left(egui::Align::Center),
-                                            |ui| {
-                                                let tier_str = match aug.tier {
-                                                    diff_types::Tier::SPlus => "S+",
-                                                    diff_types::Tier::S => "S",
-                                                    diff_types::Tier::A => "A",
-                                                    diff_types::Tier::B => "B",
-                                                    diff_types::Tier::C => "C",
-                                                    diff_types::Tier::D => "D",
-                                                };
-                                                ui.label(
-                                                    RichText::new(format!(
-                                                        "{tier_str} · {:.1}%",
-                                                        aug.win_rate
-                                                    ))
-                                                    .monospace()
-                                                    .size(11.0)
-                                                    .color(theme::EMERALD),
-                                                );
-                                                ui.label(
-                                                    RichText::new(format!("{:?}", aug.rarity))
-                                                        .size(10.0)
-                                                        .color(rarity_color),
-                                                );
-                                            },
-                                        );
                                     });
-                                    if let Some(ref note) = aug.synergy_note {
-                                        ui.label(
-                                            RichText::new(note)
-                                                .size(10.5)
-                                                .color(theme::TEXT_SECONDARY),
-                                        );
-                                    }
-                                });
-                            ui.add_space(4.0);
-                        }
-                    });
+                                ui.add_space(4.0);
+                            }
+                        });
                 }
             });
     }
