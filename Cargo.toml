@@ -11,6 +11,7 @@ members = [
     "crates/diff-ui",
     "apps/diff-app/src-tauri",
     "apps/diff-desktop",
+    "apps/diff-service",
 ]
 
 [workspace.package]
@@ -57,3 +58,12 @@ directories = "6"
 tauri = { version = "2", features = [] }
 tauri-build = { version = "2", features = [] }
 tauri-plugin-updater = "2"
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+[profile.release]
+strip = "symbols"

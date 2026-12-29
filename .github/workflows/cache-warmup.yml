@@ -1,0 +1,43 @@
+name: Warmup Rust Release Cache
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - "Cargo.lock"
+      - "Cargo.toml"
+      - "rust-toolchain.toml"
+      - ".cargo/config.toml"
+
+concurrency:
+  group: warmup-rust-release-cache
+  cancel-in-progress: true
+
+jobs:
+  warmup-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.101.0"
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target"
+          shared-key: "diff-windows-release"
+
+      - name: Build release dependencies (diff-desktop + diff-overlay)
+        shell: pwsh
+        run: |
+          if (Test-Path "C:\Program Files\LLVM\bin\lld-link.exe") {
+            $env:PATH = "C:\Program Files\LLVM\bin;$env:PATH"
+            $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER = "lld-link"
+          }
+          cargo build --release -p diff-desktop -p diff-overlay
