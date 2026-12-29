@@ -11,6 +11,7 @@ param(
     [string]$OutputDir,
 
     [string]$InstallerUrl = '',
+    [string]$InstallerAssetName = 'diff-companion-win-Setup.exe',
     [string]$Repo = 'xKrysti4n/diff',
     [string]$PackageIdentifier = 'xKrysti4n.diff',
     [string]$ManifestVersion = '1.10.0'
@@ -24,9 +25,8 @@ if (-not (Test-Path -LiteralPath $InstallerPath -PathType Leaf)) {
 $installer = Get-Item -LiteralPath $InstallerPath
 if ($installer.Length -le 0) { throw "Installer is empty: $InstallerPath" }
 $sha256 = (Get-FileHash -LiteralPath $InstallerPath -Algorithm SHA256).Hash.ToUpperInvariant()
-$fileName = $installer.Name
 if ([string]::IsNullOrWhiteSpace($InstallerUrl)) {
-    $InstallerUrl = "https://github.com/$Repo/releases/download/v$Version/$fileName"
+    $InstallerUrl = "https://github.com/$Repo/releases/download/v$Version/$InstallerAssetName"
 }
 if ($InstallerUrl -notmatch '^https://') { throw "InstallerUrl must use HTTPS: $InstallerUrl" }
 
