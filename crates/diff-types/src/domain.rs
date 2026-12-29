@@ -3,7 +3,6 @@ use serde::{Deserialize, Serialize};
 use crate::ChampionId;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub enum GameMode {
     RankedSolo,
@@ -14,7 +13,6 @@ pub enum GameMode {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub enum Role {
     Top,
@@ -25,7 +23,6 @@ pub enum Role {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum Tier {
     #[serde(rename = "S+")]
     SPlus,
@@ -37,7 +34,6 @@ pub enum Tier {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub enum RankTier {
     All,
@@ -47,7 +43,6 @@ pub enum RankTier {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub enum AugmentRarity {
     Silver,
@@ -56,7 +51,6 @@ pub enum AugmentRarity {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum SkillKey {
     Q,
     W,
@@ -65,7 +59,6 @@ pub enum SkillKey {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub enum FeedbackCategory {
     Bug,
@@ -76,7 +69,6 @@ pub enum FeedbackCategory {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct FeedbackSubmission {
     pub category: FeedbackCategory,
@@ -92,7 +84,6 @@ fn default_true() -> bool {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct UserConfig {
     pub schema_version: u32,
@@ -102,6 +93,8 @@ pub struct UserConfig {
     pub auto_import_spells: bool,
     #[serde(default = "default_true")]
     pub minimize_to_tray: bool,
+    #[serde(default)]
+    pub close_ui_in_game: bool,
     #[serde(default = "default_true")]
     pub auto_update: bool,
     pub favorite_champions: Vec<ChampionId>,
@@ -120,6 +113,7 @@ impl Default for UserConfig {
             auto_import_runes: true,
             auto_import_spells: false,
             minimize_to_tray: true,
+            close_ui_in_game: false,
             auto_update: true,
             favorite_champions: vec![ChampionId(103), ChampionId(266), ChampionId(222)],
             meta_server_url: None,
@@ -129,7 +123,6 @@ impl Default for UserConfig {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct CacheStatus {
     pub patch: String,

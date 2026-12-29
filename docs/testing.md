@@ -1,0 +1,25 @@
+# Verification
+
+| Scope | Command |
+|---|---|
+| Domain and server | `cargo test --locked -p diff-types -p diff-core -p diff-server` |
+| Frames and lifecycle | `cargo test --locked -p diff-ipc -p diff-service` |
+| Views and navigation | `cargo test --locked -p diff-desktop --test tierlist_tests --test stage2_tests` |
+| Native suite | `cargo test-native` and `cargo lint-native` |
+| Type checking | `cargo check-native` |
+| Formatting | `./scripts/check-format.ps1` |
+
+[Windows CI](../.github/workflows/ci.yml) runs on pull requests, pushes to main and manual dispatch. Clippy errors fail the build. Inspect warnings in the affected modules.
+
+Use `cargo fmt --all -- --check` to inspect every difference. The [baseline](../scripts/format-baseline.txt) tracks files, so extra differences inside an exempt file require manual review. Remove a file from the baseline when it becomes clean.
+
+## End-to-end scenarios
+
+1. **Launch** the three-binary bundle. Confirm the connection in logs and a single service process. Close and reopen the window. Verify saved navigation.
+2. **Tier List** Open the same champion from Board and Table. Check mode and role, visit the applicable build tabs, then return and verify filters and scroll position.
+3. **Draft** Simulate picks, bans and team changes. Disconnect and verify stale recommendations disappear. Use mocks without writing to a live client.
+4. **Match** Test both values of `close_ui_in_game`. Restore the window manually during play. Check that the end of the match never opens a duplicate. Verify HUD continuity and tray exit.
+5. **Failure** Test missing and incompatible service binaries, broken pipes, recovery after service restart and cancellation of pending requests. Exercise the isolated diagnostic backend separately.
+6. **Delivery** Follow [release checks](release.md). Record the build, scenario, result and skipped checks.
+
+Use [Design](../DESIGN.md) to review focus, visual states and scaling separately from the Rust tests.

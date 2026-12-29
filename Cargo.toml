@@ -9,7 +9,6 @@ members = [
     "crates/diff-server",
     "crates/diff-graphics",
     "crates/diff-ui",
-    "apps/diff-app/src-tauri",
     "apps/diff-desktop",
     "apps/diff-service",
 ]
@@ -29,12 +28,9 @@ diff-league = { path = "crates/diff-league" }
 diff-graphics = { path = "crates/diff-graphics" }
 diff-ui = { path = "crates/diff-ui" }
 
-# Serialization & Type Export
+# Serialization
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-specta = { version = "=2.0.0-rc.29", features = ["derive"] }
-specta-typescript = "=0.0.16"
-tauri-specta = { version = "=2.0.0-rc.30", features = ["derive", "typescript"] }
 
 # Async & Networking
 tokio = { version = "1", features = ["full"] }
@@ -54,10 +50,11 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 # System / Paths
 directories = "6"
 
-# Tauri v2
-tauri = { version = "2", features = [] }
-tauri-build = { version = "2", features = [] }
-tauri-plugin-updater = "2"
+# Update Verification Cryptography (reuses ring already pulled in by rustls/reqwest)
+ring = "0.17"
+
+# Windows Resource Embedding
+winresource = "0.1"
 
 [profile.dev]
 debug = "line-tables-only"

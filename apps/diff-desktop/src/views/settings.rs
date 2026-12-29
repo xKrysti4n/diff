@@ -159,6 +159,7 @@ impl DiffDesktopShell {
     fn render_settings_general(&self, cx: &mut Context<Self>) -> AnyElement {
         let auto_runes = self.config.auto_import_runes;
         let auto_spells = self.config.auto_import_spells;
+        let close_ui_in_game = self.config.close_ui_in_game;
         let minimize_to_tray = self.config.minimize_to_tray;
         let auto_update = self.config.auto_update;
         let default_mode = self.config.preferred_mode;
@@ -300,6 +301,46 @@ impl DiffDesktopShell {
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         let mut next = this.config.clone();
                                         next.auto_import_spells = !next.auto_import_spells;
+                                        this.update_user_config(next, cx);
+                                    })),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .py(px(14.0))
+                            .border_t_1()
+                            .border_color(white_a(0.055))
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(16.0))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .child(
+                                        div()
+                                            .text_size(px(13.0))
+                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                            .text_color(c(TEXT_PRIMARY))
+                                            .child("Close desktop window during match"),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(12.0))
+                                            .line_height(px(17.0))
+                                            .text_color(c(TEXT_LOW))
+                                            .child(
+                                                "Free desktop RAM when entering a match; diff-service and overlay stay active and reopen the window afterwards.",
+                                            ),
+                                    ),
+                            )
+                            .child(
+                                toggle_switch(close_ui_in_game)
+                                    .id("toggle-close-ui-in-game")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        let mut next = this.config.clone();
+                                        next.close_ui_in_game = !next.close_ui_in_game;
                                         this.update_user_config(next, cx);
                                     })),
                             ),

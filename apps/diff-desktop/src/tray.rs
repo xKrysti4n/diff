@@ -75,6 +75,69 @@ impl TrayHandle {
     }
 }
 
+pub const DEFAULT_DESKTOP_MUTEX_NAME: &str = "Local\\diff-desktop-single-instance-v1";
+
+/// Per-user Win32 mutex guard ensuring only one `diff-desktop` window runs at a time.
+pub struct DesktopSingleInstanceGuard {
+    #[cfg(windows)]
+    handle: isize,
+}
+
+impl DesktopSingleInstanceGuard {
+    pub fn try_acquire(name: &str) -> Result<Option<Self>, std::io::Error> {
+        #[cfg(windows)]
+        {
+            imp::try_acquire_mutex(name).map(|opt| opt.map(|handle| Self { handle }))
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = name;
+            Ok(Some(Self {}))
+        }
+    }
+}
+
+#[cfg(windows)]
+impl Drop for DesktopSingleInstanceGuard {
+    fn drop(&mut self) {
+        if self.handle != 0 {
+            imp::close_mutex_handle(self.handle);
+            self.handle = 0;
+        }
+    }
+}
+
+/// Applies the embedded native `diff` window icon (big & small) to a desktop HWND
+/// without spawning a separate desktop system tray icon.
+pub fn apply_window_icon(main_hwnd: isize) {
+    #[cfg(windows)]
+    {
+        if main_hwnd != 0 {
+            unsafe {
+                imp::apply_window_icons(main_hwnd);
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = main_hwnd;
+    }
+}
+
+/// Restores and brings an existing desktop HWND to the foreground.
+pub fn restore_and_focus_window(main_hwnd: isize) {
+    #[cfg(windows)]
+    {
+        if main_hwnd != 0 {
+            imp::show_hwnd(main_hwnd);
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = main_hwnd;
+    }
+}
+
 #[cfg(windows)]
 pub fn spawn_tray(
     main_hwnd: isize,
@@ -103,14 +166,17 @@ pub fn spawn_tray(
 #[cfg(windows)]
 mod imp {
     use std::ffi::c_void;
-    use std::sync::{Mutex, OnceLock};
     use std::sync::atomic::Ordering;
+    use std::sync::{Mutex, OnceLock};
 
     use tokio::sync::mpsc;
     use tracing::{info, warn};
-    use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+    use windows::Win32::Foundation::{
+        CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HWND, LPARAM, LRESULT, POINT,
+        WPARAM,
+    };
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-    use windows::Win32::System::Threading::GetCurrentProcessId;
+    use windows::Win32::System::Threading::{CreateMutexW, GetCurrentProcessId};
     use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
     use windows::Win32::UI::Shell::{
         NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW, Shell_NotifyIconW,
@@ -138,7 +204,28 @@ mod imp {
     const CMD_CHECK_UPDATES: usize = 1002;
     const CMD_QUIT: usize = 1003;
 
-    const APP_ICON_ICO: &[u8] = include_bytes!("../../diff-app/src-tauri/icons/icon.ico");
+    const APP_ICON_ICO: &[u8] = include_bytes!("../../../assets/icons/icon.ico");
+
+    pub fn try_acquire_mutex(name: &str) -> Result<Option<isize>, std::io::Error> {
+        let mut wide: Vec<u16> = name.encode_utf16().collect();
+        wide.push(0);
+        let handle = unsafe { CreateMutexW(None, true, PCWSTR(wide.as_ptr())) }
+            .map_err(|_| std::io::Error::last_os_error())?;
+        let last_err = unsafe { GetLastError() };
+        if last_err == ERROR_ALREADY_EXISTS {
+            unsafe {
+                let _ = CloseHandle(handle);
+            }
+            return Ok(None);
+        }
+        Ok(Some(handle.0 as isize))
+    }
+
+    pub fn close_mutex_handle(raw: isize) {
+        unsafe {
+            let _ = CloseHandle(HANDLE(raw as *mut c_void));
+        }
+    }
 
     struct TrayThreadState {
         handle: TrayHandle,
@@ -189,7 +276,11 @@ mod imp {
         let mut best_score = i32::MAX;
         for i in 0..count {
             let entry = 6 + i * 16;
-            let w = if data[entry] == 0 { 256 } else { data[entry] as i32 };
+            let w = if data[entry] == 0 {
+                256
+            } else {
+                data[entry] as i32
+            };
             let score = (w - target_px).abs();
             if score < best_score {
                 best_score = score;
@@ -198,9 +289,12 @@ mod imp {
         }
 
         let entry = 6 + best_idx * 16;
-        let bytes_in_res =
-            u32::from_le_bytes([data[entry + 8], data[entry + 9], data[entry + 10], data[entry + 11]])
-                as usize;
+        let bytes_in_res = u32::from_le_bytes([
+            data[entry + 8],
+            data[entry + 9],
+            data[entry + 10],
+            data[entry + 11],
+        ]) as usize;
         let image_offset = u32::from_le_bytes([
             data[entry + 12],
             data[entry + 13],
@@ -226,7 +320,7 @@ mod imp {
         }
     }
 
-    unsafe fn apply_window_icons(main_raw: isize) {
+    pub unsafe fn apply_window_icons(main_raw: isize) {
         if main_raw == 0 {
             return;
         }

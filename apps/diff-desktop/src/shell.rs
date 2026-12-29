@@ -12,7 +12,8 @@ use diff_types::{
     RunePageSetup, StateSnapshot, TierListEntry, TierListFilter, UserConfig,
 };
 use diff_ui::{
-    ACCENT_GOLD, FONT_SANS, SURFACE_0, TEXT_PRIMARY, c,
+    ACCENT_GOLD, ACCENT_RED, FONT_MONO, FONT_SANS, SURFACE_0, SURFACE_1, SURFACE_2, SURFACE_3,
+    TEXT_PRIMARY, TEXT_SECONDARY, border_high, c, c_alpha,
 };
 use gpui::prelude::*;
 use gpui::{
@@ -24,7 +25,7 @@ use tracing::info;
 
 use crate::data::{
     AppUpdateState, CatalogIndex, ChampionSelectedEvent, DesktopBackend, EscapeAction,
-    TierListModel, UpdateStatus, ViewStyle,
+    ServiceConnectionState, TierListModel, UpdateStatus, ViewStyle,
 };
 use crate::models::{
     ActiveDialog, AppTab, AugmentsModel, ChampionTab, DraftPhaseTab, DraftPickerTarget,
@@ -38,6 +39,8 @@ pub struct DiffDesktopShell {
     pub(crate) rt: tokio::runtime::Handle,
     pub(crate) image_cache: Arc<SharedImageCache>,
     pub(crate) tray: TrayHandle,
+    pub(crate) raw_hwnd: isize,
+    pub(crate) service_conn_state: ServiceConnectionState,
     pub(crate) catalog: CatalogIndex,
     pub(crate) config: UserConfig,
     pub(crate) cache_status: Option<CacheStatus>,
@@ -165,7 +168,8 @@ impl DiffDesktopShell {
         cx: &mut Context<Self>,
     ) -> Self {
         let root_focus = cx.focus_handle();
-        let tl_search_input = cx.new(|cx| InputState::new(window, cx).placeholder("Search champion"));
+        let tl_search_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Search champion"));
         let champ_matchup_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Filter opponent..."));
         let draft_search_input =
@@ -300,7 +304,9 @@ impl DiffDesktopShell {
                     this.feedback.error = None;
                     cx.notify();
                 }
-                InputEvent::PressEnter { secondary: true, .. } => {
+                InputEvent::PressEnter {
+                    secondary: true, ..
+                } => {
                     this.submit_feedback(cx);
                 }
                 _ => {}
@@ -354,27 +360,43 @@ impl DiffDesktopShell {
             .unwrap_or(0);
 
         let (tray, tray_rx) = if raw_hwnd != 0 {
-            let (handle, rx) = crate::tray::spawn_tray(raw_hwnd, true);
-            let tray_for_close = handle.clone();
-            window.on_window_should_close(cx, move |_window, _cx| {
-                if tray_for_close.minimize_to_tray_enabled() && !tray_for_close.is_close_allowed() {
-                    tray_for_close.hide_window();
-                    false
-                } else {
-                    tray_for_close.destroy();
-                    true
-                }
-            });
-            (handle, Some(rx))
+            if backend.is_remote_service() {
+                // Production topology: diff-service owns the sole system tray icon.
+                // Apply our native window icon and let closing the window release GPUI resources.
+                crate::tray::apply_window_icon(raw_hwnd);
+                (TrayHandle::disabled(), None)
+            } else {
+                // Explicit diagnostic mode (DIFF_IN_PROCESS=1): keep local tray helper.
+                let (handle, rx) = crate::tray::spawn_tray(raw_hwnd, true);
+                let tray_for_close = handle.clone();
+                window.on_window_should_close(cx, move |_window, _cx| {
+                    if tray_for_close.minimize_to_tray_enabled()
+                        && !tray_for_close.is_close_allowed()
+                    {
+                        tray_for_close.hide_window();
+                        false
+                    } else {
+                        tray_for_close.destroy();
+                        true
+                    }
+                });
+                (handle, Some(rx))
+            }
         } else {
             (TrayHandle::disabled(), None)
         };
+
+        let initial_conn_state = backend.connection_state();
+        let conn_state_rx = backend.subscribe_connection_state();
+        let initial_overlay_running = backend.is_overlay_running();
 
         let mut app = Self {
             backend,
             rt,
             image_cache,
             tray,
+            raw_hwnd,
+            service_conn_state: initial_conn_state,
             catalog: CatalogIndex {
                 patch: "—".into(),
                 ..Default::default()
@@ -392,7 +414,7 @@ impl DiffDesktopShell {
             },
             update_state: AppUpdateState::default(),
             mock_scenario: MockScenario::Disconnected,
-            overlay_running: false,
+            overlay_running: initial_overlay_running,
             overlay_click_through: false,
             nav,
             mode: GameMode::RankedSolo,
@@ -485,6 +507,9 @@ impl DiffDesktopShell {
         if let Some(rx) = tray_rx {
             app.spawn_tray_listener(rx, cx);
         }
+        if let Some(conn_rx) = conn_state_rx {
+            app.spawn_connection_state_listener(conn_rx, window, cx);
+        }
         app.schedule_minute_scene_refresh(window, cx);
         app.bootstrap_data(window, cx);
 
@@ -559,6 +584,25 @@ impl DiffDesktopShell {
         self.nav.navigate(tab, champ, role);
         let cur = self.nav.current();
 
+        // Persist compact navigation state in `diff-service` for post-match/tray restore
+        let backend_nav = Arc::clone(&self.backend);
+        let nav_payload = diff_ipc::SavedNavState {
+            tab: match cur.tab {
+                AppTab::TierList => "tierlist",
+                AppTab::Champion => "champion",
+                AppTab::Draft => "draft",
+                AppTab::Augments => "augments",
+                AppTab::Settings => "settings",
+            }
+            .to_string(),
+            champion_id: Some(cur.champion_id),
+            role: cur.role,
+            mode: self.mode,
+        };
+        self.rt.spawn(async move {
+            backend_nav.save_nav_state(nav_payload).await;
+        });
+
         if cur.tab == AppTab::Champion
             && (prev.tab != AppTab::Champion
                 || prev.champion_id != cur.champion_id
@@ -607,12 +651,7 @@ impl DiffDesktopShell {
         self.open_champion(evt.champion_id, evt.role, Some(evt.mode), cx);
     }
 
-    pub fn open_palette(
-        &mut self,
-        mode: PaletteMode,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn open_palette(&mut self, mode: PaletteMode, window: &mut Window, cx: &mut Context<Self>) {
         self.active_dialog = None;
         self.tl_model.open_menu = None;
         self.champ_mode_menu_open = false;
@@ -758,13 +797,37 @@ impl DiffDesktopShell {
                         let fixtures = backend.list_fixtures().await.unwrap_or_default();
                         let entries = backend.get_tier_list(filter).await;
                         let events_rx = backend.subscribe_events().await.ok();
-                        (catalog, cache, cfg, snap, lcu, fixtures, entries, events_rx)
+                        let ui_events_rx = backend.subscribe_ui_events().await;
+                        let saved_nav = backend.get_saved_nav_state().await;
+                        (
+                            catalog,
+                            cache,
+                            cfg,
+                            snap,
+                            lcu,
+                            fixtures,
+                            entries,
+                            events_rx,
+                            ui_events_rx,
+                            saved_nav,
+                        )
                     }
                 })
                 .await;
 
             match init_bundle {
-                Ok((cat_res, cache, cfg, snap, lcu, fixtures, entries, events_rx)) => {
+                Ok((
+                    cat_res,
+                    cache,
+                    cfg,
+                    snap,
+                    lcu,
+                    fixtures,
+                    entries,
+                    events_rx,
+                    ui_events_rx,
+                    saved_nav,
+                )) => {
                     let _ = cx.update_window(window_handle, |_, window, cx| {
                         let _ = this.update(cx, |view, cx| {
                             if let Ok(cat) = cat_res {
@@ -786,6 +849,7 @@ impl DiffDesktopShell {
                             if let Some(s) = snap {
                                 view.snapshot = s;
                             }
+                            view.overlay_running = view.backend.is_overlay_running();
                             view.lcu_status = lcu;
                             view.fixtures = fixtures;
 
@@ -804,13 +868,39 @@ impl DiffDesktopShell {
                             if let Some(rx) = events_rx {
                                 view.spawn_event_listener(rx, cx);
                             }
+                            if let Some(ui_rx) = ui_events_rx {
+                                view.spawn_ui_event_listener(ui_rx, cx);
+                            }
+
+                            // Restore saved navigation state from `diff-service` when no explicit
+                            // launch override was supplied via environment variables.
+                            let explicit_tab = std::env::var("DIFF_INITIAL_TAB").is_ok()
+                                || std::env::var("DIFF_INITIAL_CHAMPION").is_ok();
+                            if !explicit_tab {
+                                if let Some(saved) = saved_nav {
+                                    let tab = match saved.tab.as_str() {
+                                        "champion" | "builds" => AppTab::Champion,
+                                        "draft" => AppTab::Draft,
+                                        "augments" => AppTab::Augments,
+                                        "settings" => AppTab::Settings,
+                                        _ => AppTab::TierList,
+                                    };
+                                    view.mode = saved.mode;
+                                    if view.tl_model.select_mode(saved.mode, &view.catalog) {
+                                        view.fetch_tier_list(cx);
+                                    }
+                                    view.nav.navigate(tab, saved.champion_id, Some(saved.role));
+                                }
+                            }
 
                             view.check_for_updates_on_startup(cx);
 
                             // Optional env-driven mock scenario (used for deterministic verification)
                             if let Ok(sc_raw) = std::env::var("DIFF_MOCK_SCENARIO") {
                                 let sc = match sc_raw.trim().to_ascii_lowercase().as_str() {
-                                    "ranked" | "ranked_draft" => Some(MockScenario::RankedChampSelect),
+                                    "ranked" | "ranked_draft" => {
+                                        Some(MockScenario::RankedChampSelect)
+                                    }
                                     "aram_draft" | "aram_mayhem_draft" => {
                                         Some(MockScenario::AramMayhemChampSelect)
                                     }
@@ -828,7 +918,12 @@ impl DiffDesktopShell {
                             let cur = view.nav.current();
                             match cur.tab {
                                 AppTab::Champion => {
-                                    view.load_champion_build(cur.champion_id, view.mode, cur.role, cx);
+                                    view.load_champion_build(
+                                        cur.champion_id,
+                                        view.mode,
+                                        cur.role,
+                                        cx,
+                                    );
                                 }
                                 AppTab::Draft => view.ensure_draft_ready(cx),
                                 AppTab::Augments => {
@@ -853,6 +948,271 @@ impl DiffDesktopShell {
             }
         })
         .detach();
+    }
+
+    fn spawn_ui_event_listener(
+        &self,
+        mut rx: tokio::sync::broadcast::Receiver<diff_ipc::UiEvent>,
+        cx: &mut Context<Self>,
+    ) {
+        let rt = self.rt.clone();
+        cx.spawn(async move |this, cx| {
+            loop {
+                let next_evt = rt
+                    .spawn(async move {
+                        let evt = rx.recv().await;
+                        (evt, rx)
+                    })
+                    .await;
+                let Ok((evt_res, next_rx)) = next_evt else {
+                    break;
+                };
+                rx = next_rx;
+                match evt_res {
+                    Ok(ev) => {
+                        let alive = this.update(cx, |view, cx| match ev {
+                            diff_ipc::UiEvent::CloseUiForGame => {
+                                info!("diff-service requested UI close for InGame mode");
+                                view.tray.set_allow_close(true);
+                                view.tray.destroy();
+                                cx.quit();
+                            }
+                            diff_ipc::UiEvent::FocusWindow => {
+                                info!("diff-service requested focusing existing desktop window");
+                                crate::tray::restore_and_focus_window(view.raw_hwnd);
+                                cx.activate(true);
+                                cx.notify();
+                            }
+                            diff_ipc::UiEvent::ServiceShuttingDown => {
+                                info!("diff-service shutting down; exiting UI");
+                                view.tray.set_allow_close(true);
+                                view.tray.destroy();
+                                cx.quit();
+                            }
+                            diff_ipc::UiEvent::OverlayStatus {
+                                running,
+                                click_through,
+                            } => {
+                                view.overlay_running = running;
+                                view.overlay_click_through = click_through;
+                                cx.notify();
+                            }
+                            diff_ipc::UiEvent::ConfigUpdated(cfg) => {
+                                view.config = cfg;
+                                cx.notify();
+                            }
+                            diff_ipc::UiEvent::App(_) => {}
+                        });
+                        if alive.is_err() {
+                            break;
+                        }
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn spawn_connection_state_listener(
+        &self,
+        mut rx: tokio::sync::watch::Receiver<ServiceConnectionState>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let rt = self.rt.clone();
+        let window_handle = window.window_handle();
+        cx.spawn(async move |this, cx| {
+            loop {
+                let next = rt
+                    .spawn(async move {
+                        let changed = rx.changed().await;
+                        let state = rx.borrow().clone();
+                        (changed, state, rx)
+                    })
+                    .await;
+                let Ok((Ok(()), state, next_rx)) = next else {
+                    break;
+                };
+                rx = next_rx;
+                let updated = cx.update_window(window_handle, |_, window, cx| {
+                    let _ = this.update(cx, |view, cx| {
+                        let was_connected = view.service_conn_state.is_connected();
+                        let now_connected = state.is_connected();
+                        view.service_conn_state = state;
+                        if !was_connected && now_connected {
+                            view.show_toast("Reconnected to diff-service", cx);
+                            view.bootstrap_data(window, cx);
+                        }
+                        cx.notify();
+                    });
+                });
+                if updated.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    pub fn retry_service_connection(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.service_conn_state = ServiceConnectionState::Reconnecting {
+            message: "Retrying connection to diff-service…".into(),
+        };
+        cx.notify();
+        let backend = Arc::clone(&self.backend);
+        let rt = self.rt.clone();
+        let window_handle = window.window_handle();
+        cx.spawn(async move |this, cx| {
+            let res = rt
+                .spawn(async move { backend.reconnect_service().await })
+                .await
+                .unwrap_or_else(|e| Err(format!("Worker error: {e}")));
+            let _ = cx.update_window(window_handle, |_, window, cx| {
+                let _ = this.update(cx, |view, cx| match res {
+                    Ok(()) => {
+                        view.service_conn_state = ServiceConnectionState::Connected;
+                        view.show_toast("Connected to diff-service", cx);
+                        view.bootstrap_data(window, cx);
+                        cx.notify();
+                    }
+                    Err(err) => {
+                        view.service_conn_state = ServiceConnectionState::Unavailable {
+                            message: err.clone(),
+                        };
+                        view.show_toast(err, cx);
+                        cx.notify();
+                    }
+                });
+            });
+        })
+        .detach();
+    }
+
+    fn render_service_status_banner(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        match &self.service_conn_state {
+            ServiceConnectionState::Connected => div().into_any_element(),
+            ServiceConnectionState::Reconnecting { message } => div()
+                .min_h(px(36.0))
+                .w_full()
+                .flex_shrink_0()
+                .px(px(26.0))
+                .py(px(6.0))
+                .bg(c(SURFACE_1))
+                .border_b_1()
+                .border_color(c_alpha(ACCENT_GOLD, 0.35))
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(12.0))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(10.0))
+                        .child(
+                            div()
+                                .font_family(FONT_MONO)
+                                .font_weight(gpui::FontWeight::BOLD)
+                                .text_size(px(11.0))
+                                .text_color(c(ACCENT_GOLD))
+                                .child("SERVICE RECONNECTING"),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(12.0))
+                                .text_color(c(TEXT_SECONDARY))
+                                .child(message.clone()),
+                        ),
+                )
+                .child(
+                    div()
+                        .id("service-retry-btn")
+                        .h(px(26.0))
+                        .px(px(10.0))
+                        .rounded(px(6.0))
+                        .bg(c(SURFACE_2))
+                        .border_1()
+                        .border_color(border_high())
+                        .flex()
+                        .items_center()
+                        .cursor_pointer()
+                        .hover(|s| s.bg(c(SURFACE_3)))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.retry_service_connection(window, cx);
+                        }))
+                        .child(
+                            div()
+                                .text_size(px(11.5))
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(c(TEXT_PRIMARY))
+                                .child("Retry now"),
+                        ),
+                )
+                .into_any_element(),
+            ServiceConnectionState::Unavailable { message } => div()
+                .min_h(px(40.0))
+                .w_full()
+                .flex_shrink_0()
+                .px(px(26.0))
+                .py(px(7.0))
+                .bg(c_alpha(ACCENT_RED, 0.12))
+                .border_b_1()
+                .border_color(c_alpha(ACCENT_RED, 0.35))
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(12.0))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(10.0))
+                        .min_w_0()
+                        .child(
+                            div()
+                                .flex_shrink_0()
+                                .font_family(FONT_MONO)
+                                .font_weight(gpui::FontWeight::BOLD)
+                                .text_size(px(11.0))
+                                .text_color(c(ACCENT_RED))
+                                .child("SERVICE UNAVAILABLE"),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(12.0))
+                                .text_color(c(TEXT_PRIMARY))
+                                .child(message.clone()),
+                        ),
+                )
+                .child(
+                    div()
+                        .id("service-retry-btn")
+                        .flex_shrink_0()
+                        .h(px(26.0))
+                        .px(px(10.0))
+                        .rounded(px(6.0))
+                        .bg(c(SURFACE_2))
+                        .border_1()
+                        .border_color(border_high())
+                        .flex()
+                        .items_center()
+                        .cursor_pointer()
+                        .hover(|s| s.bg(c(SURFACE_3)))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.retry_service_connection(window, cx);
+                        }))
+                        .child(
+                            div()
+                                .text_size(px(11.5))
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(c(TEXT_PRIMARY))
+                                .child("Retry connection"),
+                        ),
+                )
+                .into_any_element(),
+        }
     }
 
     fn spawn_event_listener(
@@ -1420,7 +1780,12 @@ impl DiffDesktopShell {
     }
 
     pub fn record_fixture(&mut self, cx: &mut Context<Self>) {
-        let label = self.settings_fixture_input.read(cx).value().trim().to_string();
+        let label = self
+            .settings_fixture_input
+            .read(cx)
+            .value()
+            .trim()
+            .to_string();
         let name = if label.is_empty() { None } else { Some(label) };
         self.settings_recording = true;
         cx.notify();
@@ -1601,16 +1966,10 @@ impl DiffDesktopShell {
                         let version = version.clone();
                         view.update_state.status = res;
                         if view.config.auto_update && can_self_update {
-                            view.show_toast(
-                                format!("Updating diff to v{version}…"),
-                                cx,
-                            );
+                            view.show_toast(format!("Updating diff to v{version}…"), cx);
                             view.download_and_install_update(cx);
                         } else {
-                            view.show_toast(
-                                format!("Update v{version} available"),
-                                cx,
-                            );
+                            view.show_toast(format!("Update v{version} available"), cx);
                         }
                     }
                     UpdateStatus::UpToDate => {
@@ -1637,9 +1996,9 @@ impl DiffDesktopShell {
             let _ = this.update(cx, |view, cx| {
                 let toast_msg = match &res {
                     UpdateStatus::UpToDate => Some("You're on the latest version".to_string()),
-                    UpdateStatus::Available { version, .. } => {
-                        Some(format!("Update v{version} available — click Install & Restart"))
-                    }
+                    UpdateStatus::Available { version, .. } => Some(format!(
+                        "Update v{version} available — click Install & Restart"
+                    )),
                     UpdateStatus::Error(e) => Some(e.clone()),
                     _ => None,
                 };
@@ -1657,6 +2016,7 @@ impl DiffDesktopShell {
         let UpdateStatus::Available {
             version,
             download_url,
+            signature_url,
             asset_name,
             is_installer,
             ..
@@ -1666,7 +2026,10 @@ impl DiffDesktopShell {
         };
 
         let Some(url) = download_url else {
-            self.show_toast("No Windows release asset found for this version.", cx);
+            self.show_toast(
+                "No signed Windows release asset found for this version.",
+                cx,
+            );
             return;
         };
         let asset = asset_name.unwrap_or_else(|| {
@@ -1716,45 +2079,67 @@ impl DiffDesktopShell {
         })
         .detach();
 
+        let backend = Arc::clone(&self.backend);
         cx.spawn(async move |this, cx| {
             let dl_res = rt
                 .spawn(async move {
-                    crate::updater::download_update(&url, &asset, move |pct| {
-                        let _ = prog_tx.send(pct);
-                    })
+                    crate::updater::download_and_verify_update(
+                        &url,
+                        signature_url.as_deref(),
+                        &asset,
+                        move |pct| {
+                            let _ = prog_tx.send(pct);
+                        },
+                    )
                     .await
                 })
                 .await
                 .unwrap_or_else(|e| Err(format!("Download task failed: {e}")));
 
-            let _ = this.update(cx, |view, cx| match dl_res {
+            match dl_res {
                 Ok(path) => {
-                    view.update_state.status = UpdateStatus::Installing {
-                        version: version.clone(),
-                    };
-                    view.show_toast(format!("Installing v{version} and restarting…"), cx);
-                    cx.notify();
-
-                    view.backend.shutdown_overlay_sync();
-                    match crate::updater::launch_self_update(&path, is_installer) {
-                        Ok(()) => {
-                            view.tray.set_allow_close(true);
-                            view.tray.destroy();
-                            cx.quit();
-                        }
-                        Err(err) => {
-                            view.update_state.status = UpdateStatus::Error(err.clone());
-                            view.show_toast(err, cx);
-                            cx.notify();
-                        }
+                    // Request coordinated shutdown of diff-service & diff-overlay before applying update.
+                    if backend.is_remote_service() {
+                        let _ = rt
+                            .spawn({
+                                let backend = Arc::clone(&backend);
+                                async move { backend.shutdown_service().await }
+                            })
+                            .await;
                     }
+                    let _ = this.update(cx, |view, cx| {
+                        view.update_state.status = UpdateStatus::Installing {
+                            version: version.clone(),
+                        };
+                        view.show_toast(
+                            format!("Installing verified v{version} and restarting…"),
+                            cx,
+                        );
+                        cx.notify();
+
+                        view.backend.shutdown_overlay_sync();
+                        match crate::updater::launch_self_update(&path, is_installer) {
+                            Ok(()) => {
+                                view.tray.set_allow_close(true);
+                                view.tray.destroy();
+                                cx.quit();
+                            }
+                            Err(err) => {
+                                view.update_state.status = UpdateStatus::Error(err.clone());
+                                view.show_toast(err, cx);
+                                cx.notify();
+                            }
+                        }
+                    });
                 }
                 Err(err) => {
-                    view.update_state.status = UpdateStatus::Error(err.clone());
-                    view.show_toast(err, cx);
-                    cx.notify();
+                    let _ = this.update(cx, |view, cx| {
+                        view.update_state.status = UpdateStatus::Error(err.clone());
+                        view.show_toast(err, cx);
+                        cx.notify();
+                    });
                 }
-            });
+            }
         })
         .detach();
     }
@@ -1892,12 +2277,18 @@ impl DiffDesktopShell {
         }
 
         let cur_tab = self.nav.current().tab;
-        let tl_search_focused = self.tl_search_input.read(cx).focus_handle(cx).is_focused(window);
+        let tl_search_focused = self
+            .tl_search_input
+            .read(cx)
+            .focus_handle(cx)
+            .is_focused(window);
 
         // Tier List specific Escape / `/` / Enter behavior (Stage 1 contract)
         if cur_tab == AppTab::TierList && self.active_dialog.is_none() {
             if key == "escape" {
-                let action = self.tl_model.handle_escape(tl_search_focused, &self.catalog);
+                let action = self
+                    .tl_model
+                    .handle_escape(tl_search_focused, &self.catalog);
                 match action {
                     EscapeAction::ClosedMenu => {
                         cx.stop_propagation();
@@ -2051,8 +2442,14 @@ impl Render for DiffDesktopShell {
             )
             // Persistent Top Bar Chrome
             .child(self.render_top_chrome(window, cx))
+            // Recoverable diff-service connection error / reconnect strip
+            .when(!self.service_conn_state.is_connected(), |el| {
+                el.child(self.render_service_status_banner(cx))
+            })
             // Live Match Context Strip (`DraftBanner`)
-            .when(show_draft_banner, |el| el.child(self.render_draft_banner(cx)))
+            .when(show_draft_banner, |el| {
+                el.child(self.render_draft_banner(cx))
+            })
             // Active Workspace View
             .child(
                 div()

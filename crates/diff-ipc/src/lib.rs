@@ -1,3 +1,12 @@
+pub mod ui;
+
+#[cfg(windows)]
+pub use ui::ui_pipe;
+pub use ui::{
+    DEFAULT_UI_PIPE_NAME, MAX_UI_FRAME_BYTES, SavedNavState, UI_PROTOCOL_VERSION, UiEvent,
+    UiRequest, UiResponse, UiWireMessage, read_ui_frame, write_ui_frame,
+};
+
 use diff_types::OverlayCommand;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -12,7 +21,7 @@ pub enum IpcError {
     Io(#[from] std::io::Error),
     #[error("serialization error: {0}")]
     Codec(#[from] serde_json::Error),
-    #[error("frame length {0} exceeds maximum {MAX_FRAME_BYTES} bytes")]
+    #[error("frame length {0} exceeds maximum allowed bytes")]
     FrameTooLarge(usize),
 }
 
@@ -71,7 +80,7 @@ pub mod pipe {
     use tokio::sync::broadcast;
     use tracing::{debug, info, warn};
 
-    use super::{write_frame, DEFAULT_PIPE_NAME, IpcError, IpcMessage};
+    use super::{DEFAULT_PIPE_NAME, IpcError, IpcMessage, write_frame};
 
     pub fn create_server(
         pipe_name: Option<&str>,
@@ -96,8 +105,21 @@ pub mod pipe {
         cmd_tx: broadcast::Sender<OverlayCommand>,
         initial_command: std::sync::Arc<tokio::sync::RwLock<Option<OverlayCommand>>>,
     ) {
+        let (_tx, rx) = tokio::sync::watch::channel(false);
+        run_overlay_ipc_server_with_shutdown(cmd_tx, initial_command, rx).await;
+    }
+
+    /// Runs the overlay Named Pipe IPC server until `shutdown_rx` signals `true`.
+    pub async fn run_overlay_ipc_server_with_shutdown(
+        cmd_tx: broadcast::Sender<OverlayCommand>,
+        initial_command: std::sync::Arc<tokio::sync::RwLock<Option<OverlayCommand>>>,
+        mut shutdown_rx: tokio::sync::watch::Receiver<bool>,
+    ) {
         let mut first = true;
         loop {
+            if *shutdown_rx.borrow() {
+                break;
+            }
             let server = match create_server(None, first) {
                 Ok(s) => {
                     first = false;
@@ -105,12 +127,29 @@ pub mod pipe {
                 }
                 Err(err) => {
                     warn!(error = %err, "Failed to create diff-ipc named pipe server");
-                    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                    tokio::select! {
+                        _ = shutdown_rx.changed() => {
+                            if *shutdown_rx.borrow() {
+                                break;
+                            }
+                        }
+                        _ = tokio::time::sleep(std::time::Duration::from_secs(2)) => {}
+                    }
                     continue;
                 }
             };
 
-            if let Err(err) = server.connect().await {
+            let connected = tokio::select! {
+                _ = shutdown_rx.changed() => {
+                    if *shutdown_rx.borrow() {
+                        break;
+                    }
+                    continue;
+                }
+                res = server.connect() => res,
+            };
+
+            if let Err(err) = connected {
                 warn!(error = %err, "Named pipe client connect error");
                 continue;
             }
@@ -118,6 +157,7 @@ pub mod pipe {
             info!("diff-overlay connected over Named Pipe IPC");
             let mut rx = cmd_tx.subscribe();
             let init = initial_command.read().await.clone();
+            let mut conn_shutdown = shutdown_rx.clone();
 
             tokio::spawn(async move {
                 let mut conn = server;
@@ -129,17 +169,26 @@ pub mod pipe {
                 }
 
                 loop {
-                    match rx.recv().await {
-                        Ok(cmd) => {
-                            if let Err(err) =
-                                write_frame(&mut conn, &IpcMessage::Command(cmd)).await
-                            {
-                                debug!(error = %err, "diff-overlay disconnected");
+                    tokio::select! {
+                        _ = conn_shutdown.changed() => {
+                            if *conn_shutdown.borrow() {
                                 break;
                             }
                         }
-                        Err(broadcast::error::RecvError::Lagged(_)) => continue,
-                        Err(broadcast::error::RecvError::Closed) => break,
+                        recv = rx.recv() => {
+                            match recv {
+                                Ok(cmd) => {
+                                    if let Err(err) =
+                                        write_frame(&mut conn, &IpcMessage::Command(cmd)).await
+                                    {
+                                        debug!(error = %err, "diff-overlay disconnected");
+                                        break;
+                                    }
+                                }
+                                Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                                Err(broadcast::error::RecvError::Closed) => break,
+                            }
+                        }
                     }
                 }
             });
@@ -176,5 +225,18 @@ mod tests {
             }
             other => panic!("unexpected decoded message: {other:?}"),
         }
+    }
+
+    #[tokio::test]
+    async fn rejects_oversized_overlay_frame_before_allocation() {
+        let (mut tx, mut rx) = tokio::io::duplex(64);
+        let too_large = (MAX_FRAME_BYTES as u32) + 1;
+        tx.write_all(&too_large.to_be_bytes()).await.unwrap();
+        tx.flush().await.unwrap();
+
+        let err = read_frame(&mut rx)
+            .await
+            .expect_err("expected FrameTooLarge");
+        assert!(matches!(err, IpcError::FrameTooLarge(n) if n == MAX_FRAME_BYTES + 1));
     }
 }

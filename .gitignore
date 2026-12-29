@@ -2,15 +2,7 @@
 /dist
 **/*.rs.bk
 *.pdb
-
-# Node / Bun / Vite
-node_modules/
-apps/diff-app/dist/
-apps/diff-app/.vite/
 .wrangler/
-
-# Tauri
-apps/diff-app/src-tauri/gen/
 
 # Local runtime data / generated exports
 diff-server.db

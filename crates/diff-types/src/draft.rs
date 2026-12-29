@@ -3,7 +3,6 @@ use serde::{Deserialize, Serialize};
 use crate::{ChampionId, GameMode, Role};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct DraftSlot {
     pub cell_id: u32,
@@ -14,7 +13,6 @@ pub struct DraftSlot {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct DamageProfile {
     pub physical_pct: f32,
@@ -23,7 +21,6 @@ pub struct DamageProfile {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct DraftRecommendation {
     pub champion_id: ChampionId,
@@ -34,7 +31,6 @@ pub struct DraftRecommendation {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct DraftState {
     pub mode: GameMode,

@@ -8,18 +8,15 @@ use diff_core::{
     AppCore, ConfigStore, DDragonAssetStore, LocalJsonMetaProvider, MetaDataProvider,
     RemoteApiProvider,
 };
-use diff_league::{
-    FixtureStore, HybridLeagueClient, LcuHandle, MockLeagueAdapter, run_lcu_watcher,
-    run_live_client_poller,
-};
+use diff_league::{FixtureStore, HybridLeagueClient, LcuHandle, MockLeagueAdapter};
 use diff_types::{
-    AppEvent, AppPhase, AugmentId, AugmentInfo, AugmentRecommendation, CacheStatus, ChampionBuild,
+    AppEvent, AugmentId, AugmentInfo, AugmentRecommendation, CacheStatus, ChampionBuild,
     ChampionId, ChampionSummary, DraftState, FeedbackCategory, FeedbackSubmission, FixtureSummary,
     GameMode, ItemId, ItemInfo, LcuStatus, MockScenario, OverlayCommand, RankTier,
     RecommendedRuneEntry, Role, RuneId, RuneInfo, RunePageSetup, StateSnapshot, StaticCatalog,
     SummonerSpellId, SummonerSpellInfo, Tier, TierListEntry, TierListFilter, UserConfig,
 };
-use tokio::sync::{Mutex, RwLock, broadcast};
+use tokio::sync::{Mutex, broadcast, watch};
 use tracing::info;
 
 const DEFAULT_FEEDBACK_ENDPOINT: &str = "https://getdiff.pages.dev/get";
@@ -34,6 +31,7 @@ pub enum UpdateStatus {
         notes: Option<String>,
         url: Option<String>,
         download_url: Option<String>,
+        signature_url: Option<String>,
         asset_name: Option<String>,
         is_installer: bool,
     },
@@ -70,10 +68,45 @@ pub trait TierListDataService: Send + Sync {
     async fn get_tier_list(&self, filter: TierListFilter) -> Result<Vec<TierListEntry>, String>;
 }
 
-/// Full Stage 2 desktop backend boundary — implemented in-process over `diff-core` +
-/// `diff-league` + `diff-ipc` today, and designed to swap for `diff-service` IPC in Stage 3.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ServiceConnectionState {
+    Connected,
+    Reconnecting { message: String },
+    Unavailable { message: String },
+}
+
+impl ServiceConnectionState {
+    pub fn is_connected(&self) -> bool {
+        matches!(self, Self::Connected)
+    }
+
+    pub fn message(&self) -> Option<&str> {
+        match self {
+            Self::Connected => None,
+            Self::Reconnecting { message } | Self::Unavailable { message } => Some(message),
+        }
+    }
+}
+
+/// Full desktop backend boundary — backed by `RemoteServiceBackend` (`diff-service` IPC)
+/// in production, and by `LocalCoreDataService` strictly in explicit diagnostics and tests.
 #[async_trait]
 pub trait DesktopBackend: TierListDataService {
+    fn is_remote_service(&self) -> bool {
+        false
+    }
+    fn connection_state(&self) -> ServiceConnectionState {
+        ServiceConnectionState::Connected
+    }
+    fn subscribe_connection_state(&self) -> Option<watch::Receiver<ServiceConnectionState>> {
+        None
+    }
+    async fn reconnect_service(&self) -> Result<(), String> {
+        Ok(())
+    }
+    async fn shutdown_service(&self) -> Result<(), String> {
+        Ok(())
+    }
     async fn get_cache_status(&self) -> Result<CacheStatus, String>;
     async fn get_champion_build(
         &self,
@@ -123,6 +156,13 @@ pub trait DesktopBackend: TierListDataService {
     async fn submit_feedback(&self, submission: FeedbackSubmission) -> Result<(), String>;
     async fn check_for_updates(&self) -> UpdateStatus;
     async fn subscribe_events(&self) -> Result<broadcast::Receiver<AppEvent>, String>;
+    async fn subscribe_ui_events(&self) -> Option<broadcast::Receiver<diff_ipc::UiEvent>> {
+        None
+    }
+    async fn save_nav_state(&self, _nav: diff_ipc::SavedNavState) {}
+    async fn get_saved_nav_state(&self) -> Option<diff_ipc::SavedNavState> {
+        None
+    }
     fn shutdown_overlay_sync(&self);
 }
 
@@ -138,28 +178,32 @@ struct DesktopCoreRuntime {
     overlay_click_through: AtomicBool,
 }
 
-/// In-process backend backed by `diff-core`, `diff-league`, and `diff-ipc`.
-/// Lazily constructs `AppCore` on a blocking worker thread so the GPUI window opens
-/// immediately without blocking startup on `meta-dataset.json`.
+/// In-process diagnostic and test backend backed by `diff-core` + `MockLeagueAdapter`.
+///
+/// Production desktop sessions MUST connect to `diff-service` via `RemoteServiceBackend`.
+/// `LocalCoreDataService` is restricted to explicit diagnostics (`DIFF_IN_PROCESS=1`) and
+/// automated tests, and never starts background LCU, Live Client, or overlay IPC watchers.
 pub struct LocalCoreDataService {
     rt: tokio::sync::OnceCell<Arc<DesktopCoreRuntime>>,
-    background_watchers: bool,
 }
 
 impl LocalCoreDataService {
-    pub fn new() -> Self {
+    /// Explicit diagnostic constructor (`DIFF_IN_PROCESS=1`). Runs in isolated mock mode
+    /// without starting production LCU, Live Client, or overlay IPC watchers.
+    pub fn for_diagnostics() -> Self {
         Self {
             rt: tokio::sync::OnceCell::new(),
-            background_watchers: true,
         }
+    }
+
+    /// Alias for automated tests and diagnostics (no background LCU/Live/IPC watchers).
+    pub fn new() -> Self {
+        Self::for_diagnostics()
     }
 
     /// Lightweight constructor for automated tests (disables background LCU/IPC loops).
     pub fn for_testing() -> Self {
-        Self {
-            rt: tokio::sync::OnceCell::new(),
-            background_watchers: false,
-        }
+        Self::for_diagnostics()
     }
 
     pub fn from_core(core: Arc<AppCore>) -> Self {
@@ -180,14 +224,10 @@ impl LocalCoreDataService {
         });
         let cell = tokio::sync::OnceCell::new();
         let _ = cell.set(runtime);
-        Self {
-            rt: cell,
-            background_watchers: false,
-        }
+        Self { rt: cell }
     }
 
     async fn runtime(&self) -> Result<&Arc<DesktopCoreRuntime>, String> {
-        let start_watchers = self.background_watchers;
         self.rt
             .get_or_try_init(|| async move {
                 let runtime = tokio::task::spawn_blocking(move || {
@@ -204,15 +244,9 @@ impl LocalCoreDataService {
                     let asset_store = Arc::new(DDragonAssetStore::new());
                     let mock = Arc::new(MockLeagueAdapter::new());
                     let lcu = LcuHandle::new();
-                    let hybrid = Arc::new(HybridLeagueClient::new(
-                        lcu.clone(),
-                        mock.clone(),
-                        if start_watchers {
-                            initial_cfg.mock_mode
-                        } else {
-                            true
-                        },
-                    ));
+                    // Diagnostic / test backend always uses isolated mock league adapter
+                    // and never starts independent background watchers.
+                    let hybrid = Arc::new(HybridLeagueClient::new(lcu.clone(), mock.clone(), true));
                     let core = Arc::new(AppCore::new(meta_provider, asset_store, hybrid.clone()));
                     let (overlay_tx, _) = broadcast::channel::<OverlayCommand>(64);
                     Arc::new(DesktopCoreRuntime {
@@ -229,61 +263,6 @@ impl LocalCoreDataService {
                 })
                 .await
                 .map_err(|e| format!("Failed to initialize diff-core: {e}"))?;
-
-                if start_watchers {
-                    let core_events = runtime.core.clone();
-                    let ipc_tx = runtime.overlay_tx.clone();
-                    let latest_cmd: Arc<RwLock<Option<OverlayCommand>>> =
-                        Arc::new(RwLock::new(None));
-
-                    // Forward EventBus events into OverlayCommand payloads for diff-overlay
-                    let latest_writer = latest_cmd.clone();
-                    let mut rx = runtime.core.bus.subscribe_events();
-                    tokio::spawn(async move {
-                        let mut detected: Vec<AugmentId> = Vec::new();
-                        let init_payload = core_events.build_overlay_payload(&detected).await;
-                        *latest_writer.write().await =
-                            Some(OverlayCommand::SyncPayload(init_payload));
-
-                        while let Ok(event) = rx.recv().await {
-                            match &event {
-                                AppEvent::AugmentOptionsDetected { options } => {
-                                    detected = options.clone();
-                                }
-                                AppEvent::PhaseChanged { phase }
-                                    if *phase == AppPhase::Disconnected =>
-                                {
-                                    detected.clear();
-                                }
-                                _ => {}
-                            }
-                            let payload = core_events.build_overlay_payload(&detected).await;
-                            let cmd = OverlayCommand::SyncPayload(payload);
-                            *latest_writer.write().await = Some(cmd.clone());
-                            let _ = ipc_tx.send(cmd);
-                        }
-                    });
-
-                    // Start LCU lockfile watcher & Live Client poller
-                    let core_lcu = runtime.core.clone();
-                    let lcu_handle = runtime.lcu.clone();
-                    tokio::spawn(async move {
-                        run_lcu_watcher(core_lcu, lcu_handle).await;
-                    });
-
-                    let core_live = runtime.core.clone();
-                    tokio::spawn(async move {
-                        run_live_client_poller(core_live).await;
-                    });
-
-                    #[cfg(windows)]
-                    {
-                        let ipc_tx_srv = runtime.overlay_tx.clone();
-                        tokio::spawn(async move {
-                            diff_ipc::pipe::run_overlay_ipc_server(ipc_tx_srv, latest_cmd).await;
-                        });
-                    }
-                }
 
                 Ok::<_, String>(runtime)
             })
@@ -604,7 +583,10 @@ impl DesktopBackend for LocalCoreDataService {
                 .await
                 .map_err(|_| "Failed to reach Discord. Check your connection.".to_string())?;
             if !resp.status().is_success() {
-                return Err(format!("Discord rejected feedback (HTTP {}).", resp.status().as_u16()));
+                return Err(format!(
+                    "Discord rejected feedback (HTTP {}).",
+                    resp.status().as_u16()
+                ));
             }
             return Ok(());
         }
@@ -626,7 +608,10 @@ impl DesktopBackend for LocalCoreDataService {
             .await
             .map_err(|_| "Failed to reach the feedback service.".to_string())?;
         if !resp.status().is_success() {
-            return Err(format!("Feedback service returned HTTP {}.", resp.status().as_u16()));
+            return Err(format!(
+                "Feedback service returned HTTP {}.",
+                resp.status().as_u16()
+            ));
         }
         Ok(())
     }
@@ -638,6 +623,7 @@ impl DesktopBackend for LocalCoreDataService {
                 notes: info.notes,
                 url: info.html_url,
                 download_url: info.download_url,
+                signature_url: info.signature_url,
                 asset_name: info.asset_name,
                 is_installer: info.is_installer,
             },
@@ -687,7 +673,10 @@ impl CatalogIndex {
         let runes = catalog.runes.iter().cloned().map(|r| (r.id, r)).collect();
         let mut runes_by_style: HashMap<u32, Vec<RuneInfo>> = HashMap::new();
         for r in &catalog.runes {
-            runes_by_style.entry(r.style_id).or_default().push(r.clone());
+            runes_by_style
+                .entry(r.style_id)
+                .or_default()
+                .push(r.clone());
         }
         let summoner_spells = catalog
             .summoner_spells
@@ -839,13 +828,7 @@ pub const ROLES_ALL: [Option<Role>; 6] = [
     Some(Role::Support),
 ];
 
-pub const ROLES_FIVE: [Role; 5] = [
-    Role::Top,
-    Role::Jungle,
-    Role::Mid,
-    Role::Adc,
-    Role::Support,
-];
+pub const ROLES_FIVE: [Role; 5] = [Role::Top, Role::Jungle, Role::Mid, Role::Adc, Role::Support];
 
 pub const RANKS: [(RankTier, &str); 4] = [
     (RankTier::EmeraldPlus, "Emerald+"),

@@ -35,6 +35,11 @@ impl AugmentSynergyEngine {
     }
 }
 
+/// Estimate a score when the data source only provides win rate in percent.
+pub fn score_from_win_rate(win_rate: f32) -> f32 {
+    (50.0 + (win_rate - 50.0) * 5.0).clamp(10.0, 99.0)
+}
+
 fn score_augment(champion: Option<&ChampionSummary>, aug: &AugmentInfo) -> AugmentRecommendation {
     let text = format!("{} {}", aug.name, aug.description).to_lowercase();
     let has_tag = |tag: &str| {
@@ -200,7 +205,7 @@ fn score_augment(champion: Option<&ChampionSummary>, aug: &AugmentInfo) -> Augme
         tier,
         win_rate: wr,
         pick_rate,
-        score: (50.0 + (wr - 50.0) * 5.0).clamp(10.0, 99.0),
+        score: score_from_win_rate(wr),
         delta_pp: ((wr - 50.0) * 10.0).round() / 10.0,
         rarity_rank: 0,
         rarity_total: 0,
@@ -315,6 +320,13 @@ impl AugmentDetector for IconHashDetector {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn estimated_score_is_centered_and_bounded() {
+        for (rate, expected) in [(0.0, 10.0), (50.0, 50.0), (52.0, 60.0), (100.0, 99.0)] {
+            assert_eq!(super::score_from_win_rate(rate), expected);
+        }
+    }
 
     fn gradient_icon(seed: u8) -> RgbaImageCrop {
         let mut pixels = Vec::with_capacity(16 * 16 * 4);

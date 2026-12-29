@@ -8,7 +8,6 @@ use crate::{
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct TierListFilter {
     pub mode: GameMode,
@@ -18,7 +17,6 @@ pub struct TierListFilter {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct TierListEntry {
     pub champion_id: ChampionId,
@@ -35,7 +33,6 @@ pub struct TierListEntry {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct RunePageSetup {
     pub name: String,
@@ -45,7 +42,6 @@ pub struct RunePageSetup {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct ItemBuildPath {
     pub starter: Vec<ItemId>,
@@ -55,7 +51,6 @@ pub struct ItemBuildPath {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct MatchupEntry {
     pub opponent_id: ChampionId,
@@ -65,7 +60,6 @@ pub struct MatchupEntry {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub enum AugmentVerdict {
     BestPick,
@@ -74,7 +68,6 @@ pub enum AugmentVerdict {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct AugmentRecommendation {
     pub augment_id: AugmentId,
@@ -98,7 +91,6 @@ pub struct AugmentRecommendation {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct SpellPairStat {
     pub spells: [SummonerSpellId; 2],
@@ -112,7 +104,6 @@ fn default_stack_count() -> u8 {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct ItemStack {
     pub item_id: ItemId,
@@ -121,7 +112,6 @@ pub struct ItemStack {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct ItemSetStat {
     pub items: Vec<ItemStack>,
@@ -133,7 +123,6 @@ pub struct ItemSetStat {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct ItemSlotStat {
     /// `None` represents "No Boots" in the Boots slot.
@@ -147,7 +136,6 @@ pub struct ItemSlotStat {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct BuildAnalytics {
     #[serde(default)]
@@ -175,7 +163,6 @@ pub struct BuildAnalytics {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct ChampionBuild {
     pub champion_id: ChampionId,
@@ -210,6 +197,8 @@ pub struct MetaSnapshot {
 }
 
 pub fn build_key(mode: GameMode, champion_id: ChampionId, role: Option<Role>) -> String {
-    let r = role.map(|r| format!("{r:?}")).unwrap_or_else(|| "Any".into());
+    let r = role
+        .map(|r| format!("{r:?}"))
+        .unwrap_or_else(|| "Any".into());
     format!("{mode:?}:{}:{r}", champion_id.0)
 }

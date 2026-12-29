@@ -3,7 +3,6 @@ use serde::{Deserialize, Serialize};
 use crate::{AugmentId, AugmentRarity, ChampionId, ItemId, Role, RuneId, SummonerSpellId};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct ChampionSummary {
     pub id: ChampionId,
@@ -15,7 +14,6 @@ pub struct ChampionSummary {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct ItemInfo {
     pub id: ItemId,
@@ -26,7 +24,6 @@ pub struct ItemInfo {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct RuneInfo {
     pub id: RuneId,
@@ -38,7 +35,6 @@ pub struct RuneInfo {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct SummonerSpellInfo {
     pub id: SummonerSpellId,
@@ -48,7 +44,6 @@ pub struct SummonerSpellInfo {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct AugmentInfo {
     pub id: AugmentId,
@@ -62,7 +57,6 @@ pub struct AugmentInfo {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct RecommendedRuneEntry {
     pub champion_id: ChampionId,
@@ -76,7 +70,6 @@ pub struct RecommendedRuneEntry {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct ChampionRoleRate {
     pub champion_id: ChampionId,
@@ -85,7 +78,6 @@ pub struct ChampionRoleRate {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct StaticCatalog {
     #[serde(default)]

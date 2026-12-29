@@ -615,6 +615,7 @@ pub fn aggregate_matches_with_timelines(
                         Tier::A
                     },
                     win_rate: awr,
+                    score: diff_core::augments::score_from_win_rate(awr),
                     pick_rate: ((g as f32 / acc.games.max(1) as f32) * 1000.0).round() / 10.0,
                     delta_pp: ((awr - 50.0) * 10.0).round() / 10.0,
                     rarity_rank: 0,
@@ -824,6 +825,7 @@ pub fn aggregate_matches_with_timelines(
                     Tier::A
                 },
                 win_rate: awr,
+                score: diff_core::augments::score_from_win_rate(awr),
                 pick_rate: ((g as f32 / total_aug_picks as f32) * 1000.0).round() / 10.0,
                 delta_pp: ((awr - 50.0) * 10.0).round() / 10.0,
                 rarity_rank: 0,

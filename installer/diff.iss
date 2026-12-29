@@ -16,7 +16,7 @@ PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 OutputDir=..\dist
 OutputBaseFilename=diff-{#AppVersion}-setup
-SetupIconFile=..\apps\diff-app\src-tauri\icons\icon.ico
+SetupIconFile=..\assets\icons\icon.ico
 UninstallDisplayIcon={app}\diff-desktop.exe
 Compression=lzma2/max
 SolidCompression=yes
@@ -35,6 +35,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [Files]
 Source: "..\target\release\diff-desktop.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\target\release\diff-service.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\target\release\diff-overlay.exe"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
@@ -44,3 +45,36 @@ Name: "{autodesktop}\diff"; Filename: "{app}\diff-desktop.exe"; Tasks: desktopic
 
 [Run]
 Filename: "{app}\diff-desktop.exe"; Description: "{cm:LaunchProgram,diff}"; Flags: nowait postinstall skipifsilent
+
+[Code]
+procedure StopDiffProcessesInDir(const TargetDir: string);
+var
+  ResultCode: Integer;
+  EscapedDir: string;
+  Cmd: string;
+begin
+  if TargetDir = '' then
+    Exit;
+  EscapedDir := TargetDir;
+  StringChangeEx(EscapedDir, '''', '''''', True);
+  Cmd :=
+    '-NoProfile -NonInteractive -WindowStyle Hidden -Command "' +
+    '$dir = ''' + EscapedDir + '''; ' +
+    'Get-Process -Name ''diff-desktop'',''diff-service'',''diff-overlay'' -ErrorAction SilentlyContinue | ' +
+    'Where-Object { $_.Path -and ((Split-Path -Parent $_.Path) -ieq $dir) } | ' +
+    'Stop-Process -Force -ErrorAction SilentlyContinue; ' +
+    'Start-Sleep -Milliseconds 300"';
+  Exec('powershell.exe', Cmd, '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  StopDiffProcessesInDir(ExpandConstant('{app}'));
+  Result := '';
+end;
+
+function InitializeUninstall(): Boolean;
+begin
+  StopDiffProcessesInDir(ExpandConstant('{app}'));
+  Result := True;
+end;

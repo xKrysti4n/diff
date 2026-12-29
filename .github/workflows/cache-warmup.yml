@@ -33,6 +33,6 @@ jobs:
           workspaces: ". -> target"
           shared-key: "diff-windows-release"
 
-      - name: Build release dependencies (diff-desktop + diff-overlay)
+      - name: Build release dependencies (desktop, service, overlay)
         shell: pwsh
-        run: cargo build --release -p diff-desktop -p diff-overlay
+        run: cargo build-bundle

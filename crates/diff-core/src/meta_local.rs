@@ -626,7 +626,7 @@ fn aug(
         tier,
         win_rate,
         pick_rate,
-        score: (50.0 + (win_rate - 50.0) * 5.0).clamp(10.0, 99.0),
+        score: crate::augments::score_from_win_rate(win_rate),
         delta_pp: ((win_rate - 50.0) * 10.0).round() / 10.0,
         rarity_rank: 0,
         rarity_total: 0,

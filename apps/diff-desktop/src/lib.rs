@@ -1,5 +1,6 @@
 pub mod data;
 pub mod models;
+pub mod service_client;
 pub mod shell;
 pub mod tray;
 pub mod updater;

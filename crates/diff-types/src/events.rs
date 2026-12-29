@@ -3,7 +3,6 @@ use serde::{Deserialize, Serialize};
 use crate::{AugmentId, ChampionId, DraftState, GameMode, ItemId};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub enum AppPhase {
     #[default]
@@ -14,7 +13,6 @@ pub enum AppPhase {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct LiveGameState {
     pub champion_id: ChampionId,
@@ -25,7 +23,6 @@ pub struct LiveGameState {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct StateSnapshot {
     pub patch: String,
@@ -36,14 +33,19 @@ pub struct StateSnapshot {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(tag = "type", content = "payload", rename_all = "camelCase")]
 pub enum AppEvent {
-    ClientConnectionChanged { connected: bool },
-    PhaseChanged { phase: AppPhase },
+    ClientConnectionChanged {
+        connected: bool,
+    },
+    PhaseChanged {
+        phase: AppPhase,
+    },
     DraftUpdated(DraftState),
     LiveGameTick(LiveGameState),
-    AugmentOptionsDetected { options: Vec<AugmentId> },
+    AugmentOptionsDetected {
+        options: Vec<AugmentId>,
+    },
     RunesImported {
         champion_id: ChampionId,
         success: bool,
@@ -52,7 +54,6 @@ pub enum AppEvent {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct OverlayItemEntry {
     pub id: ItemId,
@@ -62,7 +63,6 @@ pub struct OverlayItemEntry {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct OverlayTopAugment {
     pub name: String,
@@ -71,7 +71,6 @@ pub struct OverlayTopAugment {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct OverlaySelectedAugment {
     pub id: AugmentId,
@@ -80,7 +79,6 @@ pub struct OverlaySelectedAugment {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct OverlayChampRankEntry {
     pub champion_id: ChampionId,
@@ -99,7 +97,6 @@ pub struct OverlayChampRankEntry {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct OverlayAugmentEntry {
     pub id: AugmentId,
@@ -136,7 +133,6 @@ pub struct OverlayAugmentEntry {
 /// Self-contained, UI-ready snapshot pushed over `diff-ipc` to `diff-overlay`.
 /// Keeps `diff-overlay` 100% free of business logic and network requests.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct OverlayPayload {
     pub snapshot: StateSnapshot,
@@ -160,7 +156,6 @@ pub struct OverlayPayload {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(tag = "type", content = "payload", rename_all = "camelCase")]
 pub enum OverlayCommand {
     SyncState(StateSnapshot),
@@ -172,7 +167,6 @@ pub enum OverlayCommand {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct LcuStatus {
     pub connected: bool,
@@ -182,7 +176,6 @@ pub struct LcuStatus {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct FixtureSummary {
     pub id: String,
@@ -193,7 +186,6 @@ pub struct FixtureSummary {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub enum MockScenario {
     Disconnected,

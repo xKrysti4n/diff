@@ -1,0 +1,5 @@
+[alias]
+check-native = "check --locked --workspace --all-targets"
+lint-native = "clippy --locked --workspace --all-targets --no-deps"
+test-native = "test --locked --workspace --no-fail-fast"
+build-bundle = "build --locked --release -p diff-desktop -p diff-service -p diff-overlay"

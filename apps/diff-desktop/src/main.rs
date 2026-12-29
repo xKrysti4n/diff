@@ -9,8 +9,10 @@ use diff_desktop::image_cache::{
     DEFAULT_MAX_DECODED_BYTES, DEFAULT_MAX_GPU_BYTES, SharedImageCache,
 };
 use diff_desktop::models::AppTab;
+use diff_desktop::service_client::RemoteServiceBackend;
 use diff_desktop::shell::DiffDesktopShell;
 use diff_desktop::theme::apply_obsidian_theme;
+use diff_desktop::tray::{DEFAULT_DESKTOP_MUTEX_NAME, DesktopSingleInstanceGuard};
 use diff_types::ChampionId;
 use gpui::prelude::*;
 use gpui::{
@@ -92,7 +94,44 @@ fn main() {
         .expect("failed to start Tokio runtime");
     let rt_handle = rt.handle().clone();
 
-    let backend: Arc<dyn DesktopBackend> = Arc::new(LocalCoreDataService::new());
+    let use_in_process = std::env::var("DIFF_IN_PROCESS").as_deref() == Ok("1");
+    let ui_pipe = std::env::var("DIFF_UI_PIPE").ok();
+
+    // Prevent duplicate desktop windows in production mode: if another diff-desktop
+    // process is already running, ask diff-service to focus its window and exit cleanly.
+    let _desktop_instance_guard = if use_in_process {
+        None
+    } else {
+        let mutex_name = std::env::var("DIFF_DESKTOP_MUTEX")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| DEFAULT_DESKTOP_MUTEX_NAME.to_string());
+        match DesktopSingleInstanceGuard::try_acquire(&mutex_name) {
+            Ok(Some(guard)) => Some(guard),
+            Ok(None) => {
+                let focused = RemoteServiceBackend::request_focus_existing_window(
+                    ui_pipe.as_deref(),
+                    &rt_handle,
+                );
+                info!(
+                    focused,
+                    "Another diff-desktop instance is already running; exiting cleanly"
+                );
+                return;
+            }
+            Err(err) => {
+                tracing::warn!(error = %err, "Failed to acquire desktop single-instance guard");
+                None
+            }
+        }
+    };
+
+    let backend: Arc<dyn DesktopBackend> = if use_in_process {
+        info!("DIFF_IN_PROCESS=1 set; running explicit in-process diagnostic backend");
+        Arc::new(LocalCoreDataService::for_diagnostics())
+    } else {
+        RemoteServiceBackend::connect_with_recovery(ui_pipe, &rt_handle)
+    };
     let backend_for_shutdown = Arc::clone(&backend);
     let image_cache = SharedImageCache::new(DEFAULT_MAX_DECODED_BYTES, DEFAULT_MAX_GPU_BYTES);
 

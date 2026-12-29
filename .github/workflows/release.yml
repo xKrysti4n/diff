@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v0.2.0)"
+        description: "Release tag (e.g. v0.2.4)"
         required: false
         default: ""
   push:
@@ -32,40 +32,46 @@ jobs:
           workspaces: ". -> target"
           shared-key: "diff-windows-release"
 
-      - name: Build release binaries (diff-desktop + diff-overlay)
+      - name: Verify signing key secret is configured
         shell: pwsh
-        run: cargo build --release -p diff-desktop -p diff-overlay
+        env:
+          DIFF_UPDATE_SIGNING_KEY: ${{ secrets.DIFF_UPDATE_SIGNING_KEY }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:DIFF_UPDATE_SIGNING_KEY)) {
+            throw "Missing required repository secret DIFF_UPDATE_SIGNING_KEY"
+          }
+
+      - name: Build release binaries (desktop, service, overlay, signer)
+        shell: pwsh
+        env:
+          DIFF_UPDATE_PUBLIC_KEY: ${{ secrets.DIFF_UPDATE_PUBLIC_KEY }}
+        run: cargo build-bundle
 
       - name: Determine release tag & version
         id: meta
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
         shell: pwsh
         run: |
           if ("${{ github.event_name }}" -eq "push") {
-            $tag = "${{ github.ref_name }}"
-          } elseif ("${{ inputs.tag }}" -ne "") {
-            $tag = "${{ inputs.tag }}"
+            $tag = $env:GITHUB_REF_NAME
+          } elseif ($env:INPUT_TAG -ne "") {
+            $tag = $env:INPUT_TAG
           } else {
             $ver = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches.Groups[1].Value
             $tag = "v$ver"
           }
-          $version = $tag.TrimStart("v")
+          if ($tag -notmatch '^v?([0-9]+[.][0-9]+[.][0-9]+(-[A-Za-z0-9.-]+)?)$') { throw "Invalid release tag" }
+          $version = $Matches[1]
           "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
 
-      - name: Build Windows Setup Installer (Inno Setup)
+      - name: Package, sign, and verify Windows artifacts
         shell: pwsh
-        run: |
-          $iscc = (Get-Command iscc -ErrorAction SilentlyContinue).Source
-          if (-not $iscc) { $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" }
-          & $iscc "/DAppVersion=${{ steps.meta.outputs.version }}" installer/diff.iss
-
-      - name: Package portable ZIP bundle
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force -Path dist/diff | Out-Null
-          Copy-Item target/release/diff-desktop.exe dist/diff/diff-desktop.exe
-          Copy-Item target/release/diff-overlay.exe dist/diff/diff-overlay.exe
-          Compress-Archive -Path dist/diff/* -DestinationPath "dist/diff-${{ steps.meta.outputs.version }}-windows-x86_64-portable.zip" -Force
+        env:
+          PACKAGE_VERSION: ${{ steps.meta.outputs.version }}
+          DIFF_UPDATE_SIGNING_KEY: ${{ secrets.DIFF_UPDATE_SIGNING_KEY }}
+        run: ./scripts/package.ps1 -Version $env:PACKAGE_VERSION -Sign
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
@@ -75,10 +81,12 @@ jobs:
           body: |
             ## diff ${{ steps.meta.outputs.tag }} (Windows x64)
 
-            - **diff-${{ steps.meta.outputs.version }}-setup.exe** — instalator Windows (zalecany, instaluje `diff-desktop` + `diff-overlay` ze skrótem na pulpicie i w Menu Start)
-            - **diff-${{ steps.meta.outputs.version }}-windows-x86_64-portable.zip** — wersja przenośna (wypakuj oba pliki `.exe` i uruchom `diff-desktop.exe`)
+            - **diff-${{ steps.meta.outputs.version }}-setup.exe** (+ `.sig`) — Windows Inno Setup installer (recommended; installs `diff-desktop`, `diff-service`, and `diff-overlay` with Start Menu and optional Desktop shortcuts)
+            - **diff-${{ steps.meta.outputs.version }}-windows-x86_64-portable.zip** (+ `.sig`) — Portable archive (extract all three `.exe` binaries together and launch `diff-desktop.exe`)
           files: |
             dist/diff-${{ steps.meta.outputs.version }}-setup.exe
+            dist/diff-${{ steps.meta.outputs.version }}-setup.exe.sig
             dist/diff-${{ steps.meta.outputs.version }}-windows-x86_64-portable.zip
+            dist/diff-${{ steps.meta.outputs.version }}-windows-x86_64-portable.zip.sig
           draft: false
           prerelease: false
