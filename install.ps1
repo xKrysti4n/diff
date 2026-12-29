@@ -98,7 +98,7 @@ $DefaultVelopackInstallDir = if ([string]::IsNullOrWhiteSpace($InstallDir)) {
 }
 
 # Pinned Ed25519 release signing public key (must match DEFAULT_UPDATE_PUBLIC_KEY in updater.rs).
-$PinnedPublicKey = "RWR7tqFZjvPJDQ3U8Cq7VtBznqRXm5YmHYbIyr7gG/4WkEVDh3zT3Zxg"
+$PinnedPublicKey = "re2V6StkIy0lC7yNziVZkK9xpK0AeOeoRkpbPw0j9sc="
 $EffectivePublicKey = if ([string]::IsNullOrWhiteSpace($PublicKey)) {
     $PinnedPublicKey
 } else {
