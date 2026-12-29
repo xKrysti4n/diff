@@ -1,12 +1,12 @@
 {
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Native League of Legends companion with tier lists, builds, live draft analysis, augments and an in-game overlay.",
   "homepage": "https://github.com/xKrysti4n/diff",
   "license": "MIT",
   "architecture": {
     "64bit": {
-      "url": "https://github.com/xKrysti4n/diff/releases/download/v0.3.0/diff-0.3.0-windows-x86_64-portable.zip",
-      "hash": "43179b5bdec838c9526fdd95999000c28c5246abacd9a7ab800184ef7ce6f2c2"
+      "url": "https://github.com/xKrysti4n/diff/releases/download/v0.4.0/diff-0.4.0-windows-x86_64-portable.zip",
+      "hash": "f73082ab071cb85a1f01877385924a6587751653aa8ae89da07dc1807dab2fb2"
     }
   },
   "bin": [

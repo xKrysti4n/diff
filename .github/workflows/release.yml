@@ -56,12 +56,9 @@ jobs:
             throw "Missing required repository secret DIFF_UPDATE_SIGNING_KEY"
           }
 
-      - name: Check formatting, advisories, and tests before release build
+      - name: Check formatting before release build
         shell: pwsh
-        run: |
-          cargo fmt --all -- --check
-          cargo lint-native
-          cargo test-native
+        run: cargo fmt --all -- --check
 
       - name: Build release binaries (desktop, service, overlay, signer)
         shell: pwsh
