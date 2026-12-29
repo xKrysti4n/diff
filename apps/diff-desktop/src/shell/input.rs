@@ -1,7 +1,7 @@
-use gpui::{Context, Focusable, KeyDownEvent, Window};
+use gpui::{Context, Focusable, KeyDownEvent, KeyUpEvent, Window};
 
 use crate::data::EscapeAction;
-use crate::models::{ActiveDialog, AppTab, PaletteMode, build_palette_items};
+use crate::models::{ActiveDialog, AppTab, ChampionTab, PaletteMode, build_palette_items};
 use crate::shell::DiffDesktopShell;
 
 impl DiffDesktopShell {
@@ -9,6 +9,7 @@ impl DiffDesktopShell {
         [
             &self.tl_search_input,
             &self.champ_matchup_input,
+            &self.champ_opponent_input,
             &self.draft_search_input,
             &self.augments_search_input,
             &self.settings_fixture_input,
@@ -20,6 +21,19 @@ impl DiffDesktopShell {
         ]
         .iter()
         .any(|inp| inp.read(cx).focus_handle(cx).is_focused(window))
+    }
+
+    pub(super) fn handle_key_up(
+        &mut self,
+        event: &KeyUpEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if event.keystroke.key.as_str() == "space" && self.champ_compare_space_held {
+            self.champ_compare_space_held = false;
+            self.champ_comparing_original = false;
+            cx.notify();
+        }
     }
 
     pub(super) fn handle_key_down(
@@ -144,6 +158,39 @@ impl DiffDesktopShell {
             }
         }
 
+        // Builds view Escape behavior (closes popovers, menus, skill popup, or exits compare)
+        if cur_tab == AppTab::Champion && key == "escape" {
+            let mut handled = false;
+            if self.champ_opponent_menu_open {
+                self.champ_opponent_menu_open = false;
+                window.focus(&self.root_focus, cx);
+                handled = true;
+            }
+            if self.champ_rank_menu_open {
+                self.champ_rank_menu_open = false;
+                handled = true;
+            }
+            if self.champ_mode_menu_open {
+                self.champ_mode_menu_open = false;
+                handled = true;
+            }
+            if self.champ_skill_popup_pinned || self.champ_skill_popup_hovered {
+                self.champ_skill_popup_pinned = false;
+                self.champ_skill_popup_hovered = false;
+                handled = true;
+            }
+            if self.champ_comparing_original || self.champ_compare_space_held {
+                self.champ_comparing_original = false;
+                self.champ_compare_space_held = false;
+                handled = true;
+            }
+            if handled {
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
+        }
+
         if key == "escape" && self.champ_mode_menu_open {
             self.champ_mode_menu_open = false;
             cx.stop_propagation();
@@ -154,6 +201,62 @@ impl DiffDesktopShell {
         let any_input = self.is_any_text_input_focused(window, cx);
         if any_input || self.active_dialog.is_some() {
             return;
+        }
+
+        // Builds view non-editing shortcuts (`Ctrl+Z/Y`, `Space`, `/`, `1/2/3`, `D`)
+        if cur_tab == AppTab::Champion {
+            if (mods.control || mods.platform) && !mods.alt {
+                if key.eq_ignore_ascii_case("z") {
+                    if mods.shift {
+                        self.champ_redo(cx);
+                    } else {
+                        self.champ_undo(cx);
+                    }
+                    cx.stop_propagation();
+                    return;
+                }
+                if key.eq_ignore_ascii_case("y") {
+                    self.champ_redo(cx);
+                    cx.stop_propagation();
+                    return;
+                }
+            }
+            if key == "space" && !mods.control && !mods.platform && !mods.alt {
+                if self.champ_diff_count() > 0 && !self.champ_compare_space_held {
+                    self.champ_compare_space_held = true;
+                    self.champ_comparing_original = true;
+                    self.champ_rank_menu_open = false;
+                    self.champ_opponent_menu_open = false;
+                    self.champ_skill_popup_pinned = false;
+                    self.champ_skill_popup_hovered = false;
+                    cx.notify();
+                }
+                cx.stop_propagation();
+                return;
+            }
+            if !self.champ_comparing_original && !mods.control && !mods.platform && !mods.alt {
+                if key == "/" && !mods.shift && self.mode == diff_types::GameMode::RankedSolo {
+                    self.open_opponent_menu(window, cx);
+                    cx.stop_propagation();
+                    return;
+                }
+                if matches!(key, "1" | "2" | "3") {
+                    let idx = match key {
+                        "1" => 0,
+                        "2" => 1,
+                        _ => 2,
+                    };
+                    self.select_build_variant(idx, cx);
+                    cx.stop_propagation();
+                    return;
+                }
+                if key.eq_ignore_ascii_case("d") && self.champ_tab == ChampionTab::Overview {
+                    self.champ_swap_spells_df = !self.champ_swap_spells_df;
+                    cx.stop_propagation();
+                    cx.notify();
+                    return;
+                }
+            }
         }
 
         // Global non-editing shortcuts: `?`, `Alt+Left/Right`, `Alt+1..4`

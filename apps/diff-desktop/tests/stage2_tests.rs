@@ -109,6 +109,12 @@ async fn stage2_1_champion_open_from_tierlist_and_return() {
         .await
         .expect("mock spell import");
     assert!(!spell_msg.is_empty());
+
+    let build_msg = backend
+        .import_champion_build(ChampionId(157), GameMode::AramMayhem, None, None)
+        .await
+        .expect("mock build import");
+    assert!(!build_msg.is_empty());
 }
 
 #[test]
@@ -273,6 +279,15 @@ async fn stage2_3_augments_search_detected_roll_and_disconnect_clear() {
     model.clear_detected_on_disconnect();
     assert!(model.detected_options.is_empty());
     assert!(model.detected_cards().is_empty());
+
+    // Filtered rows keep the meta score order instead of raw delta_pp order
+    model.recs = recs;
+    let filtered = model.filtered_recs(&catalog);
+    assert!(
+        filtered
+            .windows(2)
+            .all(|pair| pair[0].score >= pair[1].score)
+    );
 }
 
 #[tokio::test]
@@ -357,4 +372,107 @@ async fn stage2_5_command_palette_and_shortcuts_model() {
     }
     assert!(seen.values().all(|&cnt| cnt == 1));
     let _ = ItemId(0);
+}
+
+#[tokio::test]
+async fn stage2_1_patyna_builds_v5_model_invariants() {
+    use diff_desktop::views::builds::model::{
+        BUILD_RANKS, BuildRankFilter, apply_rune_selection, build_choices, build_diff_count,
+        build_item_shop_view, ordered_spell_pair, rune_replaced_by, spell_pair_options,
+        suggested_variant_for_matchup,
+    };
+    use diff_types::{ItemInfo, MatchupEntry, RuneId};
+
+    let (backend, catalog) = make_local_backend_and_catalog().await;
+    let build = backend
+        .get_champion_build(ChampionId(103), GameMode::RankedSolo, Some(Role::Mid))
+        .await
+        .expect("ahri build");
+
+    // 1. Spell options always surface pick rates & D/F swap respects keybind preference
+    let spells = spell_pair_options(&build);
+    assert!(spells.len() >= 2);
+    assert!(spells.iter().all(|s| s.pick_rate > 0.0));
+    let raw_pair = spells[0].spells;
+    let swapped = ordered_spell_pair(raw_pair, true);
+    assert_eq!(swapped, [raw_pair[1], raw_pair[0]]);
+
+    // 2. Diff count tracks runes, spell choice, and custom item route, NEVER D/F swap
+    let base_perks = &build.runes.selected_perk_ids;
+    assert_eq!(build_diff_count(base_perks, None, 0, &[None; 6]), 0);
+    assert_eq!(build_diff_count(base_perks, None, 1, &[None; 6]), 1);
+    let mut custom_route = [None; 6];
+    custom_route[0] = build.items.core.first().copied();
+    assert_eq!(build_diff_count(base_perks, None, 1, &custom_route), 2);
+
+    // 3. Rune replacement preview & selection
+    let sub_runes = catalog
+        .runes_by_style
+        .get(&build.runes.sub_style_id)
+        .map(Vec::as_slice);
+    let shard_new = if base_perks.get(6) == Some(&RuneId(5008)) {
+        RuneId(5005)
+    } else {
+        RuneId(5008)
+    };
+    let replaced = rune_replaced_by(base_perks, sub_runes, 6, false, shard_new);
+    assert_eq!(replaced, base_perks.get(6).copied());
+    let next_perks = apply_rune_selection(base_perks, sub_runes, 6, false, shard_new);
+    assert_eq!(next_perks[6], shard_new);
+    assert_eq!(
+        build_diff_count(base_perks, Some(&next_perks), 0, &[None; 6]),
+        1
+    );
+
+    // 4. 6-column interactive item shop cross-filters matching sets cleanly
+    let full_shop = build_item_shop_view(&build, &[None; 6]);
+    assert!(!full_shop.matching_sets.is_empty());
+    assert!(full_shop.columns.iter().all(|c| !c.is_empty()));
+    let chosen_first = full_shop.columns[0][0].item_id;
+    let mut route = [None; 6];
+    route[0] = Some(chosen_first);
+    let filtered_shop = build_item_shop_view(&build, &route);
+    assert!(!filtered_shop.matching_sets.is_empty());
+    assert!(
+        filtered_shop
+            .matching_sets
+            .iter()
+            .all(|s| s.slots[0] == chosen_first)
+    );
+    // Column 0 itself remains un-narrowed so the user can swap their first item directly
+    assert_eq!(filtered_shop.columns[0].len(), full_shop.columns[0].len());
+
+    // 5. Minimum rank filter covers all 10 tiers and round-trips RankTier cleanly
+    assert_eq!(BUILD_RANKS.len(), 10);
+    assert_eq!(
+        BuildRankFilter::from_rank_tier(RankTier::EmeraldPlus),
+        BuildRankFilter::EmeraldPlus
+    );
+    assert_eq!(
+        BuildRankFilter::DiamondPlus.to_rank_tier(),
+        Some(RankTier::DiamondPlus)
+    );
+
+    // 6. Matchup adaptation picks valid variant index
+    let choices = build_choices(&build);
+    let tough = MatchupEntry {
+        opponent_id: ChampionId(238),
+        win_rate: 48.2,
+        delta: -2.1,
+        matches: 1200,
+    };
+    let easy = MatchupEntry {
+        opponent_id: ChampionId(99),
+        win_rate: 53.0,
+        delta: 1.9,
+        matches: 900,
+    };
+    assert!(suggested_variant_for_matchup(&tough, &choices) < choices.len());
+    assert!(suggested_variant_for_matchup(&easy, &choices) < choices.len());
+
+    // 7. ItemInfo backwards-compatible deserialization (missing `from` defaults to empty vec)
+    let legacy_json =
+        r#"{"id":3118,"name":"Malignance","gold":2700,"plaintext":"Burn","iconUrl":""}"#;
+    let parsed: ItemInfo = serde_json::from_str(legacy_json).expect("legacy ItemInfo");
+    assert!(parsed.from.is_empty());
 }

@@ -50,6 +50,24 @@ pub struct ItemBuildPath {
     pub situational: Vec<ItemId>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ItemSetBlockSetup {
+    pub title: String,
+    pub item_ids: Vec<ItemId>,
+}
+
+/// Portable item set generated from a champion build for League Client import.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ItemSetSetup {
+    pub title: String,
+    pub champion_id: ChampionId,
+    /// Map IDs accepted by the client item-set filter (11 = Summoner's Rift, 12 = Howling Abyss).
+    pub map_ids: Vec<u32>,
+    pub blocks: Vec<ItemSetBlockSetup>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MatchupEntry {

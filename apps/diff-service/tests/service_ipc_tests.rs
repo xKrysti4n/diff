@@ -231,6 +231,33 @@ fn stage3_single_instance_guard_prevents_duplicates() {
 }
 
 #[tokio::test]
+async fn stage3_ipc_import_champion_build_returns_message() {
+    let (state, _, _) = make_test_service();
+    let response = state
+        .handle_request(UiRequest::ImportChampionBuild {
+            champion_id: ChampionId(222),
+            mode: GameMode::AramMayhem,
+            role: None,
+            core_items: None,
+        })
+        .await
+        .expect("import build request");
+    match response {
+        UiResponse::Message(message) => {
+            assert!(
+                message.contains("Imported"),
+                "unexpected message: {message}"
+            );
+            assert!(
+                message.contains("item set"),
+                "unexpected message: {message}"
+            );
+        }
+        other => panic!("expected Message response, got {other:?}"),
+    }
+}
+
+#[tokio::test]
 async fn stage3_tray_shutdown_notifies_ui_and_stops_service() {
     let (state, _, shutdown_rx) = make_test_service();
     let (mut client, server) = tokio::io::duplex(64 * 1024);

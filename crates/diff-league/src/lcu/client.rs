@@ -1,10 +1,14 @@
 use std::time::Duration;
 
-use diff_types::{RunePageSetup, SummonerSpellId};
+use diff_types::{ItemSetSetup, RunePageSetup, SummonerSpellId};
 use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderValue};
+use serde_json::{Value, json};
 use tracing::info;
 
 use crate::LeagueError;
+use crate::lcu::item_sets::{
+    build_lcu_item_set, merge_item_set_collection, parse_summoner_identity,
+};
 use crate::lcu::lockfile::LockfileInfo;
 use crate::lcu::models::{
     LcuChampSelectSession, LcuCreateRunePage, LcuGameflowSession, LcuMySelectionPatch, LcuRunePage,
@@ -177,5 +181,63 @@ impl LcuClient {
             "Updated summoner spells via LCU API"
         );
         Ok("Updated Summoner Spells in Champ Select".into())
+    }
+
+    pub async fn import_item_set(&self, setup: &ItemSetSetup) -> Result<String, LeagueError> {
+        let summoner_resp = self
+            .http
+            .get(self.url("/lol-summoner/v1/current-summoner"))
+            .send()
+            .await?;
+        let status = summoner_resp.status();
+        if !status.is_success() {
+            return Err(LeagueError::Api {
+                status: status.as_u16(),
+                body: summoner_resp.text().await.unwrap_or_default(),
+            });
+        }
+        let summoner: Value = summoner_resp.json().await?;
+        let identity = parse_summoner_identity(&summoner).ok_or_else(|| LeagueError::Api {
+            status: status.as_u16(),
+            body: "summonerId missing in current-summoner response".into(),
+        })?;
+
+        let sets_url = self.url(&format!(
+            "/lol-item-sets/v1/item-sets/{}/sets",
+            identity.summoner_id
+        ));
+        let get_resp = self.http.get(&sets_url).send().await?;
+        let collection: Value = if get_resp.status().is_success() {
+            get_resp.json().await?
+        } else if get_resp.status().as_u16() == 404 {
+            json!({
+                "accountId": identity.account_id.unwrap_or(0),
+                "itemSets": [],
+                "timestamp": 0
+            })
+        } else {
+            return Err(LeagueError::Api {
+                status: get_resp.status().as_u16(),
+                body: get_resp.text().await.unwrap_or_default(),
+            });
+        };
+
+        let payload = merge_item_set_collection(collection, build_lcu_item_set(setup));
+        let put_resp = self.http.put(&sets_url).json(&payload).send().await?;
+        if !put_resp.status().is_success() {
+            return Err(LeagueError::Api {
+                status: put_resp.status().as_u16(),
+                body: put_resp.text().await.unwrap_or_default(),
+            });
+        }
+        info!(
+            title = %setup.title,
+            champion_id = setup.champion_id.0,
+            "Imported item set via LCU API"
+        );
+        Ok(format!(
+            "Imported \"{}\" item set into League Client",
+            setup.title
+        ))
     }
 }

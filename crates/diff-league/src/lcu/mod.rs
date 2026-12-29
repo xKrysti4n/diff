@@ -1,4 +1,5 @@
 pub mod client;
+pub mod item_sets;
 pub mod lockfile;
 pub mod models;
 pub mod watcher;

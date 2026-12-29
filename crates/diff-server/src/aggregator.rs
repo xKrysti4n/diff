@@ -601,8 +601,24 @@ pub fn aggregate_matches_with_timelines(
             .map(|(id, _, _)| ItemId(*id))
             .collect();
 
-        let core = non_boots.iter().take(3).copied().collect();
-        let situational = non_boots.iter().skip(3).take(3).copied().collect();
+        let timeline_core: Vec<ItemId> = acc
+            .core_sets_no_boots
+            .iter()
+            .filter(|(items, _)| items.len() >= 3)
+            .max_by_key(|(_, value)| value.0)
+            .map(|(items, _)| items.iter().take(3).copied().map(ItemId).collect())
+            .unwrap_or_default();
+        let core = if timeline_core.len() == 3 {
+            timeline_core
+        } else {
+            non_boots.iter().take(3).copied().collect()
+        };
+        let situational: Vec<ItemId> = non_boots
+            .iter()
+            .filter(|id| !core.contains(id))
+            .take(3)
+            .copied()
+            .collect();
 
         let augments: Vec<AugmentRecommendation> = acc
             .augments
@@ -982,5 +998,91 @@ mod tests {
         assert_eq!(ahri.matchups[0].opponent_id, ChampionId(517));
         assert!(ahri.matchups[0].win_rate > 50.0);
         assert!(ahri.matchups[0].delta.abs() < 1.0);
+    }
+
+    #[test]
+    fn aram_mayhem_core_uses_chronological_timeline_triple() {
+        let match_id = "EUW1_2400_1".to_string();
+        let sample = MatchDto {
+            metadata: MatchMetadata {
+                match_id: match_id.clone(),
+                participants: vec![],
+            },
+            info: MatchInfo {
+                game_duration: 1200,
+                game_version: "16.24.1".into(),
+                queue_id: 2400,
+                participants: vec![ParticipantDto {
+                    participant_id: 1,
+                    champion_id: 8,
+                    team_id: 100,
+                    team_position: String::new(),
+                    win: true,
+                    summoner1_id: 4,
+                    summoner2_id: 32,
+                    item0: 3020,
+                    item1: 3084,
+                    item2: 4633,
+                    item3: 3065,
+                    item4: 3089,
+                    item5: 0,
+                    player_augment1: 0,
+                    player_augment2: 0,
+                    player_augment3: 0,
+                    player_augment4: 0,
+                    player_augment5: 0,
+                    player_augment6: 0,
+                    perks: None,
+                }],
+                teams: vec![],
+            },
+        };
+        let purchase = |timestamp: u64, item_id: u32| TimelineEventDto {
+            event_type: "ITEM_PURCHASED".into(),
+            timestamp,
+            participant_id: 1,
+            item_id,
+            before_id: 0,
+            after_id: 0,
+        };
+        let timeline = MatchTimelineDto {
+            metadata: MatchMetadata {
+                match_id: match_id.clone(),
+                participants: vec![],
+            },
+            info: TimelineInfoDto {
+                frames: vec![TimelineFrameDto {
+                    events: vec![
+                        purchase(1_000, 1052),
+                        purchase(1_500, 3112),
+                        purchase(200_000, 3020),
+                        purchase(300_000, 3084),
+                        purchase(500_000, 4633),
+                        purchase(700_000, 3065),
+                    ],
+                }],
+            },
+        };
+        let mut timelines = HashMap::new();
+        timelines.insert(match_id, timeline);
+
+        let snap = aggregate_matches_with_timelines(&[sample], &timelines);
+        let build = snap
+            .builds
+            .get(&build_key(GameMode::AramMayhem, ChampionId(8), None))
+            .expect("mayhem build");
+        assert_eq!(
+            build.items.core,
+            vec![ItemId(3084), ItemId(4633), ItemId(3065)]
+        );
+        assert_eq!(build.items.starter, vec![ItemId(1052), ItemId(3112)]);
+        assert_eq!(build.items.situational, vec![ItemId(3089)]);
+        assert!(
+            build.analytics.core_sets.iter().any(|set| {
+                let ids: Vec<ItemId> = set.items.iter().map(|stack| stack.item_id).collect();
+                ids == vec![ItemId(3084), ItemId(4633), ItemId(3065)]
+            }),
+            "timeline core set should be present"
+        );
     }
 }

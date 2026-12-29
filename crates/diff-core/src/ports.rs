@@ -1,7 +1,7 @@
 use async_trait::async_trait;
 use diff_types::{
-    AugmentRecommendation, CacheStatus, ChampionBuild, ChampionId, GameMode, Role, RunePageSetup,
-    StaticCatalog, SummonerSpellId, TierListEntry, TierListFilter,
+    AugmentRecommendation, CacheStatus, ChampionBuild, ChampionId, GameMode, ItemSetSetup, Role,
+    RunePageSetup, StaticCatalog, SummonerSpellId, TierListEntry, TierListFilter,
 };
 
 use crate::CoreError;
@@ -45,5 +45,11 @@ pub trait LeagueClientPort: Send + Sync {
         &self,
         champion_id: ChampionId,
         spells: [SummonerSpellId; 2],
+    ) -> Result<String, CoreError>;
+
+    async fn import_item_set(
+        &self,
+        champion_id: ChampionId,
+        setup: &ItemSetSetup,
     ) -> Result<String, CoreError>;
 }

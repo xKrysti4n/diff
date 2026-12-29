@@ -6,12 +6,13 @@ pub mod config;
 pub mod draft;
 pub mod error;
 pub mod feedback;
+pub mod mayhem_official;
 pub mod meta_local;
 pub mod meta_remote;
 pub mod ports;
 pub mod state;
 
-pub use aram_mayhem::{AramHexStore, AramMayhemDataset};
+pub use aram_mayhem::{AramHexBundle, AramHexStore, AramMayhemBuilds, AramMayhemDataset};
 pub use augments::{
     AugmentDetector, AugmentSynergyEngine, IconHashDetector, RgbaImageCrop, dhash_64,
     hamming_distance,
@@ -21,6 +22,7 @@ pub use catalog::{DDragonAssetStore, fallback_augments, fallback_catalog};
 pub use config::{ConfigStore, app_data_dir};
 pub use draft::{DraftEngine, compute_damage_profile, infer_primary_role};
 pub use error::CoreError;
+pub use mayhem_official::{MayhemOfficialBuild, MayhemOfficialStore};
 pub use meta_local::LocalJsonMetaProvider;
 pub use meta_remote::RemoteApiProvider;
 pub use ports::{LeagueClientPort, MetaDataProvider, StaticAssetStore};

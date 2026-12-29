@@ -46,6 +46,24 @@ pub const PATYNA_TEXT_NUM: u32 = 0xC7D9CE;
 pub const PATYNA_TEXT_MUTED: u32 = 0x739289;
 pub const PATYNA_TIER_S_PLUS: u32 = 0xFFCB83;
 pub const PATYNA_WR_WEAK: u32 = 0xFFB387;
+pub const PATYNA_GOLD_TEXT: u32 = 0xD4BE91;
+pub const PATYNA_GOLD_COIN: u32 = 0xDBB875;
+pub const PATYNA_SELECTED_CARD: u32 = 0x1B4237;
+pub const PATYNA_SELECTED_ROW: u32 = 0x153A30;
+pub const PATYNA_IMPORT_BG: u32 = 0x1B3C33;
+pub const PATYNA_MID_TOP: u32 = 0x0F231F;
+pub const PATYNA_MID_BOT: u32 = 0x0C1C19;
+pub const PATYNA_POPUP_BG: u32 = 0x102722;
+pub const PATYNA_SKILL_CELL: u32 = 0x0B1C19;
+pub const PATYNA_SKILL_UP_BG: u32 = 0x215947;
+pub const PATYNA_SKILL_UP_FG: u32 = 0xA0F4D0;
+pub const PATYNA_SKILL_ULT_BG: u32 = 0x52422E;
+pub const PATYNA_SKILL_TRACK_BG: u32 = 0x1D3932;
+
+#[inline]
+pub fn patyna_popup_border() -> Hsla {
+    c_alpha(0xB0F3DB, 0.14)
+}
 
 #[inline]
 pub fn patyna_border() -> Hsla {

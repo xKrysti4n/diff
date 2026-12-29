@@ -1,50 +1,111 @@
-//! Champion "Builds" view â€” 1:1 port of `ChampionView.tsx` + `champion.css`
-//! (`.bv-stage` / `.bv-app` / `.bv-center`: dithered hero header, 3-tab build deck,
-//! interactive rune trees + shards, item path, 18-level skill order, items / matchups /
-//! augments tabs, mode & lane-duel dialogs and 13-region widescreen scenery).
+//! Champion "Builds" view — Patyna design system (V5 prototype implemented natively in GPUI).
+//!
+//! Layout structure:
+//! - Unified animated Patyna landscape backdrop (shared with Tier List)
+//! - Clean Patyna hero masthead over the landscape (portrait, metadata, name, tier, pin)
+//! - Framed Patyna `.sheet` card:
+//!   - `.tools` toolbar: Back | Overview | Items | Matchups | Augments + role + mode + Minimum Rank selector + searchable `vs` Opponent finder + subdued mint Import/Sync CTA
+//!   - `.stats` champion-level summary strip with 13-bar Patyna win-rate meter
+//!   - Optional `.lane4` Matchup Context Banner when an opponent is selected
+//!   - Tab content (Overview 3-column Trio, 6-column interactive Items shop, Matchups, Augments)
+//! - Compact Patyna action footer beneath the sheet: Default / N changes status, Undo/Redo, Compare Original (`Space`), Shortcuts (`?`).
 
 mod augments;
 mod items;
 mod matchups;
+pub mod model;
 mod overview;
 
-use diff_graphics::{ImageLookup, accent_dither_overlay_image, masthead_dither_grain_image};
-use diff_types::{ChampionBuild, GameMode, ItemId, MatchupEntry, RuneId, RuneInfo, SkillKey};
+use std::sync::Arc;
+
+use diff_graphics::ImageLookup;
+use diff_types::{ChampionBuild, GameMode, ItemId, Role, RuneId, RuneInfo, SkillKey, Tier};
 use diff_ui::{
-    ACCENT_EMERALD, ACCENT_GOLD, ACCENT_RED, FONT_DISPLAY, FONT_MONO, FONT_SANS, SURFACE_0,
-    SURFACE_1, SURFACE_2, SURFACE_3, TEXT_LOW, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY, c,
-    c_alpha, game_icon, white_a,
+    FONT_DISPLAY, FONT_MONO, FONT_SANS, PATYNA_ACCENT, PATYNA_BASE, PATYNA_COAL, PATYNA_GOLD_COIN,
+    PATYNA_GOLD_TEXT, PATYNA_HOVER, PATYNA_IMPORT_BG, PATYNA_MID_BOT, PATYNA_MID_TOP,
+    PATYNA_POPUP_BG, PATYNA_RAISED, PATYNA_SELECTED_CARD, PATYNA_SELECTED_ROW, PATYNA_SKILL_CELL,
+    PATYNA_SKILL_TRACK_BG, PATYNA_SKILL_ULT_BG, PATYNA_SKILL_UP_BG, PATYNA_SKILL_UP_FG,
+    PATYNA_SURFACE, PATYNA_TEXT_MUTED, PATYNA_TEXT_NUM, PATYNA_TEXT_PRIMARY, PATYNA_TEXT_SECONDARY,
+    PATYNA_TIER_S_PLUS, PATYNA_WR_WEAK, black_a, c, c_alpha, game_icon, patyna_border,
+    patyna_border_seam, patyna_frame, patyna_popup_border, patyna_selected, patyna_tier_hex,
+    patyna_wr_tone,
 };
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, Context, MouseButton, SharedString, div, img, linear_color_stop, linear_gradient,
-    px, relative, svg,
+    AnyElement, BoxShadow, Context, MouseButton, ObjectFit, RenderImage, SharedString, deferred,
+    div, img, linear_color_stop, linear_gradient, point, px, relative, svg,
 };
 use gpui_component::input::Input;
 use gpui_component::scroll::Scrollbar;
+use gpui_component::tooltip::Tooltip;
 
-use crate::data::{fmt_int, fmt_pct, mode_icon_path, mode_label, role_icon_path, role_label};
+use crate::data::{
+    MODES, ROLES_FIVE, fmt_int, fmt_pct, mode_icon_path, mode_label, normalize_query,
+    role_icon_path, role_label, tier_label,
+};
 use crate::models::{
-    ChampionTab, MatchupSort, SHARD_ROWS, build_item_sets_for_size, compute_skill_priority,
+    ActiveDialog, ChampionTab, MatchupSort, SHARD_ROWS, compute_skill_priority,
     filter_and_sort_matchups, split_rune_style_rows,
 };
 use crate::shell::DiffDesktopShell;
-
-mod model;
-
 use crate::views::shared::{
     cdragon_style_icon_url as style_icon_url, fmt_compact_games as fmt_compact_games_count,
     normalize_ddragon_patch, rune_style_meta as style_meta,
 };
-use model::{BuildChoice, build_choices, item_route};
+use crate::views::tierlist::landscape::patyna_backdrop_geometry;
+use model::{
+    BUILD_RANKS, BUILD_SLOT_BADGES, BUILD_SLOT_LABELS, BuildChoice, apply_rune_selection,
+    build_choices, build_item_shop_view, count_rune_diffs, default_six_slots, effective_six_slots,
+    is_rune_changed, item_route, matchup_tactical_note, ordered_spell_pair, rune_replaced_by,
+    short_item_name, spell_pair_options, spell_tactical_note,
+};
+
+fn filter_hint(label: &'static str) -> impl IntoElement {
+    div()
+        .bg(c(PATYNA_POPUP_BG))
+        .rounded(px(4.0))
+        .px(px(9.0))
+        .py(px(5.0))
+        .text_color(c(PATYNA_TEXT_PRIMARY))
+        .child(label)
+}
 
 impl DiffDesktopShell {
-    fn bv_item_icon(&self, id: ItemId, size: f32, radius: f32, related: bool) -> AnyElement {
-        let info = self.catalog.items.get(&id);
-        let border = if related {
-            c(ACCENT_EMERALD)
+    pub(crate) fn selected_core_items(
+        build: &ChampionBuild,
+        choice_idx: usize,
+    ) -> Option<Vec<ItemId>> {
+        build_choices(build)
+            .get(choice_idx)
+            .map(|choice| choice.items.clone())
+            .filter(|items| !items.is_empty())
+    }
+
+    pub(super) fn bv_lookup_icon(&self, url: Option<&str>, crop: bool) -> Option<Arc<RenderImage>> {
+        let u = url.filter(|s| !s.is_empty())?;
+        let res = if crop {
+            self.image_cache.get_or_request(u, &self.rt)
         } else {
-            white_a(0.15)
+            self.image_cache.get_or_request_uncropped(u, &self.rt)
+        };
+        match res {
+            ImageLookup::Ready(im) => Some(im),
+            _ => None,
+        }
+    }
+
+    pub(super) fn bv_item_icon(
+        &self,
+        id: ItemId,
+        size: f32,
+        radius: f32,
+        highlighted: bool,
+    ) -> AnyElement {
+        let info = self.catalog.items.get(&id);
+        let border = if highlighted {
+            c(PATYNA_ACCENT)
+        } else {
+            c_alpha(PATYNA_BASE, 0.0)
         };
         game_icon(
             &self.image_cache,
@@ -61,51 +122,334 @@ impl DiffDesktopShell {
         )
     }
 
-    fn bv_rune_button(
-        &self,
-        rune: &RuneInfo,
-        size: f32,
-        selected: bool,
-        ring_hex: u32,
-    ) -> AnyElement {
-        let icon = game_icon(
-            &self.image_cache,
-            &self.rt,
-            Some(&rune.icon_url),
-            &rune.name,
-            size,
-            size / 2.0,
-            if selected { c(ring_hex) } else { white_a(0.05) },
-            false,
-            true,
-        );
+    /// Rich Patyna tooltip for an item: icon, name, total gold, plaintext,
+    /// plus component recipe breakdown & combine cost when available.
+    pub(super) fn bv_item_tooltip(&self, id: ItemId) -> AnyElement {
+        let info = self.catalog.items.get(&id);
+        let title = info
+            .map(|i| i.name.clone())
+            .unwrap_or_else(|| format!("Item #{}", id.0));
+        let gold = info.map(|i| i.gold).unwrap_or(0);
+        let desc = info
+            .map(|i| i.plaintext.clone())
+            .filter(|s| !s.trim().is_empty());
+        let icon = self.bv_lookup_icon(info.map(|i| i.icon_url.as_str()), true);
+
+        let parts: Vec<(String, u32, Option<Arc<RenderImage>>)> = info
+            .map(|i| {
+                i.from
+                    .iter()
+                    .filter_map(|pid| {
+                        let p = self.catalog.items.get(pid)?;
+                        let p_icon = self.bv_lookup_icon(Some(p.icon_url.as_str()), true);
+                        Some((p.name.clone(), p.gold, p_icon))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let parts_sum: u32 = parts.iter().map(|(_, g, _)| *g).sum();
+        let combine_cost = gold.saturating_sub(parts_sum);
+
         div()
-            .relative()
-            .opacity(if selected { 1.0 } else { 0.45 })
-            .child(icon)
-            .when(selected, |el| {
+            .w(px(296.0))
+            .rounded(px(8.0))
+            .bg(c(PATYNA_POPUP_BG))
+            .border_1()
+            .border_color(patyna_popup_border())
+            .p(px(13.0))
+            .shadow(vec![BoxShadow {
+                color: black_a(0.62),
+                offset: point(px(0.0), px(12.0)),
+                blur_radius: px(32.0),
+                spread_radius: px(0.0),
+                inset: false,
+            }])
+            .flex()
+            .flex_col()
+            .gap(px(8.0))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(9.0))
+                    .when_some(icon, |el, im| {
+                        el.child(
+                            img(im)
+                                .w(px(32.0))
+                                .h(px(32.0))
+                                .rounded(px(5.0))
+                                .object_fit(ObjectFit::Cover),
+                        )
+                    })
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .font_family(FONT_DISPLAY)
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_size(px(14.5))
+                            .text_color(c(PATYNA_TEXT_PRIMARY))
+                            .child(title),
+                    )
+                    .when(gold > 0, |el| {
+                        el.child(
+                            div()
+                                .font_family(FONT_MONO)
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_size(px(12.0))
+                                .text_color(c(PATYNA_TIER_S_PLUS))
+                                .child(format!("{}g", fmt_int(gold))),
+                        )
+                    }),
+            )
+            .when_some(desc, |el, text| {
                 el.child(
                     div()
-                        .absolute()
-                        .bottom(px(-3.0))
-                        .left(px(size / 2.0 - 2.5))
-                        .w(px(5.0))
-                        .h(px(5.0))
-                        .rounded_full()
-                        .bg(c(ring_hex)),
+                        .font_family(FONT_SANS)
+                        .text_size(px(12.0))
+                        .line_height(px(17.0))
+                        .text_color(c(PATYNA_TEXT_NUM))
+                        .child(text),
+                )
+            })
+            .when(!parts.is_empty(), |el| {
+                el.child(
+                    div()
+                        .pt(px(8.0))
+                        .border_t_1()
+                        .border_color(patyna_border())
+                        .flex()
+                        .flex_col()
+                        .gap(px(5.0))
+                        .children(parts.into_iter().map(|(pname, pgold, picon)| {
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(7.0))
+                                .text_size(px(11.5))
+                                .text_color(c(PATYNA_TEXT_SECONDARY))
+                                .when_some(picon, |row, im| {
+                                    row.child(
+                                        img(im)
+                                            .w(px(20.0))
+                                            .h(px(20.0))
+                                            .rounded(px(3.0))
+                                            .object_fit(ObjectFit::Cover),
+                                    )
+                                })
+                                .child(div().flex_1().truncate().child(pname))
+                                .child(
+                                    div()
+                                        .font_family(FONT_MONO)
+                                        .text_size(px(11.0))
+                                        .text_color(c(PATYNA_TEXT_NUM))
+                                        .child(format!("{}g", fmt_int(pgold))),
+                                )
+                        }))
+                        .child(
+                            div()
+                                .pt(px(2.0))
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .text_size(px(11.5))
+                                .text_color(c(PATYNA_TEXT_SECONDARY))
+                                .child("Combine")
+                                .child(
+                                    div()
+                                        .font_family(FONT_MONO)
+                                        .text_size(px(11.0))
+                                        .text_color(c(PATYNA_TIER_S_PLUS))
+                                        .child(format!("{}g", fmt_int(combine_cost))),
+                                ),
+                        ),
                 )
             })
             .into_any_element()
     }
 
-    fn bv_style_icon(&self, style_id: u32, size: f32) -> AnyElement {
+    /// Rich Patyna tooltip for a rune or shard, showing what rune it will replace when inactive.
+    pub(super) fn bv_rune_tooltip(
+        &self,
+        rune_id: RuneId,
+        fallback_name: &str,
+        fallback_desc: &str,
+        replaced_id: Option<RuneId>,
+    ) -> AnyElement {
+        let info = self.catalog.runes.get(&rune_id);
+        let name = info
+            .map(|r| r.name.clone())
+            .unwrap_or_else(|| fallback_name.to_string());
+        let desc = info
+            .map(|r| r.short_desc.clone())
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| fallback_desc.to_string());
+        let icon = self.bv_lookup_icon(info.map(|r| r.icon_url.as_str()), false);
+
+        let replaced_meta = replaced_id.map(|rid| {
+            let r_info = self.catalog.runes.get(&rid);
+            let r_name = r_info
+                .map(|r| r.name.clone())
+                .or_else(|| {
+                    SHARD_ROWS
+                        .iter()
+                        .flatten()
+                        .find(|(id, _, _)| *id == rid)
+                        .map(|(_, label, _)| (*label).to_string())
+                })
+                .unwrap_or_else(|| format!("Rune #{}", rid.0));
+            let r_icon = self.bv_lookup_icon(r_info.map(|r| r.icon_url.as_str()), false);
+            (r_name, r_icon)
+        });
+
+        div()
+            .w(px(292.0))
+            .rounded(px(8.0))
+            .bg(c(PATYNA_POPUP_BG))
+            .border_1()
+            .border_color(patyna_popup_border())
+            .p(px(13.0))
+            .shadow(vec![BoxShadow {
+                color: black_a(0.62),
+                offset: point(px(0.0), px(12.0)),
+                blur_radius: px(32.0),
+                spread_radius: px(0.0),
+                inset: false,
+            }])
+            .flex()
+            .flex_col()
+            .gap(px(8.0))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(9.0))
+                    .when_some(icon, |el, im| {
+                        el.child(
+                            img(im)
+                                .w(px(30.0))
+                                .h(px(30.0))
+                                .object_fit(ObjectFit::Contain),
+                        )
+                    })
+                    .child(
+                        div()
+                            .flex_1()
+                            .font_family(FONT_DISPLAY)
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_size(px(14.5))
+                            .text_color(c(PATYNA_TEXT_PRIMARY))
+                            .child(name),
+                    ),
+            )
+            .when(!desc.is_empty(), |el| {
+                el.child(
+                    div()
+                        .font_family(FONT_SANS)
+                        .text_size(px(12.0))
+                        .line_height(px(17.0))
+                        .text_color(c(PATYNA_TEXT_NUM))
+                        .child(desc),
+                )
+            })
+            .when_some(replaced_meta, |el, (r_name, r_icon)| {
+                el.child(
+                    div()
+                        .pt(px(8.0))
+                        .border_t_1()
+                        .border_color(patyna_border())
+                        .flex()
+                        .items_center()
+                        .gap(px(7.0))
+                        .text_size(px(11.5))
+                        .text_color(c(PATYNA_TEXT_SECONDARY))
+                        .child("Replaces")
+                        .when_some(r_icon, |row, im| {
+                            row.child(
+                                img(im)
+                                    .w(px(18.0))
+                                    .h(px(18.0))
+                                    .object_fit(ObjectFit::Contain),
+                            )
+                        })
+                        .child(
+                            div()
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(c(PATYNA_TEXT_PRIMARY))
+                                .child(r_name),
+                        ),
+                )
+            })
+            .into_any_element()
+    }
+
+    /// Clean borderless V3/V5 rune icon: active runes are full brightness and crisp;
+    /// inactive runes are gently dimmed; changed runes show a subtle 2px mint underline.
+    pub(super) fn bv_rune_icon(
+        &self,
+        rune: &RuneInfo,
+        size: f32,
+        selected: bool,
+        changed: bool,
+    ) -> AnyElement {
+        let lookup = self
+            .image_cache
+            .get_or_request_uncropped(&rune.icon_url, &self.rt);
+        let draw_sz = if selected { size } else { size * 0.88 };
+        let inner: AnyElement = match lookup {
+            ImageLookup::Ready(render_img) => img(render_img)
+                .w(px(draw_sz))
+                .h(px(draw_sz))
+                .object_fit(ObjectFit::Contain)
+                .into_any_element(),
+            _ => div()
+                .w(px(draw_sz))
+                .h(px(draw_sz))
+                .rounded_full()
+                .bg(c(PATYNA_SURFACE))
+                .flex()
+                .items_center()
+                .justify_center()
+                .font_family(FONT_MONO)
+                .text_size(px(9.0))
+                .text_color(c(PATYNA_TEXT_SECONDARY))
+                .child(rune.name.chars().take(2).collect::<String>())
+                .into_any_element(),
+        };
+
+        div()
+            .relative()
+            .w(px(size))
+            .h(px(size))
+            .flex()
+            .items_center()
+            .justify_center()
+            .opacity(if selected { 1.0 } else { 0.44 })
+            .hover(|s| s.opacity(1.0))
+            .child(inner)
+            .when(selected && changed, |el| {
+                el.child(
+                    div()
+                        .absolute()
+                        .bottom(px(-4.0))
+                        .left(px((size - 16.0).max(4.0) * 0.5))
+                        .w(px(16.0_f32.min(size * 0.55)))
+                        .h(px(2.0))
+                        .rounded(px(1.0))
+                        .bg(c(PATYNA_ACCENT)),
+                )
+            })
+            .into_any_element()
+    }
+
+    pub(super) fn bv_style_icon(&self, style_id: u32, size: f32) -> AnyElement {
         let url = style_icon_url(style_id);
         let (_, hex, _) = style_meta(style_id);
         match self.image_cache.get_or_request_uncropped(&url, &self.rt) {
             ImageLookup::Ready(render_img) => img(render_img)
                 .w(px(size))
                 .h(px(size))
-                .object_fit(gpui::ObjectFit::Contain)
+                .object_fit(ObjectFit::Contain)
                 .into_any_element(),
             _ => div()
                 .w(px(size))
@@ -116,9 +460,10 @@ impl DiffDesktopShell {
         }
     }
 
-    fn bv_section_head(&self, title: &str, right: Option<AnyElement>) -> AnyElement {
+    pub(super) fn bv_section_head(&self, title: &str, right: Option<AnyElement>) -> AnyElement {
         div()
-            .min_h(px(21.0))
+            .h(px(42.0))
+            .px(px(16.0))
             .flex()
             .items_center()
             .justify_between()
@@ -126,12 +471,30 @@ impl DiffDesktopShell {
             .child(
                 div()
                     .font_family(FONT_DISPLAY)
-                    .font_weight(gpui::FontWeight::BOLD)
-                    .text_size(px(17.0))
-                    .text_color(c(TEXT_PRIMARY))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_size(px(15.5))
+                    .text_color(c(PATYNA_TEXT_PRIMARY))
                     .child(title.to_string()),
             )
             .when_some(right, |el, r| el.child(r))
+            .into_any_element()
+    }
+
+    /// Patyna 13-bar segmented win-rate meter (center bar slightly taller at 50% midpoint).
+    pub(super) fn bv_wr_meter(&self, wr: f32) -> AnyElement {
+        let lit = ((wr - 45.0) * 1.3).round().clamp(0.0, 13.0) as usize;
+        div()
+            .flex()
+            .items_center()
+            .gap(px(2.0))
+            .children((0..13).map(|i| {
+                let h = if i == 6 { 14.0 } else { 10.0 };
+                div().w(px(3.0)).h(px(h)).rounded(px(1.0)).bg(if i < lit {
+                    c(PATYNA_ACCENT)
+                } else {
+                    c(PATYNA_HOVER)
+                })
+            }))
             .into_any_element()
     }
 
@@ -143,42 +506,8 @@ impl DiffDesktopShell {
             .as_ref()
             .map(|c| c.name.clone())
             .unwrap_or_else(|| format!("Champion #{}", cid.0));
-        let title = champ.as_ref().map(|c| c.title.clone()).unwrap_or_default();
         let key = champ.as_ref().map(|c| c.key.clone());
-        let profile = diff_graphics::champion_region_profile(
-            key.as_deref(),
-            champ.as_ref().map(|c| c.tags.as_slice()).unwrap_or(&[]),
-        );
-        let accent = profile.accent_hex;
         let icon_url = champ.as_ref().map(|c| c.icon_url.clone());
-
-        // Widescreen 13-region scenery (container query >= 1390px)
-        let show_valleys = vp_w >= 1390.0;
-        let center_max = 1260.0f32;
-        let center_w = if show_valleys {
-            (vp_w * 0.71).clamp(1090.0, 1260.0)
-        } else {
-            vp_w.min(center_max)
-        };
-        let gutter = ((vp_w - center_w) * 0.5).max(0.0);
-        let valleys = if show_valleys && gutter > 16.0 {
-            Some(self.ensure_region_valleys(profile.region))
-        } else {
-            None
-        };
-
-        let splash_img = self.catalog.champion_splash_url(cid).and_then(|url| {
-            match self.image_cache.get_or_request_dithered_splash(
-                &url,
-                profile.region,
-                profile.cross,
-                key.clone(),
-                &self.rt,
-            ) {
-                ImageLookup::Ready(im) => Some(im),
-                _ => None,
-            }
-        });
 
         let build = self.champ_build.clone();
         let is_loading = self.champ_loading || build.is_none();
@@ -187,37 +516,20 @@ impl DiffDesktopShell {
         let mode = self.mode;
         let active_role = build.as_ref().and_then(|b| b.role).or(cur.role);
 
-        // Responsive spacing tokens (container queries: <=1020px, <=876px)
-        let pad = if vp_w <= 876.0 {
-            16.0
-        } else if vp_w <= 1020.0 {
-            20.0
-        } else {
+        // Layout metrics aligned 1:1 with Patyna Tier List geometry
+        let show_valleys = vp_w >= 1400.0;
+        let geom = patyna_backdrop_geometry(vp_w);
+        let pad = if show_valleys {
+            0.0
+        } else if vp_w > 1010.0 {
             24.0
-        };
-        let gap = if vp_w <= 876.0 { 16.0 } else { 26.0 };
-        let hero_h = if vp_w <= 876.0 {
-            194.0
-        } else if vp_w <= 1020.0 {
-            204.0
+        } else if vp_w > 840.0 {
+            18.0
         } else {
-            222.0
+            14.0
         };
-        let name_px = if vp_w <= 876.0 {
-            33.0
-        } else if vp_w <= 1020.0 {
-            36.0
-        } else {
-            40.0
-        };
-        let content_w = center_w - pad * 2.0;
-        let right_col_w = if vp_w <= 876.0 {
-            (content_w - 264.0 - gap).max(100.0)
-        } else if vp_w <= 1020.0 {
-            (content_w - 300.0 - gap).max(100.0)
-        } else {
-            ((content_w - gap) * 1.65 / 2.51).max(100.0)
-        };
+        let compact = vp_w < 1080.0;
+        let wide = vp_w >= 1400.0;
 
         let choice_list = build.as_ref().map(build_choices).unwrap_or_default();
         let selected_choice_idx = if self.champ_selected_core_idx < choice_list.len() {
@@ -225,226 +537,502 @@ impl DiffDesktopShell {
         } else {
             0
         };
-        let active_choice = choice_list.get(selected_choice_idx);
 
-        let mut root = div()
-            .relative()
-            .size_full()
-            .overflow_hidden()
-            .bg(c(SURFACE_0))
-            .flex()
-            .justify_center();
+        // Lookup champion tier & ban rate from loaded Tier List entries when available
+        let tl_match = self
+            .tl_model
+            .entries
+            .iter()
+            .find(|e| e.champion_id == cid && (active_role.is_none() || e.role == active_role))
+            .or_else(|| self.tl_model.entries.iter().find(|e| e.champion_id == cid));
+        let champ_tier = tl_match.map(|e| e.tier).unwrap_or_else(|| {
+            let wr = build.as_ref().map(|b| b.win_rate).unwrap_or(50.0);
+            if wr >= 52.5 {
+                Tier::SPlus
+            } else if wr >= 51.3 {
+                Tier::S
+            } else if wr >= 50.3 {
+                Tier::A
+            } else if wr >= 49.4 {
+                Tier::B
+            } else {
+                Tier::C
+            }
+        });
+        let ban_rate = tl_match.map(|e| e.ban_rate);
 
-        if let Some((west, east)) = valleys {
-            root = root
-                .child(
-                    div()
-                        .absolute()
-                        .left_0()
-                        .top_0()
-                        .bottom_0()
-                        .w(px(gutter))
-                        .overflow_hidden()
-                        .child(img(west).size_full().object_fit(gpui::ObjectFit::Cover)),
-                )
-                .child(
-                    div()
-                        .absolute()
-                        .right_0()
-                        .top_0()
-                        .bottom_0()
-                        .w(px(gutter))
-                        .overflow_hidden()
-                        .child(img(east).size_full().object_fit(gpui::ObjectFit::Cover)),
-                );
+        let build_patch = build
+            .as_ref()
+            .map(|b| b.patch.clone())
+            .filter(|p| !p.is_empty())
+            .unwrap_or_else(|| self.catalog.patch.clone());
+
+        // ── Masthead over Patyna landscape ──
+        let masthead = self.bv_render_masthead(
+            cid,
+            &name,
+            icon_url.as_deref(),
+            champ_tier,
+            active_role,
+            mode,
+            is_ranked,
+            is_pinned,
+            &build_patch,
+            geom.mast_h,
+            pad,
+            compact,
+            cx,
+        );
+
+        // ── Sheet Toolbar (.tools) ──
+        let has_augments = build.as_ref().is_some_and(|b| !b.augments.is_empty());
+        let mut tab_list: Vec<(ChampionTab, &'static str)> = vec![
+            (ChampionTab::Overview, "Overview"),
+            (ChampionTab::Items, "Items"),
+        ];
+        if is_ranked {
+            tab_list.push((ChampionTab::Matchups, "Matchups"));
         }
+        if has_augments {
+            tab_list.push((ChampionTab::Augments, "Augments"));
+        }
+        let cur_tab = if self.champ_comparing_original
+            || (!is_ranked && self.champ_tab == ChampionTab::Matchups)
+            || (!has_augments && self.champ_tab == ChampionTab::Augments)
+        {
+            ChampionTab::Overview
+        } else {
+            self.champ_tab
+        };
 
-        // â”€â”€ Hero header â”€â”€
-        let hero = {
-            let mut hero = div()
-                .relative()
-                .h(px(hero_h))
-                .w_full()
-                .flex_shrink_0()
+        let toolbar = self.bv_render_toolbar(
+            build.as_ref(),
+            &tab_list,
+            cur_tab,
+            active_role,
+            vp_w < 1210.0,
+            cx,
+        );
+
+        // ── Stats strip (.stats) ──
+        let stats_strip = build.as_ref().map(|b| {
+            let total_games = b.analytics.total_games;
+            let right_context = if is_ranked {
+                format!("Global · {}", self.champ_min_rank.label())
+            } else {
+                format!("Global · {}", mode_label(mode))
+            };
+            div()
+                .min_h(px(46.0))
+                .px(px(18.0))
+                .py(px(8.0))
+                .bg(c(PATYNA_SURFACE))
+                .border_b_1()
+                .border_color(patyna_border())
                 .flex()
-                .flex_col()
-                .justify_between()
-                .px(px(pad))
-                .pt(px(if vp_w <= 1020.0 { 17.0 } else { 21.0 }))
-                .pb(px(if vp_w <= 1020.0 { 20.0 } else { 24.0 }));
-
-            let splash_w = center_w * 0.76;
-            // `.bv-hero::before`: 4x4 px faded dot-matrix grain on left side of hero
-            hero = hero.child(
-                div().absolute().inset_0().overflow_hidden().child(
-                    img(masthead_dither_grain_image())
-                        .w(px(640.0))
-                        .h_full()
-                        .object_fit(gpui::ObjectFit::Cover),
-                ),
-            );
-            if let Some(sp) = splash_img.clone() {
-                hero = hero
-                    .child(
-                        img(sp)
-                            .absolute()
-                            .top_0()
-                            .right_0()
-                            .w(px(splash_w))
-                            .h(px(hero_h))
-                            .object_fit(gpui::ObjectFit::Fill),
-                    )
-                    .child(
-                        div()
-                            .absolute()
-                            .top_0()
-                            .right_0()
-                            .h(px(hero_h))
-                            .w(px(splash_w))
-                            .bg(linear_gradient(
-                                90.0,
-                                linear_color_stop(c(SURFACE_0), 0.0),
-                                linear_color_stop(c_alpha(SURFACE_0, 0.0), 0.46),
-                            )),
-                    );
-            }
-
-            let back_btn = div()
-                .id("champ-back-btn")
-                .h(px(32.0))
-                .px(px(10.0))
-                .rounded(px(8.0))
-                .bg(c_alpha(SURFACE_2, 0.82))
-                .border_1()
-                .border_color(white_a(0.085))
-                .flex()
+                .flex_wrap()
                 .items_center()
-                .gap(px(7.0))
-                .cursor_pointer()
-                .font_family(FONT_SANS)
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_size(px(12.0))
-                .text_color(c(TEXT_PRIMARY))
-                .hover(|s| s.bg(c(SURFACE_3)).border_color(white_a(0.15)))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.navigate(crate::models::AppTab::TierList, None, None, cx);
-                }))
+                .gap(px(if compact { 16.0 } else { 26.0 }))
                 .child(
-                    svg()
-                        .path("diff/icon-arrow-left.svg")
-                        .size(px(14.0))
-                        .text_color(c(TEXT_PRIMARY)),
-                )
-                .child("Tier List");
-
-            let mode_btn = div()
-                .id("champ-mode-btn")
-                .h(px(32.0))
-                .px(px(10.0))
-                .rounded(px(8.0))
-                .bg(c_alpha(SURFACE_2, 0.82))
-                .border_1()
-                .border_color(white_a(0.085))
-                .flex()
-                .items_center()
-                .gap(px(7.0))
-                .cursor_pointer()
-                .font_family(FONT_SANS)
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_size(px(12.0))
-                .text_color(c(TEXT_PRIMARY))
-                .hover(|s| s.bg(c(SURFACE_3)).border_color(white_a(0.15)))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.champ_mode_menu_open = !this.champ_mode_menu_open;
-                    cx.notify();
-                }))
-                .child(
-                    svg()
-                        .path(mode_icon_path(mode))
-                        .size(px(14.0))
-                        .text_color(c(TEXT_PRIMARY)),
-                )
-                .child(mode_label(mode))
-                .child(
-                    svg()
-                        .path("diff/icon-chevron-down.svg")
-                        .size(px(14.0))
-                        .text_color(c(TEXT_SECONDARY)),
-                );
-
-            let mut topbar = div()
-                .relative()
-                .flex()
-                .items_center()
-                .gap(px(12.0))
-                .text_size(px(12.0))
-                .child(back_btn)
-                .child(mode_btn);
-
-            if is_ranked {
-                topbar = topbar.child(
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(6.0))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(c(0xd4d4d8))
-                        .child(
-                            svg()
-                                .path("diff/crest-emerald.svg")
-                                .size(px(21.0))
-                                .text_color(c(0x34d399)),
-                        )
-                        .child("Emerald+"),
-                );
-            }
-            let build_patch = build
-                .as_ref()
-                .map(|b| b.patch.clone())
-                .filter(|p| !p.is_empty())
-                .unwrap_or_else(|| self.catalog.patch.clone());
-            topbar = topbar
-                .child(
-                    div()
-                        .border_l_1()
-                        .border_color(white_a(0.15))
-                        .pl(px(12.0))
-                        .flex()
-                        .items_center()
-                        .gap(px(4.0))
-                        .text_size(px(11.5))
-                        .text_color(c(TEXT_SECONDARY))
-                        .child("Patch")
+                        .gap(px(8.0))
                         .child(
                             div()
                                 .font_family(FONT_MONO)
-                                .font_weight(gpui::FontWeight::MEDIUM)
-                                .text_color(c(TEXT_PRIMARY))
-                                .child(build_patch),
+                                .text_size(px(10.5))
+                                .text_color(c(PATYNA_TEXT_SECONDARY))
+                                .child("WIN RATE"),
+                        )
+                        .child(
+                            div()
+                                .font_family(FONT_MONO)
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_size(px(13.5))
+                                .text_color(patyna_wr_tone(b.win_rate))
+                                .child(fmt_pct(b.win_rate)),
+                        )
+                        .when(!compact, |el| el.child(self.bv_wr_meter(b.win_rate))),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(7.0))
+                        .child(
+                            div()
+                                .font_family(FONT_MONO)
+                                .text_size(px(10.5))
+                                .text_color(c(PATYNA_TEXT_SECONDARY))
+                                .child("PICK"),
+                        )
+                        .child(
+                            div()
+                                .font_family(FONT_MONO)
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_size(px(13.0))
+                                .text_color(c(PATYNA_TEXT_PRIMARY))
+                                .child(fmt_pct(b.pick_rate)),
+                        ),
+                )
+                .when_some(ban_rate.filter(|_| is_ranked), |el, br| {
+                    el.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(7.0))
+                            .child(
+                                div()
+                                    .font_family(FONT_MONO)
+                                    .text_size(px(10.5))
+                                    .text_color(c(PATYNA_TEXT_SECONDARY))
+                                    .child("BAN"),
+                            )
+                            .child(
+                                div()
+                                    .font_family(FONT_MONO)
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_size(px(13.0))
+                                    .text_color(c(PATYNA_TEXT_PRIMARY))
+                                    .child(fmt_pct(br)),
+                            ),
+                    )
+                })
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(7.0))
+                        .child(
+                            div()
+                                .font_family(FONT_MONO)
+                                .text_size(px(10.5))
+                                .text_color(c(PATYNA_TEXT_SECONDARY))
+                                .child("GAMES"),
+                        )
+                        .child(
+                            div()
+                                .font_family(FONT_MONO)
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_size(px(13.0))
+                                .text_color(c(PATYNA_TEXT_PRIMARY))
+                                .child(if total_games > 0 {
+                                    fmt_int(total_games)
+                                } else {
+                                    "—".into()
+                                }),
                         ),
                 )
                 .child(div().flex_1())
                 .child(
                     div()
-                        .px(px(10.0))
-                        .py(px(2.0))
-                        .rounded(px(999.0))
-                        .bg(c_alpha(SURFACE_1, 0.72))
-                        .border_1()
-                        .border_color(c_alpha(accent, 0.46))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .font_family(FONT_MONO)
                         .text_size(px(11.0))
-                        .text_color(c(accent))
-                        .child(profile.region.name()),
-                );
+                        .text_color(c(PATYNA_TEXT_SECONDARY))
+                        .child(right_context),
+                )
+        });
 
-            let portrait_size = if vp_w <= 1020.0 { 60.0 } else { 66.0 };
-            let mut identity_row = div().relative().flex().items_center().gap(px(12.0)).child(
+        // ── Matchup Context Banner (.lane4) ──
+        let opponent_banner = if cur_tab == ChampionTab::Overview {
+            self.champ_selected_opponent.and_then(|opp_id| {
+                let b = build.as_ref()?;
+                let matchup = b.matchups.iter().find(|m| m.opponent_id == opp_id)?;
+                let opp_name = self.catalog.champion_name(opp_id);
+                let opp_icon = self.catalog.champion_icon(opp_id);
+                let choice_label = choice_list
+                    .get(selected_choice_idx)
+                    .map(|ch| ch.label)
+                    .unwrap_or("Recommended");
+                let note = matchup_tactical_note(&opp_name, matchup, choice_label);
+                let role_for_open = b.role.or(active_role);
+                let good = matchup.win_rate >= 50.0;
+                Some(
+                    div()
+                        .px(px(18.0))
+                        .py(px(10.0))
+                        .bg(linear_gradient(
+                            90.0,
+                            linear_color_stop(c(0x10352B), 0.0),
+                            linear_color_stop(c(0x0D201D), 1.0),
+                        ))
+                        .border_b_1()
+                        .border_color(patyna_border())
+                        .flex()
+                        .items_center()
+                        .gap(px(12.0))
+                        .child(game_icon(
+                            &self.image_cache,
+                            &self.rt,
+                            opp_icon,
+                            &opp_name,
+                            28.0,
+                            5.0,
+                            patyna_frame(),
+                            true,
+                            true,
+                        ))
+                        .child(
+                            div()
+                                .font_family(FONT_SANS)
+                                .font_weight(gpui::FontWeight::BOLD)
+                                .text_size(px(13.0))
+                                .text_color(c(PATYNA_TEXT_PRIMARY))
+                                .child(format!("vs {opp_name}")),
+                        )
+                        .child(
+                            div()
+                                .font_family(FONT_MONO)
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_size(px(12.0))
+                                .text_color(if good {
+                                    c(PATYNA_ACCENT)
+                                } else {
+                                    c(PATYNA_TIER_S_PLUS)
+                                })
+                                .child(format!("{} WR", fmt_pct(matchup.win_rate))),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .pl(px(12.0))
+                                .border_l_1()
+                                .border_color(patyna_border())
+                                .text_size(px(12.5))
+                                .text_color(c(PATYNA_TEXT_NUM))
+                                .child(note),
+                        )
+                        .child(
+                            div()
+                                .id("bv-lane-open-opp")
+                                .px(px(8.0))
+                                .py(px(4.0))
+                                .rounded(px(4.0))
+                                .cursor_pointer()
+                                .font_size_11_5()
+                                .text_color(c(PATYNA_TEXT_SECONDARY))
+                                .hover(|s| s.bg(c(PATYNA_SURFACE)).text_color(c(PATYNA_ACCENT)))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.open_champion(opp_id, role_for_open, None, cx);
+                                }))
+                                .child(format!("Open {opp_name} ↗")),
+                        )
+                        .child(
+                            div()
+                                .id("bv-lane-clear-opp")
+                                .w(px(26.0))
+                                .h(px(26.0))
+                                .rounded(px(4.0))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .text_color(c(PATYNA_TEXT_SECONDARY))
+                                .hover(|s| s.bg(c(PATYNA_SURFACE)).text_color(c(PATYNA_ACCENT)))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.select_build_opponent(None, cx);
+                                }))
+                                .child(
+                                    svg()
+                                        .path("diff/icon-x.svg")
+                                        .size(px(14.0))
+                                        .text_color(c(PATYNA_TEXT_SECONDARY)),
+                                ),
+                        ),
+                )
+            })
+        } else {
+            None
+        };
+
+        // ── Tab Body ──
+        let tab_body: AnyElement = if is_loading {
+            div()
+                .flex_1()
+                .py(px(96.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(px(13.0))
+                .text_color(c(PATYNA_TEXT_SECONDARY))
+                .child("Loading build…")
+                .into_any_element()
+        } else {
+            let build_ref = build.as_ref().unwrap();
+            match cur_tab {
+                ChampionTab::Overview => self.bv_render_overview(
+                    overview::OverviewRenderCtx {
+                        build: build_ref,
+                        choices: &choice_list,
+                        selected_idx: selected_choice_idx,
+                        champ_key: key.as_deref(),
+                        compact,
+                        wide,
+                        comparing: self.champ_comparing_original,
+                    },
+                    cx,
+                ),
+                ChampionTab::Items => self.bv_render_items_tab(build_ref, compact, wide, cx),
+                ChampionTab::Matchups => self.bv_render_matchups_tab(build_ref, active_role, cx),
+                ChampionTab::Augments => self.bv_render_augments_tab(build_ref),
+            }
+        };
+
+        // ── Build Action Footer (status, undo/redo, compare original, shortcuts) ──
+        let action_footer = self.bv_render_action_footer(pad, compact, cx);
+
+        let comparing = self.champ_comparing_original;
+        let overview = cur_tab == ChampionTab::Overview;
+        let sheet = div()
+            .when(overview, |el| {
+                let height = if wide { 590.0 } else { 552.0 };
+                el.max_h(px(
+                    height + if opponent_banner.is_some() { 56.0 } else { 0.0 }
+                ))
+            })
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .mx(px(pad))
+            .rounded(px(8.0))
+            .bg(c(PATYNA_BASE))
+            .border_1()
+            .border_color(if comparing {
+                c(PATYNA_ACCENT)
+            } else {
+                patyna_frame()
+            })
+            .shadow(vec![BoxShadow {
+                color: black_a(0.32),
+                offset: point(px(0.0), px(12.0)),
+                blur_radius: px(28.0),
+                spread_radius: px(0.0),
+                inset: false,
+            }])
+            .flex()
+            .flex_col()
+            .child(toolbar)
+            .when_some(stats_strip, |el, st| el.child(st))
+            .when_some(opponent_banner, |el, ban| el.child(ban))
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .rounded_b(px(7.0))
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .id("champ-scroll-region")
+                            .size_full()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.champ_scroll)
+                            .flex()
+                            .flex_col()
+                            .child(tab_body),
+                    )
+                    .child(Scrollbar::vertical(&self.champ_scroll)),
+            );
+
+        let mut root = div()
+            .relative()
+            .size_full()
+            .overflow_hidden()
+            .bg(c(PATYNA_BASE))
+            .flex()
+            .justify_center()
+            // Unified animated Patyna landscape spanning the entire masthead & side margins
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .overflow_hidden()
+                    .child(self.patyna_backdrop.clone()),
+            )
+            // Keep the landscape full bleed while bounding the reading width.
+            .child(
+                div()
+                    .relative()
+                    .h_full()
+                    .min_h_0()
+                    .w(px(overview::column_width(vp_w, pad, overview)))
+                    .flex()
+                    .flex_col()
+                    .overflow_hidden()
+                    .child(masthead)
+                    .child(sheet)
+                    .child(action_footer),
+            );
+
+        // Mode selector popover modal (kept clean & Patyna-styled)
+        if self.champ_mode_menu_open {
+            root = root.child(self.bv_render_mode_dialog(mode, cx));
+        }
+
+        root.into_any_element()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn bv_render_masthead(
+        &self,
+        cid: diff_types::ChampionId,
+        name: &str,
+        icon_url: Option<&str>,
+        tier: Tier,
+        active_role: Option<Role>,
+        mode: GameMode,
+        is_ranked: bool,
+        is_pinned: bool,
+        patch: &str,
+        mast_h: f32,
+        pad: f32,
+        compact: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let portrait_sz = if compact {
+            62.0
+        } else if mast_h >= 150.0 {
+            86.0
+        } else {
+            74.0
+        };
+        let title_sz = if compact {
+            32.0
+        } else if mast_h >= 150.0 {
+            48.0
+        } else {
+            40.0
+        };
+        let tier_hex = patyna_tier_hex(tier);
+        let role_str = active_role
+            .map(|r| role_label(r).to_uppercase())
+            .unwrap_or_else(|| mode_label(mode).to_uppercase());
+        let meta_line = if is_ranked {
+            format!("{role_str}  ·  RANKED SOLO  ·  {patch}")
+        } else {
+            format!("{}  ·  {patch}", mode_label(mode).to_uppercase())
+        };
+
+        div()
+            .relative()
+            .h(px(mast_h))
+            .w_full()
+            .flex_shrink_0()
+            .px(px(pad))
+            .flex()
+            .items_center()
+            .gap(px(16.0))
+            // Champion portrait + identity (click opens champion finder)
+            .child(
                 div()
                     .id("champ-identity")
                     .flex()
                     .items_center()
-                    .gap(px(17.0))
+                    .gap(px(16.0))
                     .cursor_pointer()
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.open_palette(crate::models::PaletteMode::Find, window, cx);
@@ -452,11 +1040,11 @@ impl DiffDesktopShell {
                     .child(game_icon(
                         &self.image_cache,
                         &self.rt,
-                        icon_url.as_deref(),
-                        &name,
-                        portrait_size,
-                        12.0,
-                        c_alpha(accent, 0.46),
+                        icon_url,
+                        name,
+                        portrait_sz,
+                        8.0,
+                        c_alpha(PATYNA_BASE, 0.0),
                         true,
                         true,
                     ))
@@ -464,86 +1052,67 @@ impl DiffDesktopShell {
                         div()
                             .flex()
                             .flex_col()
+                            .gap(px(4.0))
                             .child(
                                 div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(10.0))
-                                    .font_family(FONT_DISPLAY)
-                                    .font_weight(gpui::FontWeight::BOLD)
-                                    .text_size(px(name_px))
-                                    .line_height(px(name_px))
-                                    .text_color(c(TEXT_PRIMARY))
-                                    .child(name.clone())
-                                    .child(
-                                        svg()
-                                            .path("diff/icon-chevron-down.svg")
-                                            .size(px(20.0))
-                                            .text_color(c(TEXT_SECONDARY)),
-                                    ),
+                                    .font_family(FONT_MONO)
+                                    .text_size(px(11.0))
+                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                    .text_color(c(PATYNA_TEXT_SECONDARY))
+                                    .child(meta_line),
                             )
                             .child(
                                 div()
-                                    .mt(px(7.0))
                                     .flex()
-                                    .items_center()
-                                    .gap(px(7.0))
-                                    .text_size(px(12.0))
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(c(TEXT_SECONDARY))
-                                    .when(is_ranked && active_role.is_some(), |el| {
-                                        let r = active_role.unwrap();
-                                        el.child(
-                                            svg()
-                                                .path(role_icon_path(r))
-                                                .size(px(16.0))
-                                                .text_color(c(TEXT_PRIMARY)),
-                                        )
-                                        .child(role_label(r))
-                                    })
-                                    .when(!(is_ranked && active_role.is_some()), |el| {
-                                        el.child(
-                                            svg()
-                                                .path(mode_icon_path(mode))
-                                                .size(px(14.0))
-                                                .text_color(c(TEXT_PRIMARY)),
-                                        )
-                                        .child(mode_label(mode))
-                                    })
-                                    .when(!title.is_empty(), |el| {
-                                        el.child(
-                                            div()
-                                                .w(px(3.0))
-                                                .h(px(3.0))
-                                                .rounded_full()
-                                                .bg(c(TEXT_LOW)),
-                                        )
-                                        .child(title.clone())
-                                    }),
+                                    .items_baseline()
+                                    .gap(px(12.0))
+                                    .child(
+                                        div()
+                                            .font_family(FONT_DISPLAY)
+                                            .font_weight(gpui::FontWeight::BOLD)
+                                            .text_size(px(title_sz))
+                                            .line_height(px(title_sz))
+                                            .text_color(c(PATYNA_TEXT_PRIMARY))
+                                            .child(name.to_string()),
+                                    )
+                                    .child(
+                                        div()
+                                            .font_family(FONT_DISPLAY)
+                                            .font_weight(gpui::FontWeight::BOLD)
+                                            .text_size(px(if compact { 20.0 } else { 24.0 }))
+                                            .text_color(c(tier_hex))
+                                            .child(tier_label(tier)),
+                                    )
+                                    .child(
+                                        svg()
+                                            .path("diff/icon-chevron-down.svg")
+                                            .size(px(16.0))
+                                            .text_color(c(PATYNA_TEXT_SECONDARY)),
+                                    ),
                             ),
                     ),
-            );
-            identity_row = identity_row.child(
+            )
+            // Pin button
+            .child(
                 div()
                     .id("champ-pin-btn")
                     .w(px(32.0))
                     .h(px(32.0))
-                    .rounded(px(8.0))
-                    .border_1()
+                    .rounded(px(6.0))
                     .flex()
                     .items_center()
                     .justify_center()
                     .cursor_pointer()
                     .when(is_pinned, |el| {
-                        el.border_color(c_alpha(accent, 0.46))
-                            .bg(c_alpha(accent, 0.09))
-                            .text_color(c(accent))
+                        el.bg(c_alpha(PATYNA_ACCENT, 0.14))
+                            .border_1()
+                            .border_color(c_alpha(PATYNA_ACCENT, 0.45))
                     })
                     .when(!is_pinned, |el| {
-                        el.border_color(white_a(0.10))
-                            .bg(c_alpha(SURFACE_2, 0.8))
-                            .text_color(c(TEXT_SECONDARY))
-                            .hover(|s| s.border_color(white_a(0.25)).text_color(c(0xffffff)))
+                        el.bg(c_alpha(PATYNA_SURFACE, 0.85))
+                            .border_1()
+                            .border_color(patyna_border())
+                            .hover(|s| s.bg(c(PATYNA_HOVER)).border_color(patyna_frame()))
                     })
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.toggle_pin_champion(cid, cx);
@@ -555,742 +1124,1036 @@ impl DiffDesktopShell {
                             } else {
                                 "diff/icon-pin.svg"
                             })
-                            .size(px(16.0))
+                            .size(px(15.0))
                             .text_color(if is_pinned {
-                                c(accent)
+                                c(PATYNA_ACCENT)
                             } else {
-                                c(TEXT_SECONDARY)
+                                c(PATYNA_TEXT_SECONDARY)
                             }),
                     ),
+            )
+            .into_any_element()
+    }
+
+    fn bv_render_toolbar(
+        &self,
+        build: Option<&ChampionBuild>,
+        tab_list: &[(ChampionTab, &'static str)],
+        cur_tab: ChampionTab,
+        active_role: Option<Role>,
+        compact: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let mode = self.mode;
+        let is_ranked = mode == GameMode::RankedSolo;
+        let cid = self.nav.current().champion_id;
+        let back = div()
+            .id("champ-back-btn")
+            .size(px(30.0))
+            .rounded(px(5.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .hover(|s| s.bg(c(PATYNA_HOVER)))
+            .tooltip(|window, cx| {
+                Tooltip::element(|_, _| filter_hint("Back to Tier List")).build(window, cx)
+            })
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.navigate(crate::models::AppTab::TierList, None, None, cx);
+            }))
+            .child(
+                svg()
+                    .path("diff/icon-arrow-left.svg")
+                    .size(px(16.0))
+                    .text_color(c(PATYNA_TEXT_SECONDARY)),
             );
 
-            let display_wr = active_choice
-                .map(|c| c.win_rate)
-                .or_else(|| build.as_ref().map(|b| b.win_rate))
-                .unwrap_or(50.0);
-            let total_games = build.as_ref().map(|b| b.analytics.total_games).unwrap_or(0);
-
-            let stat_col = |value: String, label: &'static str, color: gpui::Hsla, first: bool| {
-                div()
-                    .when(!first, |el| {
-                        el.border_l_1().border_color(white_a(0.15)).pl(px(21.0))
-                    })
-                    .when(first, |el| el.pr(px(21.0)))
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .font_family(FONT_DISPLAY)
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_size(px(20.0))
-                            .line_height(px(22.0))
-                            .text_color(color)
-                            .child(value),
-                    )
-                    .child(
-                        div()
-                            .mt(px(4.0))
-                            .text_size(px(11.0))
-                            .font_weight(gpui::FontWeight::MEDIUM)
-                            .text_color(c(TEXT_SECONDARY))
-                            .child(label),
-                    )
-            };
-
-            let stats = div()
-                .relative()
-                .flex()
-                .items_center()
-                .child(stat_col(fmt_pct(display_wr), "Win rate", c(accent), true))
-                .child(stat_col(
-                    fmt_pct(build.as_ref().map(|b| b.pick_rate).unwrap_or(f32::NAN)),
-                    "Pick rate",
-                    c(TEXT_PRIMARY),
-                    false,
-                ))
-                .child(stat_col(
-                    if total_games > 0 {
-                        fmt_int(total_games)
-                    } else {
-                        "â€”".into()
-                    },
-                    "Matches",
-                    c(TEXT_PRIMARY),
-                    false,
-                ));
-
-            hero.child(topbar).child(identity_row).child(stats)
-        };
-
-        // â”€â”€ Nav bar â”€â”€
-        let has_augments = build.as_ref().is_some_and(|b| !b.augments.is_empty());
-        let mut tab_list: Vec<(ChampionTab, &'static str, &'static str)> = vec![
-            (ChampionTab::Overview, "Overview", "diff/icon-layers.svg"),
-            (ChampionTab::Items, "Items", "diff/icon-box.svg"),
-        ];
-        if is_ranked {
-            tab_list.push((ChampionTab::Matchups, "Matchups", "diff/icon-swords.svg"));
-        }
-        if has_augments {
-            tab_list.push((ChampionTab::Augments, "Augments", "diff/icon-sparkles.svg"));
-        }
-        let cur_tab = if (!is_ranked && self.champ_tab == ChampionTab::Matchups)
-            || (!has_augments && self.champ_tab == ChampionTab::Augments)
-        {
-            ChampionTab::Overview
-        } else {
-            self.champ_tab
-        };
-
-        let tabs_el =
+        let roles = is_ranked.then(|| {
             div()
+                .h(px(34.0))
+                .px(px(3.0))
+                .rounded(px(5.0))
+                .bg(c(PATYNA_SURFACE))
                 .flex()
                 .items_center()
-                .gap(px(24.0))
-                .h_full()
-                .children(tab_list.into_iter().map(|(tab, label, icon)| {
-                    let active = cur_tab == tab;
+                .flex_shrink_0()
+                .children(ROLES_FIVE.into_iter().map(|role| {
+                    let selected = active_role == Some(role);
                     div()
-                        .id(SharedString::from(format!("bv-tab-{label}")))
-                        .relative()
-                        .h_full()
+                        .id(SharedString::from(format!("bv-role-{role:?}")))
+                        .w(px(if compact { 25.0 } else { 30.0 }))
+                        .h(px(28.0))
+                        .rounded(px(4.0))
                         .flex()
                         .items_center()
-                        .gap(px(8.0))
+                        .justify_center()
                         .cursor_pointer()
-                        .font_family(FONT_SANS)
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_size(px(13.0))
-                        .when(active, |el| el.text_color(c(TEXT_PRIMARY)))
-                        .when(!active, |el| {
-                            el.text_color(c(TEXT_SECONDARY))
-                                .hover(|s| s.text_color(c(TEXT_PRIMARY)))
+                        .when(selected, |s| s.bg(c(PATYNA_RAISED)))
+                        .when(!selected, |s| s.hover(|s| s.bg(c(PATYNA_HOVER))))
+                        .tooltip(move |window, cx| {
+                            Tooltip::element(move |_, _| filter_hint(role_label(role)))
+                                .build(window, cx)
                         })
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            this.champ_tab = tab;
-                            this.champ_duel_matchup = None;
-                            cx.notify();
+                            this.open_champion(cid, Some(role), Some(mode), cx);
                         }))
-                        .child(svg().path(icon).size(px(16.0)).text_color(if active {
-                            c(accent)
-                        } else {
-                            c(TEXT_SECONDARY)
-                        }))
-                        .child(label)
-                        .when(active, |el| {
-                            el.child(
-                                div()
-                                    .absolute()
-                                    .left_0()
-                                    .right_0()
-                                    .bottom(px(-1.0))
-                                    .h(px(2.0))
-                                    .bg(c(accent)),
-                            )
-                        })
-                }));
-
-        let mut actions_el = div().flex().items_center().gap(px(10.0));
-        if let Some(b) = build.as_ref() {
-            // Summoner spell pair button (.bv-spells)
-            let mut spells_btn = div()
-                .id("bv-spells-btn")
-                .flex()
-                .items_center()
-                .gap(px(5.0))
-                .h(px(36.0))
-                .px(px(7.0))
-                .rounded(px(9.0))
-                .bg(c(SURFACE_1))
-                .border_1()
-                .border_color(white_a(0.085))
-                .cursor_pointer()
-                .hover(|s| s.bg(c(SURFACE_3)).border_color(white_a(0.15)))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _, _, cx| {
-                        this.import_active_champion_spells(cx);
-                    }),
-                );
-            for (idx, sid) in b.summoner_spells.iter().enumerate() {
-                let sp = self.catalog.summoner_spells.get(sid);
-                let url = sp.map(|s| s.icon_url.as_str());
-                let label = sp
-                    .map(|s| s.name.clone())
-                    .unwrap_or_else(|| format!("Spell {}", sid.0));
-                spells_btn = spells_btn.child(
-                    div()
-                        .relative()
-                        .child(game_icon(
-                            &self.image_cache,
-                            &self.rt,
-                            url,
-                            &label,
-                            25.0,
-                            5.0,
-                            white_a(0.15),
-                            true,
-                            true,
-                        ))
                         .child(
+                            svg()
+                                .path(role_icon_path(role))
+                                .size(px(15.0))
+                                .text_color(c(if selected {
+                                    PATYNA_ACCENT
+                                } else {
+                                    PATYNA_TEXT_SECONDARY
+                                })),
+                        )
+                }))
+        });
+        let mode_control = div()
+            .id("champ-mode-btn")
+            .h(px(34.0))
+            .px(px(10.0))
+            .rounded(px(5.0))
+            .bg(c(PATYNA_SURFACE))
+            .flex()
+            .items_center()
+            .gap(px(7.0))
+            .cursor_pointer()
+            .font_family(FONT_SANS)
+            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .text_size(px(12.5))
+            .text_color(c(PATYNA_TEXT_PRIMARY))
+            .hover(|s| s.bg(c(PATYNA_HOVER)))
+            .tooltip(move |window, cx| {
+                Tooltip::element(move |_, _| filter_hint(mode_label(mode))).build(window, cx)
+            })
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.champ_opponent_menu_open = false;
+                this.champ_rank_menu_open = false;
+                this.champ_skill_popup_pinned = false;
+                this.champ_mode_menu_open = !this.champ_mode_menu_open;
+                cx.notify();
+            }))
+            .child(
+                svg()
+                    .path(mode_icon_path(mode))
+                    .size(px(15.0))
+                    .text_color(c(PATYNA_TEXT_SECONDARY)),
+            )
+            .when(!compact || !is_ranked, |el| el.child(mode_label(mode)))
+            .child(
+                svg()
+                    .path("diff/icon-chevron-down.svg")
+                    .size(px(13.0))
+                    .text_color(c(PATYNA_TEXT_SECONDARY)),
+            );
+        let tabs_el = div()
+            .h_full()
+            .flex()
+            .items_center()
+            .gap(px(if compact { 12.0 } else { 20.0 }))
+            .children(tab_list.iter().map(|&(tab, label)| {
+                let active = cur_tab == tab;
+                div()
+                    .id(SharedString::from(format!("bv-tab-{label}")))
+                    .relative()
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .cursor_pointer()
+                    .font_family(FONT_SANS)
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_size(px(13.5))
+                    .when(active, |el| el.text_color(c(PATYNA_ACCENT)))
+                    .when(!active, |el| {
+                        el.text_color(c(PATYNA_TEXT_SECONDARY))
+                            .hover(|s| s.text_color(c(PATYNA_ACCENT)))
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if this.champ_comparing_original {
+                            this.champ_comparing_original = false;
+                        }
+                        this.champ_tab = tab;
+                        this.champ_skill_popup_pinned = false;
+                        this.champ_skill_popup_hovered = false;
+                        cx.notify();
+                    }))
+                    .child(label)
+                    .when(active, |el| {
+                        el.child(
                             div()
                                 .absolute()
+                                .left_0()
+                                .right_0()
                                 .bottom(px(0.0))
-                                .right(px(1.0))
-                                .px(px(2.0))
-                                .rounded(px(3.0))
-                                .bg(c_alpha(SURFACE_0, 0.9))
-                                .font_family(FONT_MONO)
-                                .font_weight(gpui::FontWeight::BOLD)
-                                .text_size(px(9.0))
-                                .text_color(c(TEXT_PRIMARY))
-                                .child(if idx == 0 { "D" } else { "F" }),
-                        ),
-                );
-            }
-            actions_el = actions_el.child(spells_btn);
+                                .h(px(2.5))
+                                .bg(c(PATYNA_ACCENT)),
+                        )
+                    })
+            }));
 
-            let synced = self.champ_synced_runes;
-            let importing = self.champ_importing_runes;
-            let sync_btn = div()
-                .id("bv-sync-btn")
-                .h(px(36.0))
-                .px(px(14.0))
-                .rounded(px(8.0))
+        // Minimum rank dropdown (#rank5)
+        let rank_control = if is_ranked {
+            let active_rank = self.champ_min_rank;
+            let open = self.champ_rank_menu_open;
+            Some(
+                div()
+                    .relative()
+                    .child(
+                        div()
+                            .id("bv-rank-trigger")
+                            .h(px(34.0))
+                            .px(px(11.0))
+                            .rounded(px(5.0))
+                            .bg(if open {
+                                c(PATYNA_HOVER)
+                            } else {
+                                c(PATYNA_SURFACE)
+                            })
+                            .hover(|s| s.bg(c(PATYNA_HOVER)))
+                            .cursor_pointer()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.0))
+                            .font_family(FONT_SANS)
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_size(px(12.5))
+                            .text_color(c(PATYNA_TEXT_PRIMARY))
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.champ_opponent_menu_open = false;
+                                this.champ_mode_menu_open = false;
+                                this.champ_skill_popup_pinned = false;
+                                this.champ_rank_menu_open = !this.champ_rank_menu_open;
+                                cx.notify();
+                            }))
+                            .child(
+                                svg()
+                                    .path(active_rank.crest_path())
+                                    .size(px(16.0))
+                                    .text_color(c(active_rank.color_hex())),
+                            )
+                            .child(active_rank.label())
+                            .child(
+                                svg()
+                                    .path("diff/icon-chevron-down.svg")
+                                    .size(px(13.0))
+                                    .text_color(c(PATYNA_TEXT_SECONDARY)),
+                            ),
+                    )
+                    .when(open, |el| {
+                        el.child(
+                            deferred(
+                                div()
+                                    .id("bv-rank-popover")
+                                    .absolute()
+                                    .top(px(40.0))
+                                    .right_0()
+                                    .w(px(184.0))
+                                    .p(px(5.0))
+                                    .rounded(px(8.0))
+                                    .bg(c(PATYNA_POPUP_BG))
+                                    .border_1()
+                                    .border_color(patyna_popup_border())
+                                    .shadow(vec![BoxShadow {
+                                        color: black_a(0.65),
+                                        offset: point(px(0.0), px(12.0)),
+                                        blur_radius: px(28.0),
+                                        spread_radius: px(0.0),
+                                        inset: false,
+                                    }])
+                                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                        cx.stop_propagation()
+                                    })
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(2.0))
+                                    .children(BUILD_RANKS.into_iter().map(|rank| {
+                                        let sel = rank == active_rank;
+                                        div()
+                                            .id(SharedString::from(format!("bv-rank-{rank:?}")))
+                                            .h(px(30.0))
+                                            .px(px(9.0))
+                                            .rounded(px(5.0))
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(8.0))
+                                            .cursor_pointer()
+                                            .font_size_12()
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .when(sel, |r| {
+                                                r.bg(c(PATYNA_SURFACE)).text_color(c(PATYNA_ACCENT))
+                                            })
+                                            .when(!sel, |r| {
+                                                r.text_color(c(PATYNA_TEXT_PRIMARY)).hover(|s| {
+                                                    s.bg(c(PATYNA_HOVER))
+                                                        .text_color(c(PATYNA_TEXT_PRIMARY))
+                                                })
+                                            })
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.select_build_rank(rank, cx);
+                                            }))
+                                            .child(
+                                                svg()
+                                                    .path(rank.crest_path())
+                                                    .size(px(15.0))
+                                                    .text_color(c(rank.color_hex())),
+                                            )
+                                            .child(div().flex_1().child(rank.label()))
+                                            .when(sel, |r| {
+                                                r.child(
+                                                    svg()
+                                                        .path("diff/icon-check.svg")
+                                                        .size(px(13.0))
+                                                        .text_color(c(PATYNA_ACCENT)),
+                                                )
+                                            })
+                                    })),
+                            )
+                            .with_priority(3),
+                        )
+                    }),
+            )
+        } else {
+            None
+        };
+
+        // Lane opponent (`vs`) searchable popover
+        let opponent_control = if is_ranked {
+            let opp_id = self.champ_selected_opponent;
+            let opp_name = opp_id.map(|id| self.catalog.champion_name(id));
+            let opp_icon = opp_id.and_then(|id| self.catalog.champion_icon(id));
+            let open = self.champ_opponent_menu_open;
+            let query = normalize_query(self.champ_opponent_search.trim());
+            let matchups: Vec<_> = build
+                .map(|b| {
+                    b.matchups
+                        .iter()
+                        .filter(|m| {
+                            query.is_empty()
+                                || normalize_query(&self.catalog.champion_name(m.opponent_id))
+                                    .contains(&query)
+                        })
+                        .take(10)
+                        .cloned()
+                        .collect()
+                })
+                .unwrap_or_default();
+
+            Some(
+                div()
+                    .relative()
+                    .child(
+                        div()
+                            .id("bv-opponent-trigger")
+                            .h(px(34.0))
+                            .w(px(162.0))
+                            .px(px(11.0))
+                            .rounded(px(5.0))
+                            .bg(if open {
+                                c(PATYNA_HOVER)
+                            } else {
+                                c(PATYNA_SURFACE)
+                            })
+                            .hover(|s| s.bg(c(PATYNA_HOVER)))
+                            .cursor_pointer()
+                            .flex()
+                            .items_center()
+                            .gap(px(7.0))
+                            .font_family(FONT_SANS)
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_size(px(12.5))
+                            .text_color(c(PATYNA_TEXT_PRIMARY))
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                if this.champ_opponent_menu_open {
+                                    this.champ_opponent_menu_open = false;
+                                    cx.notify();
+                                } else {
+                                    this.open_opponent_menu(window, cx);
+                                }
+                            }))
+                            .child(
+                                div()
+                                    .text_size(px(11.5))
+                                    .text_color(c(PATYNA_TEXT_SECONDARY))
+                                    .child("vs"),
+                            )
+                            .when_some(opp_name.clone(), |el, oname| {
+                                el.child(game_icon(
+                                    &self.image_cache,
+                                    &self.rt,
+                                    opp_icon,
+                                    &oname,
+                                    18.0,
+                                    3.0,
+                                    c_alpha(PATYNA_BASE, 0.0),
+                                    true,
+                                    true,
+                                ))
+                                .child(div().min_w_0().truncate().child(oname))
+                            })
+                            .when(opp_name.is_none(), |el| el.child("All champions"))
+                            .child(div().flex_1())
+                            .child(
+                                svg()
+                                    .path("diff/icon-chevron-down.svg")
+                                    .size(px(13.0))
+                                    .flex_shrink_0()
+                                    .text_color(c(PATYNA_TEXT_SECONDARY)),
+                            ),
+                    )
+                    .when(open, |el| {
+                        el.child(
+                            deferred(
+                                div()
+                                    .id("bv-opponent-popover")
+                                    .absolute()
+                                    .top(px(40.0))
+                                    .right_0()
+                                    .w(px(252.0))
+                                    .p(px(7.0))
+                                    .rounded(px(8.0))
+                                    .bg(c(PATYNA_POPUP_BG))
+                                    .border_1()
+                                    .border_color(patyna_popup_border())
+                                    .shadow(vec![BoxShadow {
+                                        color: black_a(0.65),
+                                        offset: point(px(0.0), px(12.0)),
+                                        blur_radius: px(28.0),
+                                        spread_radius: px(0.0),
+                                        inset: false,
+                                    }])
+                                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                        cx.stop_propagation()
+                                    })
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(6.0))
+                                    .child(
+                                        div()
+                                            .h(px(34.0))
+                                            .px(px(9.0))
+                                            .rounded(px(5.0))
+                                            .bg(c(PATYNA_BASE))
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(7.0))
+                                            .child(
+                                                svg()
+                                                    .path("diff/icon-search.svg")
+                                                    .size(px(13.0))
+                                                    .text_color(c(PATYNA_TEXT_SECONDARY)),
+                                            )
+                                            .child(
+                                                div().flex_1().min_w_0().child(
+                                                    Input::new(&self.champ_opponent_input)
+                                                        .appearance(false)
+                                                        .bordered(false)
+                                                        .focus_bordered(false)
+                                                        .h(px(28.0)),
+                                                ),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .flex_col()
+                                            .gap(px(2.0))
+                                            .when(
+                                                query.is_empty()
+                                                    || "all champions".contains(&query),
+                                                |list| {
+                                                    let sel = opp_id.is_none();
+                                                    list.child(
+                                                        div()
+                                                            .id("bv-opp-opt-all")
+                                                            .h(px(34.0))
+                                                            .px(px(9.0))
+                                                            .rounded(px(5.0))
+                                                            .flex()
+                                                            .items_center()
+                                                            .justify_between()
+                                                            .cursor_pointer()
+                                                            .font_size_12_5()
+                                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                            .text_color(if sel {
+                                                                c(PATYNA_ACCENT)
+                                                            } else {
+                                                                c(PATYNA_TEXT_PRIMARY)
+                                                            })
+                                                            .hover(|s| s.bg(c(PATYNA_HOVER)))
+                                                            .on_click(cx.listener(
+                                                                |this, _, _, cx| {
+                                                                    this.select_build_opponent(
+                                                                        None, cx,
+                                                                    );
+                                                                },
+                                                            ))
+                                                            .child("All champions")
+                                                            .child(
+                                                                div()
+                                                                    .font_family(FONT_MONO)
+                                                                    .text_size(px(10.5))
+                                                                    .text_color(c(
+                                                                        PATYNA_TEXT_SECONDARY,
+                                                                    ))
+                                                                    .child("Clear"),
+                                                            ),
+                                                    )
+                                                },
+                                            )
+                                            .children(matchups.iter().map(|m| {
+                                                let mid = m.opponent_id;
+                                                let mname = self.catalog.champion_name(mid);
+                                                let micon = self.catalog.champion_icon(mid);
+                                                let sel = opp_id == Some(mid);
+                                                div()
+                                                    .id(SharedString::from(format!(
+                                                        "bv-opp-opt-{}",
+                                                        mid.0
+                                                    )))
+                                                    .h(px(36.0))
+                                                    .px(px(9.0))
+                                                    .rounded(px(5.0))
+                                                    .flex()
+                                                    .items_center()
+                                                    .gap(px(9.0))
+                                                    .cursor_pointer()
+                                                    .font_size_12_5()
+                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                    .text_color(if sel {
+                                                        c(PATYNA_ACCENT)
+                                                    } else {
+                                                        c(PATYNA_TEXT_PRIMARY)
+                                                    })
+                                                    .hover(|s| s.bg(c(PATYNA_HOVER)))
+                                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                                        this.select_build_opponent(Some(mid), cx);
+                                                    }))
+                                                    .child(game_icon(
+                                                        &self.image_cache,
+                                                        &self.rt,
+                                                        micon,
+                                                        &mname,
+                                                        24.0,
+                                                        4.0,
+                                                        c_alpha(PATYNA_BASE, 0.0),
+                                                        true,
+                                                        true,
+                                                    ))
+                                                    .child(div().flex_1().truncate().child(mname))
+                                                    .child(
+                                                        div()
+                                                            .font_family(FONT_MONO)
+                                                            .text_size(px(11.0))
+                                                            .text_color(patyna_wr_tone(m.win_rate))
+                                                            .child(format!(
+                                                                "{} WR",
+                                                                fmt_pct(m.win_rate)
+                                                            )),
+                                                    )
+                                            }))
+                                            .when(matchups.is_empty() && !query.is_empty(), |l| {
+                                                l.child(
+                                                    div()
+                                                        .py(px(14.0))
+                                                        .flex()
+                                                        .justify_center()
+                                                        .text_size(px(12.0))
+                                                        .text_color(c(PATYNA_TEXT_SECONDARY))
+                                                        .child("No matching opponent"),
+                                                )
+                                            }),
+                                    ),
+                            )
+                            .with_priority(3),
+                        )
+                    }),
+            )
+        } else {
+            None
+        };
+
+        // Import / Sync CTA (V5 subdued Patyna mint style)
+        let import_btn = build.map(|b| {
+            let is_mayhem = matches!(b.mode, GameMode::AramMayhem);
+            let done = if is_mayhem {
+                self.champ_imported_build
+            } else {
+                self.champ_synced_runes
+            };
+            let busy = if is_mayhem {
+                self.champ_importing_build
+            } else {
+                self.champ_importing_runes
+            };
+            let label = if busy {
+                if is_mayhem {
+                    "Importing…"
+                } else {
+                    "Syncing…"
+                }
+            } else if done {
+                if is_mayhem { "Imported" } else { "Synced" }
+            } else if is_mayhem {
+                "Import build"
+            } else {
+                "Sync runes"
+            };
+
+            div()
+                .id(if is_mayhem {
+                    "bv-import-build-btn"
+                } else {
+                    "bv-sync-btn"
+                })
+                .h(px(34.0))
+                .px(px(13.0))
+                .rounded(px(5.0))
                 .flex()
                 .items_center()
                 .justify_center()
                 .gap(px(7.0))
                 .cursor_pointer()
                 .font_family(FONT_SANS)
-                .font_weight(gpui::FontWeight::BOLD)
-                .text_size(px(12.0))
-                .when(synced, |el| {
-                    el.bg(c(ACCENT_EMERALD)).text_color(c(SURFACE_0))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_size(px(12.5))
+                .when(done, |el| {
+                    el.bg(c(PATYNA_SURFACE)).text_color(c(PATYNA_ACCENT))
                 })
-                .when(!synced, |el| {
-                    el.bg(c(TEXT_PRIMARY))
-                        .text_color(c(SURFACE_0))
-                        .hover(|s| s.bg(c(0xffffff)))
+                .when(!done, |el| {
+                    el.bg(c(PATYNA_IMPORT_BG))
+                        .text_color(c(PATYNA_ACCENT))
+                        .hover(|s| s.bg(c(PATYNA_ACCENT)).text_color(c(PATYNA_BASE)))
                 })
-                .when(importing, |el| el.opacity(0.7))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    if !this.champ_importing_runes {
+                .when(busy, |el| el.opacity(0.65))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if this.champ_comparing_original {
+                        return;
+                    }
+                    if is_mayhem {
+                        if !this.champ_importing_build {
+                            this.import_active_champion_build(cx);
+                        }
+                    } else if !this.champ_importing_runes {
                         this.import_active_champion_runes(cx);
                     }
                 }))
                 .child(
                     svg()
-                        .path(if synced {
+                        .path(if done {
                             "diff/icon-check.svg"
                         } else {
                             "diff/icon-download.svg"
                         })
                         .size(px(14.0))
-                        .text_color(c(SURFACE_0)),
+                        .text_color(c(PATYNA_ACCENT)),
                 )
-                .child(if importing {
-                    "Syncingâ€¦"
-                } else if synced {
-                    "Synced"
-                } else {
-                    "Sync runes"
-                });
-            actions_el = actions_el.child(sync_btn);
-        }
+                .child(label)
+        });
 
-        let nav = div()
-            .relative()
-            .h(px(60.0))
+        div()
+            .h(px(56.0))
+            .w_full()
             .flex_shrink_0()
+            .px(px(18.0))
+            .rounded_t(px(7.0))
+            .bg(c(PATYNA_RAISED))
             .border_b_1()
-            .border_color(white_a(0.085))
-            .px(px(pad))
+            .border_color(patyna_border())
             .flex()
             .items_center()
-            .justify_between()
+            .gap(px(if compact { 6.0 } else { 9.0 }))
+            .child(back)
             .child(tabs_el)
-            .child(actions_el);
+            .child(div().flex_1())
+            .when_some(roles, |el, roles| el.child(roles))
+            .child(mode_control)
+            .when_some(rank_control, |el, r| el.child(r))
+            .when_some(opponent_control, |el, o| el.child(o))
+            .when_some(import_btn, |el, b| el.child(b))
+            .into_any_element()
+    }
 
-        // â”€â”€ Content area â”€â”€
-        let content: AnyElement = if is_loading {
-            div()
-                .py(px(80.0))
-                .flex()
-                .justify_center()
-                .text_size(px(12.0))
-                .text_color(c(TEXT_MUTED))
-                .child("Loading buildâ€¦")
-                .into_any_element()
+    fn bv_render_action_footer(
+        &self,
+        pad: f32,
+        compact: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let diff_count = self.champ_diff_count();
+        let comparing = self.champ_comparing_original;
+        let can_undo = !self.champ_undo_stack.is_empty();
+        let can_redo = !self.champ_redo_stack.is_empty();
+
+        let status_label = if comparing {
+            "Original setup".to_string()
+        } else if diff_count > 0 {
+            format!(
+                "{diff_count} change{}",
+                if diff_count == 1 { "" } else { "s" }
+            )
         } else {
-            let build_ref = build.as_ref().unwrap();
-            match cur_tab {
-                ChampionTab::Overview => self.bv_render_overview(
-                    overview::OverviewRenderCtx {
-                        build: build_ref,
-                        choices: &choice_list,
-                        selected_idx: selected_choice_idx,
-                        accent,
-                        is_ranked,
-                        champ_key: key.as_deref(),
-                        gap,
-                        right_col_w,
-                    },
-                    cx,
-                ),
-                ChampionTab::Items => self.bv_render_items_tab(
-                    build_ref,
-                    &choice_list,
-                    selected_choice_idx,
-                    &self.rt.clone(),
-                    cx,
-                ),
-                ChampionTab::Matchups => {
-                    self.bv_render_matchups_tab(build_ref, &self.rt.clone(), cx)
-                }
-                ChampionTab::Augments => self.bv_render_augments_tab(build_ref),
-            }
+            "Default setup".to_string()
         };
 
-        let content_wrapper = div()
-            .flex()
-            .flex_col()
-            .flex_shrink_0()
-            .px(px(pad))
-            .pt(px(18.0))
-            .pb(px(4.0))
-            .child(content);
+        let kbd_chip = |text: &'static str| {
+            div()
+                .px(px(5.0))
+                .py(px(1.5))
+                .rounded(px(3.0))
+                .bg(c(PATYNA_SURFACE))
+                .font_family(FONT_MONO)
+                .text_size(px(10.0))
+                .text_color(c(PATYNA_TEXT_NUM))
+                .child(text)
+        };
 
-        let build_patch_footer = build
-            .as_ref()
-            .map(|b| b.patch.clone())
-            .filter(|p| !p.is_empty())
-            .unwrap_or_else(|| self.catalog.patch.clone());
-        let footer = div()
-            .relative()
-            .mt(px(16.0))
+        div()
+            .px(px(pad))
+            .py(px(10.0))
             .flex_shrink_0()
             .flex()
             .items_center()
-            .justify_between()
-            .text_size(px(11.0))
-            .font_weight(gpui::FontWeight::MEDIUM)
-            .text_color(c(TEXT_LOW))
-            .px(px(pad))
-            .pt(px(14.0))
-            .pb(px(16.0))
-            .child(format!(
-                "{name} Â· {}{} Â· Patch {build_patch_footer}",
-                mode_label(mode),
-                if is_ranked { " Â· Emerald+" } else { "" }
-            ))
-            .child(profile.region.name());
-
-        let center_scroll = div()
-            .relative()
-            .h_full()
-            .min_h_0()
-            .when(show_valleys, |el| el.w(px(center_w)))
-            .when(!show_valleys, |el| el.w(px(center_w)))
-            .flex_shrink_0()
-            .bg(c(SURFACE_0))
+            .gap(px(14.0))
+            .font_family(FONT_SANS)
+            .text_size(px(12.0))
+            .text_color(c(PATYNA_TEXT_SECONDARY))
+            // Status indicator (diamond dot when customized)
             .child(
                 div()
-                    .id("champ-scroll-region")
-                    .size_full()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.champ_scroll)
                     .flex()
-                    .flex_col()
-                    .child(hero)
-                    .child(nav)
-                    .child(content_wrapper)
-                    .child(footer),
+                    .items_center()
+                    .gap(px(7.0))
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(if diff_count > 0 || comparing {
+                        c(PATYNA_ACCENT)
+                    } else {
+                        c(PATYNA_TEXT_SECONDARY)
+                    })
+                    .when(diff_count > 0 && !comparing, |el| {
+                        el.child(
+                            div()
+                                .w(px(6.0))
+                                .h(px(6.0))
+                                .rounded(px(1.0))
+                                .bg(c(PATYNA_ACCENT)),
+                        )
+                    })
+                    .child(status_label),
             )
-            .child(Scrollbar::vertical(&self.champ_scroll));
-
-        root = root.child(center_scroll);
-
-        // â”€â”€ Mode selector dialog â”€â”€
-        if self.champ_mode_menu_open {
-            let mut list = div().flex().flex_col().gap(px(4.0));
-            for m in [
-                GameMode::RankedSolo,
-                GameMode::Aram,
-                GameMode::AramMayhem,
-                GameMode::Arena,
-            ] {
-                let active = mode == m;
-                list = list.child(
+            // Undo / Redo buttons
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(2.0))
+                    .child(
+                        div()
+                            .id("bv-undo-btn")
+                            .w(px(28.0))
+                            .h(px(26.0))
+                            .rounded(px(4.0))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .when(can_undo, |el| {
+                                el.cursor_pointer()
+                                    .hover(|s| s.bg(c(PATYNA_SURFACE)))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.champ_undo(cx);
+                                    }))
+                            })
+                            .when(!can_undo, |el| el.opacity(0.32))
+                            .child(
+                                svg()
+                                    .path("diff/icon-undo.svg")
+                                    .size(px(14.0))
+                                    .text_color(c(PATYNA_TEXT_PRIMARY)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("bv-redo-btn")
+                            .w(px(28.0))
+                            .h(px(26.0))
+                            .rounded(px(4.0))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .when(can_redo, |el| {
+                                el.cursor_pointer()
+                                    .hover(|s| s.bg(c(PATYNA_SURFACE)))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.champ_redo(cx);
+                                    }))
+                            })
+                            .when(!can_redo, |el| el.opacity(0.32))
+                            .child(
+                                svg()
+                                    .path("diff/icon-redo.svg")
+                                    .size(px(14.0))
+                                    .text_color(c(PATYNA_TEXT_PRIMARY)),
+                            ),
+                    ),
+            )
+            .child(div().flex_1())
+            // Compare original button OR quiet keyboard hint
+            .when(diff_count > 0 || comparing, |el| {
+                el.child(
                     div()
-                        .id(SharedString::from(format!("bv-mode-{}", mode_label(m))))
-                        .w_full()
-                        .px(px(10.0))
-                        .py(px(10.0))
-                        .rounded(px(8.0))
+                        .id("bv-compare-btn")
+                        .h(px(28.0))
+                        .px(px(9.0))
+                        .rounded(px(5.0))
+                        .bg(if comparing {
+                            c(PATYNA_SURFACE)
+                        } else {
+                            c_alpha(PATYNA_BASE, 0.0)
+                        })
+                        .hover(|s| s.bg(c(PATYNA_SURFACE)))
+                        .cursor_pointer()
                         .flex()
                         .items_center()
-                        .gap(px(12.0))
-                        .cursor_pointer()
-                        .font_family(FONT_SANS)
+                        .gap(px(7.0))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_size(px(13.0))
-                        .text_color(c(0xe4e4e7))
-                        .hover(|s| s.bg(c(SURFACE_3)))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.champ_mode_menu_open = false;
-                            if this.mode != m {
-                                this.mode = m;
-                                let cur = this.nav.current();
-                                let role = if m == GameMode::RankedSolo {
-                                    cur.role
-                                } else {
-                                    None
-                                };
-                                this.load_champion_build(cur.champion_id, m, role, cx);
+                        .text_color(c(PATYNA_ACCENT))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if this.champ_comparing_original {
+                                this.champ_comparing_original = false;
+                                this.champ_compare_space_held = false;
+                            } else if this.champ_diff_count() > 0 {
+                                this.champ_comparing_original = true;
                             }
                             cx.notify();
                         }))
-                        .child(
-                            svg()
-                                .path(mode_icon_path(m))
-                                .size(px(16.0))
-                                .text_color(c(TEXT_SECONDARY)),
-                        )
-                        .child(div().flex_1().child(mode_label(m)))
-                        .child(if active {
+                        .child(if comparing {
+                            "Back to my setup"
+                        } else {
+                            "Compare original"
+                        })
+                        .child(kbd_chip("Space")),
+                )
+            })
+            .when(diff_count == 0 && !comparing && !compact, |el| {
+                el.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.0))
+                        .text_size(px(11.5))
+                        .text_color(c(PATYNA_TEXT_SECONDARY))
+                        .child(kbd_chip("1"))
+                        .child(kbd_chip("2"))
+                        .child(kbd_chip("3"))
+                        .child("Switch build")
+                        .child(div().ml(px(6.0)).child(kbd_chip("/")))
+                        .child("Opponent")
+                        .child(div().ml(px(6.0)).child(kbd_chip("D")))
+                        .child("Swap D/F"),
+                )
+            })
+            .child(
+                div()
+                    .id("bv-shortcuts-btn")
+                    .h(px(28.0))
+                    .px(px(8.0))
+                    .rounded(px(5.0))
+                    .hover(|s| s.bg(c(PATYNA_SURFACE)).text_color(c(PATYNA_ACCENT)))
+                    .cursor_pointer()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.active_dialog = Some(ActiveDialog::Shortcuts);
+                        cx.notify();
+                    }))
+                    .child(kbd_chip("?"))
+                    .child("Shortcuts"),
+            )
+            .into_any_element()
+    }
+
+    fn bv_render_mode_dialog(&self, mode: GameMode, cx: &mut Context<Self>) -> AnyElement {
+        let mut list = div().flex().flex_col().gap(px(4.0));
+        for m in MODES {
+            let active = mode == m;
+            list = list.child(
+                div()
+                    .id(SharedString::from(format!("bv-mode-{}", mode_label(m))))
+                    .w_full()
+                    .px(px(10.0))
+                    .py(px(10.0))
+                    .rounded(px(6.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(12.0))
+                    .cursor_pointer()
+                    .font_family(FONT_SANS)
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_size(px(13.0))
+                    .text_color(if active {
+                        c(PATYNA_ACCENT)
+                    } else {
+                        c(PATYNA_TEXT_PRIMARY)
+                    })
+                    .when(active, |el| el.bg(c(PATYNA_SURFACE)))
+                    .hover(|s| s.bg(c(PATYNA_HOVER)))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.champ_mode_menu_open = false;
+                        if this.mode != m {
+                            this.mode = m;
+                            let cur = this.nav.current();
+                            let role = if m == GameMode::RankedSolo {
+                                cur.role
+                            } else {
+                                None
+                            };
+                            this.load_champion_build(cur.champion_id, m, role, cx);
+                        }
+                        cx.notify();
+                    }))
+                    .child(
+                        svg()
+                            .path(mode_icon_path(m))
+                            .size(px(16.0))
+                            .text_color(if active {
+                                c(PATYNA_ACCENT)
+                            } else {
+                                c(PATYNA_TEXT_SECONDARY)
+                            }),
+                    )
+                    .child(div().flex_1().child(mode_label(m)))
+                    .when(active, |el| {
+                        el.child(
                             svg()
                                 .path("diff/icon-check.svg")
-                                .size(px(16.0))
-                                .text_color(c(accent))
-                                .into_any_element()
-                        } else {
-                            svg()
-                                .path("diff/icon-chevron-right.svg")
-                                .size(px(16.0))
-                                .text_color(c(0x71717a))
-                                .into_any_element()
-                        }),
-                );
-            }
-            root = root.child(
-                div()
-                    .id("bv-mode-backdrop")
-                    .absolute()
-                    .inset_0()
-                    .bg(c_alpha(0x09090b, 0.74))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .p(px(16.0))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.champ_mode_menu_open = false;
-                        cx.notify();
-                    }))
-                    .child(
-                        div()
-                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                            .w(px(425.0))
-                            .max_w_full()
-                            .p(px(20.0))
-                            .rounded(px(12.0))
-                            .border_1()
-                            .border_color(white_a(0.15))
-                            .bg(c(SURFACE_1))
-                            .flex()
-                            .flex_col()
-                            .child(
-                                div()
-                                    .mb(px(16.0))
-                                    .flex()
-                                    .items_center()
-                                    .justify_between()
-                                    .child(
-                                        div()
-                                            .font_family(FONT_DISPLAY)
-                                            .font_weight(gpui::FontWeight::BOLD)
-                                            .text_size(px(19.0))
-                                            .text_color(c(0xffffff))
-                                            .child("Game mode"),
-                                    )
-                                    .child(
-                                        div()
-                                            .id("bv-mode-close")
-                                            .p(px(6.0))
-                                            .rounded(px(6.0))
-                                            .cursor_pointer()
-                                            .hover(|s| s.bg(c(SURFACE_3)))
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.champ_mode_menu_open = false;
-                                                cx.notify();
-                                            }))
-                                            .child(
-                                                svg()
-                                                    .path("diff/icon-x.svg")
-                                                    .size(px(16.0))
-                                                    .text_color(c(TEXT_SECONDARY)),
-                                            ),
-                                    ),
-                            )
-                            .child(list),
-                    ),
+                                .size(px(15.0))
+                                .text_color(c(PATYNA_ACCENT)),
+                        )
+                    }),
             );
         }
 
-        // â”€â”€ Lane matchup duel dialog â”€â”€
-        if let Some(duel) = self.champ_duel_matchup.clone()
-            && let Some(b) = build.as_ref()
-        {
-            let opp = self.catalog.champions.get(&duel.opponent_id).cloned();
-            let opp_name = opp
-                .as_ref()
-                .map(|o| o.name.clone())
-                .unwrap_or_else(|| format!("#{}", duel.opponent_id.0));
-            let d = duel.delta;
-            let d_col = if d >= 0.0 {
-                c(ACCENT_EMERALD)
-            } else {
-                c(ACCENT_RED)
-            };
-            let opp_id = duel.opponent_id;
-            let role_for_open = b.role.or(active_role);
-            let opp_icon = opp.as_ref().map(|o| o.icon_url.clone());
-            let stat = |label: &'static str, value: String, color: gpui::Hsla| {
+        div()
+            .id("bv-mode-backdrop")
+            .absolute()
+            .inset_0()
+            .bg(c_alpha(0x04100D, 0.72))
+            .flex()
+            .items_center()
+            .justify_center()
+            .p(px(16.0))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.champ_mode_menu_open = false;
+                cx.notify();
+            }))
+            .child(
                 div()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .w(px(380.0))
+                    .max_w_full()
+                    .p(px(18.0))
+                    .rounded(px(10.0))
+                    .border_1()
+                    .border_color(patyna_popup_border())
+                    .bg(c(PATYNA_POPUP_BG))
+                    .shadow(vec![BoxShadow {
+                        color: black_a(0.65),
+                        offset: point(px(0.0), px(14.0)),
+                        blur_radius: px(36.0),
+                        spread_radius: px(0.0),
+                        inset: false,
+                    }])
                     .flex()
                     .flex_col()
-                    .items_center()
                     .child(
                         div()
-                            .font_family(FONT_SANS)
-                            .font_weight(gpui::FontWeight::MEDIUM)
-                            .text_size(px(11.0))
-                            .text_color(c(TEXT_SECONDARY))
-                            .child(label),
-                    )
-                    .child(
-                        div()
-                            .mt(px(2.0))
-                            .font_family(FONT_MONO)
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_size(px(16.0))
-                            .text_color(color)
-                            .child(value),
-                    )
-            };
-            root = root.child(
-                div()
-                    .id("bv-duel-backdrop")
-                    .absolute()
-                    .inset_0()
-                    .bg(c_alpha(0x09090b, 0.74))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .p(px(16.0))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.champ_duel_matchup = None;
-                        cx.notify();
-                    }))
-                    .child(
-                        div()
-                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                            .w(px(425.0))
-                            .max_w_full()
-                            .p(px(20.0))
-                            .rounded(px(12.0))
-                            .border_1()
-                            .border_color(white_a(0.15))
-                            .bg(c(SURFACE_1))
+                            .mb(px(14.0))
                             .flex()
-                            .flex_col()
+                            .items_center()
+                            .justify_between()
                             .child(
                                 div()
-                                    .mb(px(16.0))
-                                    .flex()
-                                    .items_center()
-                                    .justify_between()
-                                    .child(
-                                        div()
-                                            .font_family(FONT_DISPLAY)
-                                            .font_weight(gpui::FontWeight::BOLD)
-                                            .text_size(px(19.0))
-                                            .text_color(c(0xffffff))
-                                            .child("Lane matchup"),
-                                    )
-                                    .child(
-                                        div()
-                                            .id("bv-duel-close")
-                                            .p(px(6.0))
-                                            .rounded(px(6.0))
-                                            .cursor_pointer()
-                                            .hover(|s| s.bg(c(SURFACE_3)))
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.champ_duel_matchup = None;
-                                                cx.notify();
-                                            }))
-                                            .child(
-                                                svg()
-                                                    .path("diff/icon-x.svg")
-                                                    .size(px(16.0))
-                                                    .text_color(c(TEXT_SECONDARY)),
-                                            ),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .justify_between()
-                                    .gap(px(12.0))
                                     .font_family(FONT_DISPLAY)
                                     .font_weight(gpui::FontWeight::BOLD)
-                                    .text_size(px(20.0))
-                                    .child(game_icon(
-                                        &self.image_cache,
-                                        &self.rt,
-                                        icon_url.as_deref(),
-                                        &name,
-                                        44.0,
-                                        8.0,
-                                        white_a(0.15),
-                                        true,
-                                        true,
-                                    ))
-                                    .child(
-                                        div()
-                                            .text_color(c(TEXT_PRIMARY))
-                                            .child(format!("{name} vs {opp_name}")),
-                                    )
-                                    .child(game_icon(
-                                        &self.image_cache,
-                                        &self.rt,
-                                        opp_icon.as_deref(),
-                                        &opp_name,
-                                        44.0,
-                                        8.0,
-                                        white_a(0.15),
-                                        true,
-                                        true,
-                                    )),
+                                    .text_size(px(18.0))
+                                    .text_color(c(PATYNA_TEXT_PRIMARY))
+                                    .child("Game mode"),
                             )
                             .child(
                                 div()
-                                    .my(px(16.0))
-                                    .py(px(16.0))
-                                    .border_t_1()
-                                    .border_b_1()
-                                    .border_color(white_a(0.085))
-                                    .flex()
-                                    .items_center()
-                                    .justify_between()
-                                    .child(stat(
-                                        "Win rate",
-                                        fmt_pct(duel.win_rate),
-                                        c(TEXT_PRIMARY),
-                                    ))
-                                    .child(stat("vs average", format!("{:+.1} pp", d), d_col))
-                                    .child(stat("Matches", fmt_int(duel.matches), c(TEXT_PRIMARY))),
-                            )
-                            .child(
-                                div()
-                                    .id("bv-duel-open")
-                                    .h(px(36.0))
-                                    .w_full()
-                                    .rounded(px(8.0))
-                                    .bg(c(TEXT_PRIMARY))
+                                    .id("bv-mode-close")
+                                    .p(px(5.0))
+                                    .rounded(px(5.0))
                                     .cursor_pointer()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .gap(px(7.0))
-                                    .font_family(FONT_SANS)
-                                    .font_weight(gpui::FontWeight::BOLD)
-                                    .text_size(px(12.0))
-                                    .text_color(c(SURFACE_0))
-                                    .hover(|s| s.bg(c(0xffffff)))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.champ_duel_matchup = None;
-                                        this.open_champion(opp_id, role_for_open, None, cx);
+                                    .hover(|s| s.bg(c(PATYNA_HOVER)))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.champ_mode_menu_open = false;
+                                        cx.notify();
                                     }))
-                                    .child(format!("Open {opp_name} build"))
                                     .child(
                                         svg()
-                                            .path("diff/icon-arrow-right.svg")
-                                            .size(px(14.0))
-                                            .text_color(c(SURFACE_0)),
+                                            .path("diff/icon-x.svg")
+                                            .size(px(15.0))
+                                            .text_color(c(PATYNA_TEXT_SECONDARY)),
                                     ),
                             ),
-                    ),
-            );
-        }
-
-        root.into_any_element()
+                    )
+                    .child(list),
+            )
+            .into_any_element()
     }
 }
 
-const SELF_ACCENT: u32 = 0x60a5fa;
-
-fn vp_w_gap(gap: f32) -> bool {
-    gap > 16.0
+trait DivFontExt: Sized {
+    fn font_size_11_5(self) -> Self;
+    fn font_size_12(self) -> Self;
+    fn font_size_12_5(self) -> Self;
 }
 
-fn icon_url_is_missing(_catalog: &crate::data::CatalogIndex, _id: RuneId) -> bool {
-    false
+impl<T: Styled> DivFontExt for T {
+    fn font_size_11_5(self) -> Self {
+        self.text_size(px(11.5))
+    }
+
+    fn font_size_12(self) -> Self {
+        self.text_size(px(12.0))
+    }
+
+    fn font_size_12_5(self) -> Self {
+        self.text_size(px(12.5))
+    }
 }
 
-fn make_rune_listener(
+pub(super) fn make_rune_listener(
     rune_id: RuneId,
     slot_idx: usize,
     is_secondary: bool,
     cx: &mut Context<DiffDesktopShell>,
 ) -> impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static {
     cx.listener(move |this, _, _, cx| {
+        if this.champ_comparing_original {
+            return;
+        }
         let Some(b) = this.champ_build.as_ref() else {
             return;
         };
         let base = b.runes.selected_perk_ids.clone();
         let sub_id = b.runes.sub_style_id;
-        let mut next = this.champ_custom_perks.clone().unwrap_or(base);
-        while next.len() < 9 {
-            next.push(RuneId(0));
+        let current = this.champ_custom_perks.clone().unwrap_or(base);
+        let sub_list = this.catalog.runes_by_style.get(&sub_id).map(Vec::as_slice);
+        let next = apply_rune_selection(&current, sub_list, slot_idx, is_secondary, rune_id);
+        if next == current {
+            return;
         }
-        if !is_secondary {
-            if slot_idx < next.len() {
-                next[slot_idx] = rune_id;
-            }
-        } else {
-            let second = [next[4], next[5]];
-            if second.contains(&rune_id) {
-                return;
-            }
-            let tier_ids: Vec<RuneId> = this
-                .catalog
-                .runes_by_style
-                .get(&sub_id)
-                .map(|list| {
-                    let mut list = list.clone();
-                    list.sort_by_key(|r| r.id.0);
-                    split_rune_style_rows(&list)
-                        .1
-                        .get(slot_idx)
-                        .map(|tier| tier.iter().map(|r| r.id).collect())
-                        .unwrap_or_default()
-                })
-                .unwrap_or_default();
-            let same_row = second.iter().position(|id| tier_ids.contains(id));
-            let mut second = second;
-            if let Some(pos) = same_row {
-                second[pos] = rune_id;
-            } else {
-                second[0] = second[1];
-                second[1] = rune_id;
-            }
-            next[4] = second[0];
-            next[5] = second[1];
-        }
+        this.champ_push_undo();
         this.champ_custom_perks = Some(next);
         this.champ_synced_runes = false;
+        this.champ_imported_build = false;
         cx.notify();
     })
 }

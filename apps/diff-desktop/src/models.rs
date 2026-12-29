@@ -663,14 +663,15 @@ impl AugmentsModel {
                 }
             }
         }
-        let best_wr = cards
+        let best_score = cards
             .iter()
-            .map(|c| c.win_rate)
+            .map(|c| c.score)
             .fold(f32::NEG_INFINITY, f32::max);
         cards
             .into_iter()
             .map(|c| {
-                let is_best = (c.win_rate - best_wr).abs() < 0.05
+                let is_best = best_score >= 60.0
+                    && (c.score - best_score).abs() < 0.05
                     && c.verdict != Some(AugmentVerdict::Reroll);
                 (c, is_best)
             })
@@ -702,7 +703,11 @@ impl AugmentsModel {
             })
             .cloned()
             .collect();
-        out.sort_by(|a, b| b.delta_pp.total_cmp(&a.delta_pp));
+        out.sort_by(|a, b| {
+            b.score
+                .total_cmp(&a.score)
+                .then_with(|| b.win_rate.total_cmp(&a.win_rate))
+        });
         out
     }
 }

@@ -92,6 +92,8 @@ pub struct UserConfig {
     pub auto_import_runes: bool,
     pub auto_import_spells: bool,
     #[serde(default = "default_true")]
+    pub auto_import_build: bool,
+    #[serde(default = "default_true")]
     pub minimize_to_tray: bool,
     #[serde(default)]
     pub close_ui_in_game: bool,
@@ -112,6 +114,7 @@ impl Default for UserConfig {
             mock_mode: true,
             auto_import_runes: true,
             auto_import_spells: false,
+            auto_import_build: true,
             minimize_to_tray: true,
             close_ui_in_game: false,
             auto_update: true,

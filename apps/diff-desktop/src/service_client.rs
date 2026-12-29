@@ -22,8 +22,9 @@ use diff_ipc::{
 };
 use diff_types::{
     AppEvent, AugmentRecommendation, CacheStatus, ChampionBuild, ChampionId, DraftState,
-    FeedbackSubmission, FixtureSummary, GameMode, LcuStatus, MockScenario, Role, RunePageSetup,
-    StateSnapshot, StaticCatalog, SummonerSpellId, TierListEntry, TierListFilter, UserConfig,
+    FeedbackSubmission, FixtureSummary, GameMode, ItemId, LcuStatus, MockScenario, Role,
+    RunePageSetup, StateSnapshot, StaticCatalog, SummonerSpellId, TierListEntry, TierListFilter,
+    UserConfig,
 };
 use tokio::sync::{Mutex, Notify, RwLock, broadcast, mpsc, oneshot, watch};
 use tracing::{debug, info, warn};
@@ -890,6 +891,29 @@ impl DesktopBackend for RemoteServiceBackend {
             UiResponse::Message(m) => Ok(m),
             other => Err(format!(
                 "Unexpected response for ImportCustomSetup: {other:?}"
+            )),
+        }
+    }
+
+    async fn import_champion_build(
+        &self,
+        champion_id: ChampionId,
+        mode: GameMode,
+        role: Option<Role>,
+        core_items: Option<Vec<ItemId>>,
+    ) -> Result<String, String> {
+        match self
+            .call(UiRequest::ImportChampionBuild {
+                champion_id,
+                mode,
+                role,
+                core_items,
+            })
+            .await?
+        {
+            UiResponse::Message(m) => Ok(m),
+            other => Err(format!(
+                "Unexpected response for ImportChampionBuild: {other:?}"
             )),
         }
     }

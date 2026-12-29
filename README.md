@@ -157,7 +157,7 @@ Point the desktop app to your server in **Settings → Meta Server URL**.
 - **How does the overlay work?**
   It renders in a separate transparent window. Use Borderless mode so Windows can composite it above the game.
 - **Where do game assets &amp; ARAM Mayhem statistics come from?**
-  Static champion, item, rune, and spell data come from Riot **Data Dragon** and **CommunityDragon**; ARAM Mayhem statistics are powered by [`czgreat/aramhex-data`](https://github.com/czgreat/aramhex-data) (CC BY-NC 4.0) and cached locally per patch.
+  Static champion, item, rune, and spell data come from Riot **Data Dragon** and **CommunityDragon**; ARAM Mayhem statistics are powered by [`czgreat/aramhex-data`](https://github.com/czgreat/aramhex-data) (CC BY-NC 4.0) and official Mayhem build statistics from Tencent's public game statistics endpoint, cached locally per patch/champion.
 - **Can I test or develop without an active League match?**
   Yes — use the mock scenarios or run the [native tests](docs/testing.md).
 

@@ -21,6 +21,8 @@ pub struct ItemInfo {
     pub gold: u32,
     pub plaintext: String,
     pub icon_url: String,
+    #[serde(default)]
+    pub from: Vec<ItemId>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

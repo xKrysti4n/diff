@@ -10,8 +10,9 @@
 
 use diff_types::{
     AppEvent, AugmentRecommendation, CacheStatus, ChampionBuild, ChampionId, DraftState,
-    FeedbackSubmission, FixtureSummary, GameMode, LcuStatus, MockScenario, Role, RunePageSetup,
-    StateSnapshot, StaticCatalog, SummonerSpellId, TierListEntry, TierListFilter, UserConfig,
+    FeedbackSubmission, FixtureSummary, GameMode, ItemId, LcuStatus, MockScenario, Role,
+    RunePageSetup, StateSnapshot, StaticCatalog, SummonerSpellId, TierListEntry, TierListFilter,
+    UserConfig,
 };
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -121,6 +122,12 @@ pub enum UiRequest {
         champion_id: ChampionId,
         runes: RunePageSetup,
         spells: Option<[SummonerSpellId; 2]>,
+    },
+    ImportChampionBuild {
+        champion_id: ChampionId,
+        mode: GameMode,
+        role: Option<Role>,
+        core_items: Option<Vec<ItemId>>,
     },
     GetUserConfig,
     UpdateUserConfig(UserConfig),

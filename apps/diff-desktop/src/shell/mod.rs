@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use diff_graphics::{
     RuneterraRegion, SceneCache, SharedImageCache, build_region_valley_image,
-    champion_region_profile, current_local_hour_and_next_tick_ms,
+    current_local_hour_and_next_tick_ms,
 };
 use diff_types::{
     AppPhase, CacheStatus, ChampionBuild, ChampionId, DraftState, FixtureSummary, GameMode, ItemId,
@@ -35,6 +35,7 @@ use crate::models::{
     NavHistory, PaletteItem, PaletteMode, SettingsSection, build_palette_items, create_empty_draft,
 };
 use crate::tray::TrayHandle;
+use crate::views::builds::model::{BuildHistorySnapshot, BuildRankFilter};
 use crate::views::tierlist::landscape::{PatynaBackdropView, pinned_motion_secs_from_env};
 
 pub struct DiffDesktopShell {
@@ -85,18 +86,36 @@ pub struct DiffDesktopShell {
     pub(crate) champ_tab: ChampionTab,
     pub(crate) champ_selected_core_idx: usize,
     pub(crate) champ_custom_perks: Option<Vec<RuneId>>,
-    pub(crate) champ_set_size: usize,
     pub(crate) champ_hovered_item: Option<ItemId>,
-    pub(crate) champ_locked_item: Option<ItemId>,
     pub(crate) champ_matchup_sort: MatchupSort,
     pub(crate) champ_matchup_search: String,
     pub(crate) champ_matchup_input: Entity<InputState>,
     pub(crate) champ_scroll: ScrollHandle,
     pub(crate) champ_importing_runes: bool,
     pub(crate) champ_synced_runes: bool,
+    pub(crate) champ_importing_build: bool,
+    pub(crate) champ_imported_build: bool,
     pub(crate) champ_importing_spells: bool,
     pub(crate) champ_mode_menu_open: bool,
-    pub(crate) champ_duel_matchup: Option<diff_types::MatchupEntry>,
+    pub(crate) champ_min_rank: BuildRankFilter,
+    pub(crate) champ_rank_menu_open: bool,
+    pub(crate) champ_opponent_menu_open: bool,
+    pub(crate) champ_opponent_search: String,
+    pub(crate) champ_opponent_input: Entity<InputState>,
+    pub(crate) champ_selected_opponent: Option<ChampionId>,
+    pub(crate) champ_selected_spell_idx: usize,
+    pub(crate) champ_swap_spells_df: bool,
+    pub(crate) champ_custom_route: [Option<ItemId>; 6],
+    pub(crate) champ_saved_routes: HashMap<(Option<ChampionId>, usize), [Option<ItemId>; 6]>,
+    pub(crate) champ_sets_list_open: bool,
+    pub(crate) champ_preview_slot: Option<(usize, ItemId)>,
+    pub(crate) champ_skill_popup_hovered: bool,
+    pub(crate) champ_skill_popup_pinned: bool,
+    pub(crate) champ_skill_hovered_level: Option<usize>,
+    pub(crate) champ_comparing_original: bool,
+    pub(crate) champ_compare_space_held: bool,
+    pub(crate) champ_undo_stack: Vec<BuildHistorySnapshot>,
+    pub(crate) champ_redo_stack: Vec<BuildHistorySnapshot>,
 
     // Stage 2.2: Draft state
     pub(crate) draft: DraftState,
@@ -189,6 +208,8 @@ impl DiffDesktopShell {
             cx.new(|cx| InputState::new(window, cx).placeholder("Search champion"));
         let champ_matchup_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Filter opponent..."));
+        let champ_opponent_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Find opponent"));
         let draft_search_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Filter picks..."));
         let augments_search_input =
@@ -261,6 +282,22 @@ impl DiffDesktopShell {
                     this.champ_matchup_search = input.read(cx).value().to_string();
                     cx.notify();
                 }
+            },
+        ));
+
+        // Champion opponent quick-search popover input
+        subscriptions.push(cx.subscribe_in(
+            &champ_opponent_input,
+            window,
+            |this, input, event: &InputEvent, window, cx| match event {
+                InputEvent::Change => {
+                    this.champ_opponent_search = input.read(cx).value().to_string();
+                    cx.notify();
+                }
+                InputEvent::PressEnter { .. } => {
+                    this.confirm_first_opponent_match(window, cx);
+                }
+                _ => {}
             },
         ));
 
@@ -444,7 +481,7 @@ impl DiffDesktopShell {
             mode: GameMode::RankedSolo,
             scene,
             patyna_backdrop,
-            last_patyna_tab_active: initial_tab == AppTab::TierList,
+            last_patyna_tab_active: matches!(initial_tab, AppTab::TierList | AppTab::Champion),
             draft_hero_rift: None,
             region_valleys: HashMap::new(),
             region_valley_order: Vec::new(),
@@ -465,18 +502,36 @@ impl DiffDesktopShell {
             champ_tab: ChampionTab::Overview,
             champ_selected_core_idx: 0,
             champ_custom_perks: None,
-            champ_set_size: 3,
             champ_hovered_item: None,
-            champ_locked_item: None,
             champ_matchup_sort: MatchupSort::Strong,
             champ_matchup_search: String::new(),
             champ_matchup_input,
             champ_scroll: ScrollHandle::new(),
             champ_importing_runes: false,
             champ_synced_runes: false,
+            champ_importing_build: false,
+            champ_imported_build: false,
             champ_importing_spells: false,
             champ_mode_menu_open: false,
-            champ_duel_matchup: None,
+            champ_min_rank: BuildRankFilter::EmeraldPlus,
+            champ_rank_menu_open: false,
+            champ_opponent_menu_open: false,
+            champ_opponent_search: String::new(),
+            champ_opponent_input,
+            champ_selected_opponent: None,
+            champ_selected_spell_idx: 0,
+            champ_swap_spells_df: false,
+            champ_custom_route: [None; 6],
+            champ_saved_routes: HashMap::new(),
+            champ_sets_list_open: false,
+            champ_preview_slot: None,
+            champ_skill_popup_hovered: false,
+            champ_skill_popup_pinned: false,
+            champ_skill_hovered_level: None,
+            champ_comparing_original: false,
+            champ_compare_space_held: false,
+            champ_undo_stack: Vec::new(),
+            champ_redo_stack: Vec::new(),
             draft: create_empty_draft(GameMode::RankedSolo),
             draft_analyzed: None,
             draft_seeded: false,
@@ -547,13 +602,8 @@ impl DiffDesktopShell {
 
     pub fn active_accent_hex(&self) -> u32 {
         let cur = self.nav.current();
-        if cur.tab == AppTab::TierList {
+        if matches!(cur.tab, AppTab::TierList | AppTab::Champion) {
             return PATYNA_ACCENT;
-        }
-        if cur.tab == AppTab::Champion
-            && let Some(ch) = self.catalog.champions.get(&cur.champion_id)
-        {
-            return champion_region_profile(Some(&ch.key), &ch.tags).accent_hex;
         }
         ACCENT_GOLD
     }
@@ -629,6 +679,10 @@ impl DiffDesktopShell {
         self.palette_mode = None;
         self.tl_model.open_menu = None;
         self.champ_mode_menu_open = false;
+        self.champ_rank_menu_open = false;
+        self.champ_opponent_menu_open = false;
+        self.champ_skill_popup_pinned = false;
+        self.champ_skill_popup_hovered = false;
 
         let prev = self.nav.current();
         self.nav.navigate(tab, champ, role);
@@ -705,6 +759,10 @@ impl DiffDesktopShell {
         self.active_dialog = None;
         self.tl_model.open_menu = None;
         self.champ_mode_menu_open = false;
+        self.champ_rank_menu_open = false;
+        self.champ_opponent_menu_open = false;
+        self.champ_skill_popup_pinned = false;
+        self.champ_skill_popup_hovered = false;
         self.palette_mode = Some(mode);
         self.palette_query.clear();
         self.palette_active_idx = 0;
@@ -780,10 +838,10 @@ impl Render for DiffDesktopShell {
         self.last_width = vp_w;
 
         let cur = self.nav.current();
-        let on_tierlist = cur.tab == AppTab::TierList;
-        if on_tierlist != self.last_patyna_tab_active {
-            self.last_patyna_tab_active = on_tierlist;
-            if on_tierlist {
+        let on_patyna = matches!(cur.tab, AppTab::TierList | AppTab::Champion);
+        if on_patyna != self.last_patyna_tab_active {
+            self.last_patyna_tab_active = on_patyna;
+            if on_patyna {
                 self.refresh_scene(window, cx);
             }
             self.sync_patyna_motion(window, cx);
@@ -798,18 +856,19 @@ impl Render for DiffDesktopShell {
             .flex()
             .flex_col()
             .overflow_hidden()
-            .bg(if on_tierlist {
+            .bg(if on_patyna {
                 c(PATYNA_BASE)
             } else {
                 c(SURFACE_0)
             })
-            .text_color(if on_tierlist {
+            .text_color(if on_patyna {
                 c(PATYNA_TEXT_PRIMARY)
             } else {
                 c(TEXT_PRIMARY)
             })
             .font_family(FONT_SANS)
             .on_key_down(cx.listener(Self::handle_key_down))
+            .on_key_up(cx.listener(Self::handle_key_up))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| {
@@ -820,6 +879,19 @@ impl Render for DiffDesktopShell {
                     }
                     if this.champ_mode_menu_open {
                         this.champ_mode_menu_open = false;
+                        changed = true;
+                    }
+                    if this.champ_rank_menu_open {
+                        this.champ_rank_menu_open = false;
+                        changed = true;
+                    }
+                    if this.champ_opponent_menu_open {
+                        this.champ_opponent_menu_open = false;
+                        changed = true;
+                    }
+                    if this.champ_skill_popup_pinned {
+                        this.champ_skill_popup_pinned = false;
+                        this.champ_skill_popup_hovered = false;
                         changed = true;
                     }
                     if changed {

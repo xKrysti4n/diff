@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use diff_core::AppCore;
-use diff_types::{AppEvent, AppPhase, ChampionId, GameMode, LcuStatus};
+use diff_types::{AppEvent, AppPhase, ChampionId, GameMode, LcuStatus, UserConfig};
 use futures_util::{SinkExt, StreamExt};
 use tokio::sync::RwLock;
 use tokio_tungstenite::Connector;
@@ -260,6 +260,24 @@ async fn sync_phase_and_draft(
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AutoImportAction {
+    FullBuild,
+    RunesAndSpells,
+    None,
+}
+
+fn auto_import_action(mode: GameMode, cfg: &UserConfig) -> AutoImportAction {
+    if mode == GameMode::AramMayhem && cfg.auto_import_build {
+        return AutoImportAction::FullBuild;
+    }
+    if cfg.auto_import_runes || cfg.auto_import_spells {
+        AutoImportAction::RunesAndSpells
+    } else {
+        AutoImportAction::None
+    }
+}
+
 async fn publish_draft_and_auto_import(
     core: &Arc<AppCore>,
     session: LcuChampSelectSession,
@@ -275,7 +293,7 @@ async fn publish_draft_and_auto_import(
     });
     core.bus.publish(AppEvent::DraftUpdated(draft));
 
-    // Auto-import runes & spells once when local player locks in a champion
+    // Auto-import once when local player locks in / receives a champion
     if let Some(slot) = local_slot
         && let Some(champ_id) = slot.champion_id
         && slot.completed
@@ -283,19 +301,85 @@ async fn publish_draft_and_auto_import(
     {
         *last_auto_imported = Some((champ_id, mode));
         let cfg = core.get_config().await;
-        if cfg.auto_import_runes
-            && let Err(err) = core
-                .import_champion_runes(champ_id, mode, slot.assigned_role)
-                .await
-        {
-            warn!(error = %err, "Auto-import runes failed");
+        match auto_import_action(mode, &cfg) {
+            AutoImportAction::FullBuild => {
+                if let Err(err) = core
+                    .import_champion_build(champ_id, mode, slot.assigned_role, None)
+                    .await
+                {
+                    warn!(error = %err, "Auto-import ARAM Mayhem build failed; falling back to runes/spells");
+                    if let Err(err) = core
+                        .import_champion_runes(champ_id, mode, slot.assigned_role)
+                        .await
+                    {
+                        warn!(error = %err, "Auto-import runes failed");
+                    }
+                    if let Err(err) = core
+                        .import_champion_spells(champ_id, mode, slot.assigned_role)
+                        .await
+                    {
+                        warn!(error = %err, "Auto-import spells failed");
+                    }
+                }
+            }
+            AutoImportAction::RunesAndSpells => {
+                if cfg.auto_import_runes
+                    && let Err(err) = core
+                        .import_champion_runes(champ_id, mode, slot.assigned_role)
+                        .await
+                {
+                    warn!(error = %err, "Auto-import runes failed");
+                }
+                if cfg.auto_import_spells
+                    && let Err(err) = core
+                        .import_champion_spells(champ_id, mode, slot.assigned_role)
+                        .await
+                {
+                    warn!(error = %err, "Auto-import spells failed");
+                }
+            }
+            AutoImportAction::None => {}
         }
-        if cfg.auto_import_spells
-            && let Err(err) = core
-                .import_champion_spells(champ_id, mode, slot.assigned_role)
-                .await
-        {
-            warn!(error = %err, "Auto-import spells failed");
-        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn aram_mayhem_auto_imports_full_build_when_enabled() {
+        let cfg = UserConfig::default();
+        assert!(cfg.auto_import_build);
+        assert_eq!(
+            auto_import_action(GameMode::AramMayhem, &cfg),
+            AutoImportAction::FullBuild
+        );
+        assert_eq!(
+            auto_import_action(GameMode::RankedSolo, &cfg),
+            AutoImportAction::RunesAndSpells
+        );
+    }
+
+    #[test]
+    fn disabling_auto_build_falls_back_to_legacy_toggles() {
+        let cfg = UserConfig {
+            auto_import_build: false,
+            ..Default::default()
+        };
+        assert_eq!(
+            auto_import_action(GameMode::AramMayhem, &cfg),
+            AutoImportAction::RunesAndSpells
+        );
+        let cfg = UserConfig {
+            auto_import_build: false,
+            auto_import_runes: false,
+            auto_import_spells: false,
+            ..Default::default()
+        };
+        assert_eq!(
+            auto_import_action(GameMode::AramMayhem, &cfg),
+            AutoImportAction::None
+        );
     }
 }

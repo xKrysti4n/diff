@@ -95,6 +95,17 @@ impl ServiceState {
                 .await
                 .map(UiResponse::Message)
                 .map_err(|e| e.to_string()),
+            UiRequest::ImportChampionBuild {
+                champion_id,
+                mode,
+                role,
+                core_items,
+            } => self
+                .core
+                .import_champion_build(champion_id, mode, role, core_items)
+                .await
+                .map(UiResponse::Message)
+                .map_err(|e| e.to_string()),
             UiRequest::GetUserConfig => Ok(UiResponse::UserConfig(self.core.get_config().await)),
             UiRequest::UpdateUserConfig(cfg) => {
                 self.hybrid.set_mock_mode(cfg.mock_mode);

@@ -21,7 +21,7 @@ use crate::shell::DiffDesktopShell;
 impl DiffDesktopShell {
     pub fn render_top_chrome(&self, window: &Window, _cx: &mut Context<Self>) -> AnyElement {
         let cur = self.nav.current();
-        let is_patyna = cur.tab == AppTab::TierList;
+        let is_patyna = matches!(cur.tab, AppTab::TierList | AppTab::Champion);
         let accent = self.active_accent_hex();
         let is_maximized = window.is_maximized();
         let patch = self.catalog.patch.clone();
@@ -789,7 +789,7 @@ impl DiffDesktopShell {
         let settings_active = self.nav.current().tab == AppTab::Settings;
         let cur_tab = self.nav.current().tab;
         let cur_champ = self.nav.current().champion_id;
-        let is_patyna = cur_tab == AppTab::TierList;
+        let is_patyna = matches!(cur_tab, AppTab::TierList | AppTab::Champion);
         let bar_bg = if is_patyna {
             c(PATYNA_COAL)
         } else {
@@ -955,7 +955,7 @@ impl DiffDesktopShell {
                                         28.0,
                                         7.0,
                                         if picked {
-                                            c(ACCENT_GOLD)
+                                            c(active_accent)
                                         } else {
                                             white_a(0.135)
                                         },

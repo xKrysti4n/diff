@@ -21,8 +21,8 @@ use async_trait::async_trait;
 use diff_core::{CoreError, EventBus, LeagueClientPort};
 use diff_types::{
     AppEvent, AppPhase, AugmentId, ChampionId, DamageProfile, DraftRecommendation, DraftSlot,
-    DraftState, GameMode, ItemId, LiveGameState, MockScenario, Role, RunePageSetup, StateSnapshot,
-    SummonerSpellId,
+    DraftState, GameMode, ItemId, ItemSetSetup, LiveGameState, MockScenario, Role, RunePageSetup,
+    StateSnapshot, SummonerSpellId,
 };
 use tracing::info;
 
@@ -222,6 +222,20 @@ impl LeagueClientPort for MockLeagueAdapter {
         );
         Ok("Updated Summoner Spells (Mock Mode)".into())
     }
+
+    async fn import_item_set(
+        &self,
+        champion_id: ChampionId,
+        setup: &ItemSetSetup,
+    ) -> Result<String, CoreError> {
+        info!(
+            champion_id = champion_id.0,
+            title = %setup.title,
+            blocks = setup.blocks.len(),
+            "Mock LCU: imported item set"
+        );
+        Ok(format!("Imported \"{}\" item set (Mock Mode)", setup.title))
+    }
 }
 
 /// Routes LCU actions to the real League Client when connected, or to MockLeagueAdapter when Mock Mode is active.
@@ -288,5 +302,26 @@ impl LeagueClientPort for HybridLeagueClient {
         }
 
         self.mock.import_summoner_spells(champion_id, spells).await
+    }
+
+    async fn import_item_set(
+        &self,
+        champion_id: ChampionId,
+        setup: &ItemSetSetup,
+    ) -> Result<String, CoreError> {
+        if !self.mock_mode.load(Ordering::Relaxed) {
+            if let Some(client) = self.lcu.client().await {
+                return client
+                    .import_item_set(setup)
+                    .await
+                    .map_err(|e| CoreError::Provider(e.to_string()));
+            }
+            return Err(CoreError::Provider(
+                "League Client is not running (lockfile not found). Enable Mock Mode or start LoL."
+                    .into(),
+            ));
+        }
+
+        self.mock.import_item_set(champion_id, setup).await
     }
 }

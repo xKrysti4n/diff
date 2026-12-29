@@ -558,6 +558,14 @@ impl DiffDesktopShell {
                                             c(ACCENT_RED)
                                         })
                                         .child(format!("{:+.1}pp", delta)),
+                                )
+                                .child(
+                                    div()
+                                        .mt(px(2.0))
+                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                        .text_size(px(10.5))
+                                        .text_color(c(TEXT_SECONDARY))
+                                        .child(format!("{} pick", fmt_pct(rec.pick_rate))),
                                 ),
                         )
                 }))

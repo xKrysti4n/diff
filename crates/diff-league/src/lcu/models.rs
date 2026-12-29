@@ -133,10 +133,19 @@ pub fn map_queue_to_game_mode(queue_id: u32, game_mode: &str, queue_name: &str) 
     let lower_mode = game_mode.to_lowercase();
     let lower_name = queue_name.to_lowercase();
 
-    if lower_name.contains("mayhem") || queue_id == 2400 {
+    if lower_mode == "kiwi"
+        || lower_mode == "mayhem"
+        || lower_name.contains("mayhem")
+        || lower_name.contains("chaos")
+        || matches!(queue_id, 2400..=2450 | 3240 | 3270 | 3280)
+    {
         return GameMode::AramMayhem;
     }
-    if lower_mode == "cherry" || lower_name.contains("arena") || queue_id == 1700 {
+    if lower_mode == "cherry"
+        || lower_mode == "arena"
+        || lower_name.contains("arena")
+        || matches!(queue_id, 1700..=1750)
+    {
         return GameMode::Arena;
     }
     if lower_mode == "aram" || queue_id == 450 {
@@ -237,6 +246,27 @@ pub fn map_champ_select_to_draft(session: &LcuChampSelectSession, mode: GameMode
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn maps_lcu_queue_ids_to_game_mode_including_custom_aram_chaos() {
+        assert_eq!(
+            map_queue_to_game_mode(3270, "KIWI", "ARAM: Chaos"),
+            GameMode::AramMayhem
+        );
+        assert_eq!(
+            map_queue_to_game_mode(2400, "KIWI", "ARAM Mayhem"),
+            GameMode::AramMayhem
+        );
+        assert_eq!(map_queue_to_game_mode(450, "ARAM", "ARAM"), GameMode::Aram);
+        assert_eq!(
+            map_queue_to_game_mode(420, "CLASSIC", "Ranked Solo/Duo"),
+            GameMode::RankedSolo
+        );
+        assert_eq!(
+            map_queue_to_game_mode(1700, "CHERRY", "Arena"),
+            GameMode::Arena
+        );
+    }
 
     #[test]
     fn maps_lcu_champ_select_into_draft_state() {

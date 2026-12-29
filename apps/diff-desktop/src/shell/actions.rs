@@ -9,6 +9,10 @@ use gpui::{Context, point, px};
 use crate::data::{CatalogIndex, UpdateStatus};
 use crate::models::{AppTab, ChampionTab, DraftPickerTarget, create_sample_draft};
 use crate::shell::DiffDesktopShell;
+use crate::views::builds::model::{
+    BuildHistorySnapshot, BuildRankFilter, build_choices, build_diff_count, ordered_spell_pair,
+    spell_pair_options, suggested_variant_for_matchup,
+};
 
 impl DiffDesktopShell {
     fn is_update_blocked_by_game(&self) -> bool {
@@ -50,11 +54,27 @@ impl DiffDesktopShell {
         let seq = self.champ_req_seq;
         self.champ_loading = true;
         self.champ_synced_runes = false;
+        self.champ_imported_build = false;
         self.champ_selected_core_idx = 0;
         self.champ_custom_perks = None;
         self.champ_hovered_item = None;
-        self.champ_locked_item = None;
         self.champ_tab = ChampionTab::Overview;
+        self.champ_selected_opponent = None;
+        self.champ_selected_spell_idx = 0;
+        self.champ_custom_route = [None; 6];
+        self.champ_saved_routes.clear();
+        self.champ_sets_list_open = false;
+        self.champ_preview_slot = None;
+        self.champ_skill_popup_hovered = false;
+        self.champ_skill_popup_pinned = false;
+        self.champ_skill_hovered_level = None;
+        self.champ_comparing_original = false;
+        self.champ_compare_space_held = false;
+        self.champ_rank_menu_open = false;
+        self.champ_opponent_menu_open = false;
+        self.champ_undo_stack.clear();
+        self.champ_redo_stack.clear();
+        self.champ_min_rank = BuildRankFilter::from_rank_tier(self.tl_model.rank);
         self.champ_scroll.set_offset(point(px(0.0), px(0.0)));
         cx.notify();
 
@@ -93,8 +113,14 @@ impl DiffDesktopShell {
             runes.selected_perk_ids = custom.clone();
         }
         let cid = build.champion_id;
-        let spells = if self.config.auto_import_spells {
-            Some(build.summoner_spells)
+        let spell_options = spell_pair_options(&build);
+        let active_pair = spell_options
+            .get(self.champ_selected_spell_idx)
+            .map(|s| s.spells)
+            .unwrap_or(build.summoner_spells);
+        let ordered_pair = ordered_spell_pair(active_pair, self.champ_swap_spells_df);
+        let spells = if self.config.auto_import_spells || self.champ_selected_spell_idx > 0 {
+            Some(ordered_pair)
         } else {
             None
         };
@@ -113,6 +139,52 @@ impl DiffDesktopShell {
                 match res {
                     Ok(msg) => {
                         view.champ_synced_runes = true;
+                        view.show_toast(msg, cx);
+                    }
+                    Err(err) => view.show_toast(err, cx),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn import_active_champion_build(&mut self, cx: &mut Context<Self>) {
+        let Some(build) = self.champ_build.clone() else {
+            return;
+        };
+        let cid = build.champion_id;
+        let mode = build.mode;
+        let role = build.role;
+        let core_items = if self.champ_custom_route.iter().any(Option::is_some) {
+            let custom: Vec<_> = self.champ_custom_route.into_iter().flatten().collect();
+            if custom.is_empty() {
+                Self::selected_core_items(&build, self.champ_selected_core_idx)
+            } else {
+                Some(custom)
+            }
+        } else {
+            Self::selected_core_items(&build, self.champ_selected_core_idx)
+        };
+        self.champ_importing_build = true;
+        cx.notify();
+
+        let backend = Arc::clone(&self.backend);
+        let rt = self.rt.clone();
+        cx.spawn(async move |this, cx| {
+            let res = rt
+                .spawn(async move {
+                    backend
+                        .import_champion_build(cid, mode, role, core_items)
+                        .await
+                })
+                .await
+                .unwrap_or_else(|e| Err(format!("Worker error: {e}")));
+            let _ = this.update(cx, |view, cx| {
+                view.champ_importing_build = false;
+                match res {
+                    Ok(msg) => {
+                        view.champ_imported_build = true;
                         view.show_toast(msg, cx);
                     }
                     Err(err) => view.show_toast(err, cx),
@@ -929,5 +1001,204 @@ impl DiffDesktopShell {
             });
         })
         .detach();
+    }
+
+    // ── BUILDS WORKSPACE ACTIONS (V5 PATYNA) ──
+
+    pub(crate) fn champ_snapshot(&self) -> BuildHistorySnapshot {
+        BuildHistorySnapshot {
+            selected_core_idx: self.champ_selected_core_idx,
+            selected_opponent: self.champ_selected_opponent,
+            tab: self.champ_tab,
+            custom_route: self.champ_custom_route,
+            custom_perks: self.champ_custom_perks.clone(),
+            selected_spell_idx: self.champ_selected_spell_idx,
+            saved_routes: self.champ_saved_routes.clone(),
+        }
+    }
+
+    pub(crate) fn champ_restore(&mut self, snap: BuildHistorySnapshot) {
+        self.champ_selected_core_idx = snap.selected_core_idx;
+        self.champ_selected_opponent = snap.selected_opponent;
+        self.champ_tab = snap.tab;
+        self.champ_custom_route = snap.custom_route;
+        self.champ_custom_perks = snap.custom_perks;
+        self.champ_selected_spell_idx = snap.selected_spell_idx;
+        self.champ_saved_routes = snap.saved_routes;
+        self.champ_sets_list_open = false;
+        self.champ_preview_slot = None;
+        self.champ_comparing_original = false;
+        self.champ_compare_space_held = false;
+        self.champ_opponent_menu_open = false;
+        self.champ_rank_menu_open = false;
+        self.champ_skill_popup_pinned = false;
+        self.champ_skill_popup_hovered = false;
+        self.champ_synced_runes = false;
+        self.champ_imported_build = false;
+    }
+
+    pub(crate) fn champ_push_undo(&mut self) {
+        let snap = self.champ_snapshot();
+        if self.champ_undo_stack.last() != Some(&snap) {
+            self.champ_undo_stack.push(snap);
+            if self.champ_undo_stack.len() > 40 {
+                self.champ_undo_stack.remove(0);
+            }
+            self.champ_redo_stack.clear();
+        }
+    }
+
+    pub(crate) fn champ_undo(&mut self, cx: &mut Context<Self>) {
+        let Some(prev) = self.champ_undo_stack.pop() else {
+            return;
+        };
+        let cur = self.champ_snapshot();
+        self.champ_redo_stack.push(cur);
+        self.champ_restore(prev);
+        self.show_toast("Change undone", cx);
+    }
+
+    pub(crate) fn champ_redo(&mut self, cx: &mut Context<Self>) {
+        let Some(next) = self.champ_redo_stack.pop() else {
+            return;
+        };
+        let cur = self.champ_snapshot();
+        self.champ_undo_stack.push(cur);
+        self.champ_restore(next);
+        self.show_toast("Change restored", cx);
+    }
+
+    pub(crate) fn champ_diff_count(&self) -> usize {
+        let Some(build) = self.champ_build.as_ref() else {
+            return 0;
+        };
+        build_diff_count(
+            &build.runes.selected_perk_ids,
+            self.champ_custom_perks.as_deref(),
+            self.champ_selected_spell_idx,
+            &self.champ_custom_route,
+        )
+    }
+
+    pub(crate) fn champ_remember_route(&mut self) {
+        self.champ_saved_routes.insert(
+            (self.champ_selected_opponent, self.champ_selected_core_idx),
+            self.champ_custom_route,
+        );
+    }
+
+    pub(crate) fn champ_recall_route(&mut self) {
+        self.champ_custom_route = self
+            .champ_saved_routes
+            .get(&(self.champ_selected_opponent, self.champ_selected_core_idx))
+            .copied()
+            .unwrap_or([None; 6]);
+        self.champ_sets_list_open = false;
+        self.champ_preview_slot = None;
+    }
+
+    pub(crate) fn select_build_variant(&mut self, idx: usize, cx: &mut Context<Self>) {
+        let Some(build) = self.champ_build.as_ref() else {
+            return;
+        };
+        let choices = build_choices(build);
+        if idx >= choices.len() {
+            return;
+        }
+        if self.champ_selected_core_idx == idx && self.champ_tab == ChampionTab::Overview {
+            return;
+        }
+        self.champ_push_undo();
+        self.champ_remember_route();
+        self.champ_selected_core_idx = idx;
+        self.champ_recall_route();
+        self.champ_tab = ChampionTab::Overview;
+        self.champ_synced_runes = false;
+        self.champ_imported_build = false;
+        cx.notify();
+    }
+
+    pub(crate) fn select_build_opponent(
+        &mut self,
+        opponent_id: Option<ChampionId>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(build) = self.champ_build.clone() else {
+            return;
+        };
+        let choices = build_choices(&build);
+        self.champ_push_undo();
+        self.champ_remember_route();
+        self.champ_selected_opponent = opponent_id;
+        self.champ_selected_core_idx = opponent_id
+            .and_then(|oid| build.matchups.iter().find(|m| m.opponent_id == oid))
+            .map(|m| suggested_variant_for_matchup(m, &choices))
+            .unwrap_or(0);
+        self.champ_recall_route();
+        self.champ_tab = ChampionTab::Overview;
+        self.champ_opponent_menu_open = false;
+        self.champ_synced_runes = false;
+        self.champ_imported_build = false;
+        cx.notify();
+    }
+
+    pub(crate) fn open_opponent_menu(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) {
+        self.champ_rank_menu_open = false;
+        self.champ_mode_menu_open = false;
+        self.champ_skill_popup_pinned = false;
+        self.champ_skill_popup_hovered = false;
+        self.champ_opponent_menu_open = true;
+        self.champ_opponent_search.clear();
+        self.champ_opponent_input.update(cx, |state, cx| {
+            state.set_value("", window, cx);
+            state.focus(window, cx);
+        });
+        cx.notify();
+    }
+
+    pub(crate) fn confirm_first_opponent_match(
+        &mut self,
+        window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(build) = self.champ_build.as_ref() else {
+            return;
+        };
+        let q = crate::data::normalize_query(self.champ_opponent_search.trim());
+        if q.is_empty() {
+            self.select_build_opponent(None, cx);
+            window.focus(&self.root_focus, cx);
+            return;
+        }
+        if let Some(m) = build.matchups.iter().find(|m| {
+            crate::data::normalize_query(&self.catalog.champion_name(m.opponent_id)).contains(&q)
+        }) {
+            let oid = m.opponent_id;
+            self.select_build_opponent(Some(oid), cx);
+            window.focus(&self.root_focus, cx);
+        }
+    }
+
+    pub(crate) fn select_build_rank(&mut self, rank: BuildRankFilter, cx: &mut Context<Self>) {
+        self.champ_min_rank = rank;
+        self.champ_rank_menu_open = false;
+        if let Some(rtier) = rank.to_rank_tier()
+            && self.tl_model.select_rank(rtier)
+        {
+            self.fetch_tier_list(cx);
+        }
+        let games = self
+            .champ_build
+            .as_ref()
+            .map(|b| b.analytics.total_games)
+            .unwrap_or(0);
+        if games > 0 {
+            self.show_toast(
+                format!("{} · {} games", rank.label(), crate::data::fmt_int(games)),
+                cx,
+            );
+        } else {
+            self.show_toast(rank.label().to_string(), cx);
+        }
     }
 }

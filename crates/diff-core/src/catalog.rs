@@ -13,7 +13,7 @@ use tracing::{info, warn};
 
 use crate::{CoreError, StaticAssetStore, app_data_dir};
 
-const CATALOG_VERSION: u32 = 3;
+const CATALOG_VERSION: u32 = 4;
 const FALLBACK_PATCH: &str = "15.24.1";
 const DDRAGON_BASE: &str = "https://ddragon.leagueoflegends.com";
 const CDRAGON_BASE: &str =
@@ -106,12 +106,19 @@ impl DDragonAssetStore {
             .into_iter()
             .filter_map(|(id_str, item)| {
                 let id = id_str.parse::<u32>().ok()?;
+                let from = item
+                    .from
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter_map(|s| s.parse::<u32>().ok().map(ItemId))
+                    .collect();
                 Some(ItemInfo {
                     id: ItemId(id),
                     name: item.name,
                     gold: item.gold.total,
                     plaintext: item.plaintext.unwrap_or_default(),
                     icon_url: format!("{DDRAGON_BASE}/cdn/{patch}/img/item/{id}.png"),
+                    from,
                 })
             })
             .collect();
@@ -208,12 +215,16 @@ impl DDragonAssetStore {
                 let desc = strip_html(&it.description);
                 let short_desc: String = desc.chars().take(160).collect();
                 let icon = cdragon_asset_url(&it.icon_path);
+                let from: Vec<ItemId> = it.from.into_iter().map(ItemId).collect();
                 if let Some(&idx) = by_id.get(&id) {
                     if it.price_total > 0 {
                         items[idx].gold = it.price_total;
                     }
                     if items[idx].plaintext.trim().is_empty() && !short_desc.is_empty() {
                         items[idx].plaintext = short_desc;
+                    }
+                    if items[idx].from.is_empty() && !from.is_empty() {
+                        items[idx].from = from;
                     }
                 } else if it.in_store || it.display_in_item_sets {
                     by_id.insert(id, items.len());
@@ -223,6 +234,7 @@ impl DDragonAssetStore {
                         gold: it.price_total,
                         plaintext: short_desc,
                         icon_url: icon,
+                        from,
                     });
                 }
             }
@@ -617,6 +629,8 @@ struct DDragonItem {
     name: String,
     plaintext: Option<String>,
     gold: DDragonGold,
+    #[serde(default)]
+    from: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -724,6 +738,8 @@ struct CDragonItem {
     display_in_item_sets: bool,
     #[serde(default)]
     icon_path: String,
+    #[serde(default)]
+    from: Vec<u32>,
 }
 
 #[derive(Deserialize)]
@@ -1136,6 +1152,7 @@ pub fn fallback_catalog() -> StaticCatalog {
         gold,
         plaintext: plaintext.into(),
         icon_url: format!("{DDRAGON_BASE}/cdn/{p}/img/item/{id}.png"),
+        from: Vec::new(),
     };
 
     let items = vec![

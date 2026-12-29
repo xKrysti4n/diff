@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.5.0
+
+### Added
+
+- Patyna Champion Builds view in `diff-desktop` aligned with the Tier List visual system and animated landscape: width-limited three-column Overview with larger keystones and compact path icons (build variants, summoner spell alternatives with pick rates and D/F keybind swap, borderless rune trees with full 3×3 stat shards and replacement tooltips, hover/pin 1–18 skill order popup with level column tracking, item groups with total gold and recipe/combine tooltips), 6-column interactive Items shop with cross-filtered matching sets and slot hover previews, searchable `vs` lane opponent selector with Matchup Context Banner, minimum rank selector (`All ranks` through `Challenger`), 40-step Undo/Redo (`Ctrl+Z`/`Ctrl+Y`), and `Compare original` (`Space`, ignoring D/F preference).
+- `ItemInfo.from` component recipe IDs populated from Data Dragon / Community Dragon (backwards-compatible default) for item recipe and combine cost tooltips.
+- ARAM Mayhem statistics loaded from `czgreat/aramhex-data` (`heroes.json`, `hero_augments.json`, `hero_spells.json`, `hero_items.json`, `hero_item_holdings.json`, `core_builds.json`, `item_metadata.json`) and cached per patch for champion win/pick/game statistics, augment ratings and summoner spell pairs. Official ARAM Mayhem starting items, ordered three-item core routes, boots, finished items and 18-level skill order are loaded lazily per champion from the public Tencent Mayhem statistics endpoint (`fuwen_hero_rank`) and cached locally.
+- One-click **Import build** for ARAM Mayhem that writes the champion build into the League Client as a custom item set (`/lol-item-sets/v1/item-sets/{summonerId}/sets`) together with the rune page and best-effort summoner spells. New `ImportChampionBuild` UI IPC request, plus automatic full-build import on ARAM Mayhem lock-in controlled by the `Auto-import ARAM Mayhem builds on lock-in` setting (enabled by default, with fallback to runes/spells if item-set import fails).
+
+### Changed
+
+- Rebuilt ARAM Mayhem augment ranking around pick-share percentiles within each rarity (90%) with Bayesian-smoothed win-rate delta (10%, prior 300 games) as tiebreaker; popular negative-win-rate traps and low-sample augments are gated out of S/S+ tiers. Champion augment tabs group recommendations by rarity, the Augments list and best-pick highlight use the same meta score, and the global augment pick-rate scale is fixed.
+- ARAM Mayhem champion builds now use data-driven official starting items, ordered three-item core routes, boots, situational items and skill order instead of synthesized fallback or archetype heuristics; `czgreat/aramhex-data` supplies champion win/pick statistics, summoner spells and augment ratings. If the official build endpoint is unavailable, the app falls back to item-holding statistics with no invented starter, and own timeline-derived `diff • Riot Meta` snapshots take precedence over external build data.
+
+### Fixed
+
+- Grouped Builds role and mode controls with rank and opponent filters, moved Tier List navigation to the tab bar and softened the western sky transition.
+- Extended the Patyna forest across wide Builds margins to remove rectangular landscape seams.
+- Detect ARAM Mayhem / custom `ARAM: Chaos` (`KIWI`, queue 3270 and related queues) in the LCU draft watcher so auto-import runs the ARAM Mayhem build path instead of treating the lobby as Normal/Ranked.
+- Choose the `diff-server` ARAM Mayhem core build from chronological timeline `core_sets` instead of unordered individual-item frequency, and keep situational items distinct from the selected core.
+
 ## 0.4.0
 
 ### Added

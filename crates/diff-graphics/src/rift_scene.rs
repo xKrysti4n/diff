@@ -2324,7 +2324,7 @@ impl PatynaPreparedScene {
             let row = y * w;
             let yf = y as f64;
             for x in 0..w {
-                if y > 83 && x > 59 && x < 742 {
+                if y > 83 && x > 180 && x < w - 180 {
                     continue;
                 }
                 let xf = x as f64;
@@ -2342,7 +2342,11 @@ impl PatynaPreparedScene {
                     * ((xf - 92.0) / 40.0).clamp(0.0, 1.0)
                     * 1.4;
                 let mut rgb = if x < 180 {
-                    leftcol[((p + t).floor() as i32).clamp(0, 3) as usize]
+                    // Do not quantize the sky with the same Bayer threshold as the foreground mask.
+                    let grain = bayer_noise(y as i32, x as i32 + 1) - 0.5;
+                    let tone = (p + grain * 0.42).clamp(0.0, 3.0);
+                    let low = (tone as usize).min(2);
+                    mix_rgb(leftcol[low], leftcol[low + 1], tone - low as f64)
                 } else {
                     pal.sky[((p + t).floor() as i32).clamp(0, 8) as usize]
                 };
@@ -2570,16 +2574,19 @@ impl PatynaPreparedScene {
                 }
             }
 
-            // 6. Side forest cliffs and 3 pine layers for `x <= 57 || x >= 743`
+            // The Builds panel can expose more than the Tier List's narrow gutters.
+            // Extend both slopes without advancing the seed for the original trees and bridges.
+            let mut inner_rng = Lcg::new(seed ^ 0x57AC_E812);
             for x in 0..w {
-                if x > 57 && x < 743 {
+                if x > 180 && x < w - 180 {
                     continue;
                 }
-                let q = if x < 58 { x as f64 } else { (w - x) as f64 };
+                let q = x.min(w - x) as f64;
+                let rng = if q > 57.0 { &mut inner_rng } else { &mut rng };
                 let mut top = 110.0
                     + q * 0.45
                     + (q * 0.29).sin() * 7.0
-                    + if x > 710 { 17.0 } else { 0.0 }
+                    + if x > w / 2 { 17.0 } else { 0.0 }
                     + (rng.next_f64() * 6.0).floor();
                 if q < 6.0 {
                     top -= 20.0;
@@ -2597,7 +2604,7 @@ impl PatynaPreparedScene {
                 }
                 if rng.next_f64() > 0.48 {
                     let ph = 9.0 + rng.next_f64() * 24.0;
-                    rock_canvas.draw_pine(&mut rng, x as f64, top + 4.0, ph, PATYNA_UI_BASE);
+                    rock_canvas.draw_pine(rng, x as f64, top + 4.0, ph, PATYNA_UI_BASE);
                 }
                 if rng.next_f64() > 0.64 {
                     let bar_h = rng.next_f64() * 54.0;
@@ -2606,12 +2613,12 @@ impl PatynaPreparedScene {
                 if rng.next_f64() > 0.63 {
                     let py = 213.0 + (q * 0.08).sin() * 33.0 + q * 0.6;
                     let ph = 34.0 + rng.next_f64() * 46.0;
-                    rock_canvas.draw_pine(&mut rng, x as f64, py, ph, pal.mt[3]);
+                    rock_canvas.draw_pine(rng, x as f64, py, ph, pal.mt[3]);
                 }
                 if rng.next_f64() > 0.64 {
                     let py = 293.0 + q * 0.87;
                     let ph = 60.0 + rng.next_f64() * 63.0;
-                    rock_canvas.draw_pine(&mut rng, x as f64, py, ph, deep);
+                    rock_canvas.draw_pine(rng, x as f64, py, ph, deep);
                 }
             }
 
@@ -2665,23 +2672,37 @@ impl PatynaPreparedScene {
             }
         }
 
-        // 9. Exact left & bottom Bayer 4x4 fade into `#0B1917`
+        // Blend the header mask into the valley mask below the animated strip.
+        // Fade to the UI base before the edge of the painted terrain, even when uncovered.
         let base_px = rgb_to_bgra(PATYNA_UI_BASE, 255);
         for y in 0..h {
             let row = y * w;
             let yf = y as f64;
+            let valley = smoothstep((yf - PATYNA_ANIM_H as f64) / 72.0);
+            let west = smoothstep((yf - 42.0) / 112.0);
             for x in 0..w {
-                if x > 58 && x < 742 && y > 82 {
+                let edge = x.min(w - x);
+                if edge >= 180 && y >= PATYNA_SKY_H {
+                    rock_layer[row + x] = base_px;
                     continue;
                 }
                 let xf = x as f64;
                 let n = bayer_noise(x as i32, y as i32);
                 let d = if x < 172 {
-                    ((xf - 20.0) / 44.0).clamp(0.0, 1.0)
+                    smoothstep((xf - 16.0 - 8.0 * (yf * 0.054).sin()) / 106.0)
                 } else {
                     ((435.0 - xf) / 134.0).clamp(0.0, 1.0) + 0.048 * (yf * 0.08 + xf * 0.01).sin()
                 };
-                if (x < 435 && n < d - 0.008) || (y >= 105 && n < (yf - 143.0) / 235.0) {
+                let header = if x < 435 { d - 0.008 } else { 0.0 };
+                let side = smoothstep((edge as f64 - 42.0) / 128.0);
+                // Stagger the western reveal so a whole Bayer row never appears at once.
+                let blend = if x < 180 {
+                    west * (1.0 - side) + valley * side
+                } else {
+                    valley
+                };
+                let fade = header + blend * (side - header);
+                if n < fade.max((yf - 143.0) / 235.0) {
                     rock_layer[row + x] = base_px;
                 }
             }
@@ -3358,7 +3379,11 @@ impl PatynaPreparedScene {
                 let rgb = if east {
                     pal.sky[((p + t).floor() as i32).clamp(0, 8) as usize]
                 } else {
-                    leftcol[((p + t).floor() as i32).clamp(0, 3) as usize]
+                    // Do not quantize the sky with the same Bayer threshold as the foreground mask.
+                    let grain = bayer_noise(y as i32, x as i32 + 1) - 0.5;
+                    let tone = (p + grain * 0.42).clamp(0.0, 3.0);
+                    let low = (tone as usize).min(2);
+                    mix_rgb(leftcol[low], leftcol[low + 1], tone - low as f64)
                 };
                 frame[row + x] = rgb_to_bgra(rgb, 255);
             }
@@ -3764,5 +3789,48 @@ impl SceneCache {
         }
 
         (changed, stale)
+    }
+}
+
+#[cfg(test)]
+mod backdrop_tests {
+    use super::*;
+
+    #[test]
+    fn western_sky_tapers_past_the_tower_before_the_title() {
+        let scene = PatynaPreparedScene::new(18.85, PATYNA_DEFAULT_SEED);
+        let base = rgb_to_bgra(PATYNA_UI_BASE, 255);
+        let visible = |start: usize| {
+            (12..28)
+                .map(|y| {
+                    (start..start + 16)
+                        .filter(|x| scene.rock_layer[y * PATYNA_FULL_W + x] != base)
+                        .count()
+                })
+                .sum::<usize>()
+        };
+        assert!(visible(32) > visible(72));
+        assert!(visible(72) > 0);
+        assert_eq!(visible(144), 0);
+    }
+
+    #[test]
+    fn exposed_valleys_continue_below_the_old_panel_edges() {
+        for hour in [12.5, 18.85, 23.0] {
+            let scene = PatynaPreparedScene::new(hour, PATYNA_DEFAULT_SEED);
+            let base = rgb_to_bgra(PATYNA_UI_BASE, 255);
+            for x in [80, 104, 696, 720] {
+                let pixels = (222..300)
+                    .map(|y| scene.rock_layer[y * PATYNA_FULL_W + x])
+                    .filter(|pixel| pixel[3] != 0 && *pixel != base)
+                    .count();
+                assert!(pixels > 4, "missing forest at x={x}, hour={hour}");
+            }
+            for y in [160, 219, 220, 280] {
+                for x in [174, 626] {
+                    assert_eq!(scene.rock_layer[y * PATYNA_FULL_W + x], base);
+                }
+            }
+        }
     }
 }

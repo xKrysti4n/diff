@@ -4,6 +4,7 @@ impl DiffDesktopShell {
     pub(super) fn render_settings_general(&self, cx: &mut Context<Self>) -> AnyElement {
         let auto_runes = self.config.auto_import_runes;
         let auto_spells = self.config.auto_import_spells;
+        let auto_build = self.config.auto_import_build;
         let close_ui_in_game = self.config.close_ui_in_game;
         let minimize_to_tray = self.config.minimize_to_tray;
         let auto_update = self.config.auto_update;
@@ -108,6 +109,46 @@ impl DiffDesktopShell {
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         let mut next = this.config.clone();
                                         next.auto_import_runes = !next.auto_import_runes;
+                                        this.update_user_config(next, cx);
+                                    })),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .py(px(14.0))
+                            .border_t_1()
+                            .border_color(white_a(0.055))
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(16.0))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .child(
+                                        div()
+                                            .text_size(px(13.0))
+                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                            .text_color(c(TEXT_PRIMARY))
+                                            .child("Auto-import ARAM Mayhem builds on lock-in"),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(12.0))
+                                            .line_height(px(17.0))
+                                            .text_color(c(TEXT_LOW))
+                                            .child(
+                                                "Import aramhex items, runes and summoner spells automatically when your ARAM Mayhem champion is locked in.",
+                                            ),
+                                    ),
+                            )
+                            .child(
+                                toggle_switch(auto_build)
+                                    .id("toggle-auto-build")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        let mut next = this.config.clone();
+                                        next.auto_import_build = !next.auto_import_build;
                                         this.update_user_config(next, cx);
                                     })),
                             ),

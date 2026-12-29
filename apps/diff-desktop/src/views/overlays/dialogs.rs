@@ -301,8 +301,12 @@ impl DiffDesktopShell {
                 "Alt + â† / â†’",
                 "Navigate workspace history back / forward",
             ),
-            ("/", "Focus Tier List champion search"),
-            ("Esc", "Close dialog, palette, menu, or clear search"),
+            ("/", "Focus Tier List search or Builds opponent finder"),
+            ("1 / 2 / 3", "Switch build variant on Builds view"),
+            ("D", "Swap Flash and second summoner spell (D / F)"),
+            ("Space", "Hold to compare customized build with original"),
+            ("Ctrl + Z / Y", "Undo or redo build customizations"),
+            ("Esc", "Close popup, menu, compare view, or clear search"),
             ("?", "Show this keyboard shortcuts sheet"),
         ];
 

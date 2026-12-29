@@ -139,6 +139,13 @@ pub trait DesktopBackend: TierListDataService {
         runes: RunePageSetup,
         spells: Option<[SummonerSpellId; 2]>,
     ) -> Result<String, String>;
+    async fn import_champion_build(
+        &self,
+        champion_id: ChampionId,
+        mode: GameMode,
+        role: Option<Role>,
+        core_items: Option<Vec<ItemId>>,
+    ) -> Result<String, String>;
     async fn get_user_config(&self) -> Result<UserConfig, String>;
     async fn update_user_config(&self, config: UserConfig) -> Result<UserConfig, String>;
     async fn get_state_snapshot(&self) -> Result<StateSnapshot, String>;
@@ -183,6 +190,7 @@ struct DesktopCoreRuntime {
 /// automated tests, and never starts background LCU, Live Client, or overlay IPC watchers.
 pub struct LocalCoreDataService {
     rt: tokio::sync::OnceCell<Arc<DesktopCoreRuntime>>,
+    mayhem_official_online: bool,
 }
 
 impl LocalCoreDataService {
@@ -191,6 +199,7 @@ impl LocalCoreDataService {
     pub fn for_diagnostics() -> Self {
         Self {
             rt: tokio::sync::OnceCell::new(),
+            mayhem_official_online: true,
         }
     }
 
@@ -199,9 +208,13 @@ impl LocalCoreDataService {
         Self::for_diagnostics()
     }
 
-    /// Lightweight constructor for automated tests (disables background LCU/IPC loops).
+    /// Lightweight constructor for automated tests (disables background LCU/IPC loops
+    /// and external ARAM Mayhem build fetches; cached data is still usable).
     pub fn for_testing() -> Self {
-        Self::for_diagnostics()
+        Self {
+            rt: tokio::sync::OnceCell::new(),
+            mayhem_official_online: false,
+        }
     }
 
     pub fn from_core(core: Arc<AppCore>) -> Self {
@@ -222,10 +235,14 @@ impl LocalCoreDataService {
         });
         let cell = tokio::sync::OnceCell::new();
         let _ = cell.set(runtime);
-        Self { rt: cell }
+        Self {
+            rt: cell,
+            mayhem_official_online: true,
+        }
     }
 
     async fn runtime(&self) -> Result<&Arc<DesktopCoreRuntime>, String> {
+        let mayhem_official_online = self.mayhem_official_online;
         self.rt
             .get_or_try_init(|| async move {
                 let runtime = tokio::task::spawn_blocking(move || {
@@ -246,6 +263,7 @@ impl LocalCoreDataService {
                     // and never starts independent background watchers.
                     let hybrid = Arc::new(HybridLeagueClient::new(lcu.clone(), mock.clone(), true));
                     let core = Arc::new(AppCore::new(meta_provider, asset_store, hybrid.clone()));
+                    core.set_mayhem_official_online(mayhem_official_online);
                     let (overlay_tx, _) = broadcast::channel::<OverlayCommand>(64);
                     Arc::new(DesktopCoreRuntime {
                         core,
@@ -382,6 +400,21 @@ impl DesktopBackend for LocalCoreDataService {
             .await?
             .core
             .import_custom_setup(champion_id, runes, spells)
+            .await
+            .map_err(|e| e.to_string())
+    }
+
+    async fn import_champion_build(
+        &self,
+        champion_id: ChampionId,
+        mode: GameMode,
+        role: Option<Role>,
+        core_items: Option<Vec<ItemId>>,
+    ) -> Result<String, String> {
+        self.runtime()
+            .await?
+            .core
+            .import_champion_build(champion_id, mode, role, core_items)
             .await
             .map_err(|e| e.to_string())
     }

@@ -2,17 +2,18 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use diff_types::{
-    AppEvent, AugmentId, AugmentRecommendation, CacheStatus, ChampionBuild, ChampionId,
-    ChampionSummary, DraftState, GameMode, ItemBuildPath, ItemId, MatchupEntry,
-    OverlayAugmentEntry, OverlayItemEntry, OverlayPayload, Role, RunePageSetup, StateSnapshot,
-    StaticCatalog, SummonerSpellId, Tier, TierListEntry, TierListFilter, UserConfig,
+    AppEvent, AugmentId, AugmentRarity, AugmentRecommendation, CacheStatus, ChampionBuild,
+    ChampionId, ChampionSummary, DraftState, GameMode, ItemBuildPath, ItemId, ItemSetBlockSetup,
+    ItemSetSetup, MatchupEntry, OverlayAugmentEntry, OverlayItemEntry, OverlayPayload, Role,
+    RunePageSetup, StateSnapshot, StaticCatalog, SummonerSpellId, Tier, TierListEntry,
+    TierListFilter, UserConfig,
 };
 use tokio::sync::RwLock;
 
 use crate::{
-    AramHexStore, AramMayhemDataset, AugmentSynergyEngine, ConfigStore, CoreError, DraftEngine,
-    EventBus, LeagueClientPort, MetaDataProvider, StaticAssetStore, fallback_catalog,
-    infer_primary_role,
+    AramHexStore, AramMayhemBuilds, AramMayhemDataset, AugmentSynergyEngine, ConfigStore,
+    CoreError, DraftEngine, EventBus, LeagueClientPort, MayhemOfficialStore, MetaDataProvider,
+    StaticAssetStore, fallback_catalog, infer_primary_role,
 };
 
 pub struct AppCore {
@@ -22,7 +23,9 @@ pub struct AppCore {
     catalog: RwLock<Arc<StaticCatalog>>,
     cache_status: RwLock<CacheStatus>,
     aram_mayhem: RwLock<AramMayhemDataset>,
+    aram_builds: RwLock<AramMayhemBuilds>,
     aram_hex_store: AramHexStore,
+    mayhem_official: MayhemOfficialStore,
     meta_provider: Arc<dyn MetaDataProvider>,
     asset_store: Arc<dyn StaticAssetStore>,
     league_client: Arc<dyn LeagueClientPort>,
@@ -55,7 +58,9 @@ impl AppCore {
             catalog: RwLock::new(Arc::new(fallback)),
             cache_status: RwLock::new(initial_status),
             aram_mayhem: RwLock::new(AramMayhemDataset::default()),
+            aram_builds: RwLock::new(AramMayhemBuilds::default()),
             aram_hex_store: AramHexStore::new(),
+            mayhem_official: MayhemOfficialStore::new(),
             meta_provider,
             asset_store,
             league_client,
@@ -69,12 +74,21 @@ impl AppCore {
         *self.cache_status.write().await = status.clone();
         self.bus.update_state(|s| s.patch = patch);
 
-        // Load real 64M-match ARAM Mayhem dataset (czgreat/aramhex-data, CC BY-NC 4.0)
-        if let Ok(mayhem_ds) = self.aram_hex_store.load(force_refresh).await {
-            *self.aram_mayhem.write().await = mayhem_ds;
+        // Load real 64M-match ARAM Mayhem dataset and build reference (czgreat/aramhex-data, CC BY-NC 4.0)
+        if force_refresh {
+            self.mayhem_official.request_refresh();
+        }
+        if let Ok(bundle) = self.aram_hex_store.load(force_refresh).await {
+            *self.aram_mayhem.write().await = bundle.dataset;
+            *self.aram_builds.write().await = bundle.builds;
         }
 
         Ok(status)
+    }
+
+    /// Disable external official-build fetching for isolated diagnostics/tests.
+    pub fn set_mayhem_official_online(&self, online: bool) {
+        self.mayhem_official.set_online(online);
     }
 
     pub async fn get_catalog_arc(&self) -> Arc<StaticCatalog> {
@@ -311,6 +325,8 @@ impl AppCore {
             .meta_provider
             .get_champion_build(champion_id, mode, role, &patch)
             .await?;
+        let was_real_snapshot = build.runes.name.starts_with("diff • Riot Meta #");
+        let snapshot_spells = build.summoner_spells;
         let was_standard_fallback = build.runes.name.contains("Standard #");
 
         // Apply real CommunityDragon recommended Rune Page & Summoner Spells (1:1 with Riot live meta)
@@ -365,6 +381,12 @@ impl AppCore {
             }
         }
 
+        // Own timeline-derived ARAM Mayhem snapshots keep their spell pair; CDragon
+        // spells are only a fallback when no real snapshot exists.
+        if was_real_snapshot && mode == GameMode::AramMayhem {
+            build.summoner_spells = snapshot_spells;
+        }
+
         // Update pick_rate from live Meraki role playrate if available
         if let Some(r) = build.role
             && let Some(rate) = catalog
@@ -386,6 +408,7 @@ impl AppCore {
                 && !matches!(champion_id.0, 103 | 99 | 61 | 517));
 
         if is_generic_fallback
+            && mode != GameMode::AramMayhem
             && let Some(champ) = catalog.champions.iter().find(|c| c.id == champion_id)
         {
             build.items = build_verified_items_for_champion(
@@ -410,13 +433,36 @@ impl AppCore {
             }
         }
 
-        // Prefer REAL 64M-match ARAM Mayhem augment stats from czgreat/aramhex-data!
+        // Official ARAM Mayhem builds are fetched lazily and cached per champion.
+        // Own timeline-derived snapshots win over the external official reference.
+        let official_build = if mode == GameMode::AramMayhem && !was_real_snapshot {
+            self.mayhem_official.load_champion(champion_id.0).await
+        } else {
+            None
+        };
+
+        // Keep real 64M-match ARAM Mayhem dataset stats/augments and spell pairs.
         let mayhem = self.aram_mayhem.read().await;
+        let builds = self.aram_builds.read().await;
+        if mode == GameMode::AramMayhem && !was_real_snapshot {
+            let mut applied = false;
+            if let Some(official) = official_build.as_ref() {
+                if mayhem.is_loaded() || builds.is_loaded() {
+                    builds.apply_profile(champion_id, &mayhem, &catalog, &mut build);
+                }
+                applied = official.apply_to_build(&catalog, &mut build);
+            }
+            if !applied && mayhem.is_loaded() && builds.has_build(champion_id) {
+                applied = builds.apply_to_build(champion_id, &mayhem, &catalog, &mut build);
+            }
+            if !applied {
+                build.items.starter.clear();
+            }
+        }
         if mayhem.is_loaded() {
-            let mut real_augs = mayhem.augment_tier_list(Some(champion_id), &catalog.augments);
-            real_augs.truncate(24);
+            let real_augs = mayhem.augment_tier_list(Some(champion_id), &catalog.augments);
             if !real_augs.is_empty() {
-                build.augments = real_augs;
+                build.augments = top_augments_by_rarity(&real_augs, 6);
             }
         } else {
             let champ_summary = catalog.champions.iter().find(|c| c.id == champion_id);
@@ -482,6 +528,67 @@ impl AppCore {
         self.league_client
             .import_summoner_spells(champion_id, build.summoner_spells)
             .await
+    }
+
+    pub async fn import_champion_build(
+        &self,
+        champion_id: ChampionId,
+        mode: GameMode,
+        role: Option<Role>,
+        core_items: Option<Vec<ItemId>>,
+    ) -> Result<String, CoreError> {
+        let build = self.get_champion_build(champion_id, mode, role).await?;
+        let (champion_name, valid_items) = {
+            let catalog = self.catalog.read().await;
+            let name = catalog
+                .champions
+                .iter()
+                .find(|c| c.id == champion_id)
+                .map(|c| c.name.clone())
+                .unwrap_or_else(|| format!("Champion {}", champion_id.0));
+            let valid: HashSet<u32> = catalog.items.iter().map(|item| item.id.0).collect();
+            (name, valid)
+        };
+        let core_items: Vec<ItemId> = core_items
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|id| valid_items.contains(&id.0))
+            .take(6)
+            .collect();
+        let setup = item_set_setup_for_build(&build, &champion_name, &core_items);
+
+        let rune_msg = self
+            .league_client
+            .import_runes(champion_id, &build.runes)
+            .await?;
+        let item_msg = match self
+            .league_client
+            .import_item_set(champion_id, &setup)
+            .await
+        {
+            Ok(msg) => msg,
+            Err(err) => {
+                return Err(CoreError::Provider(format!(
+                    "{rune_msg}, but item set import failed: {err}"
+                )));
+            }
+        };
+        let mut message = format!("{rune_msg} + {item_msg}");
+        // Spell import only works during champ select; keep it best-effort for build sync.
+        if let Ok(spell_msg) = self
+            .league_client
+            .import_summoner_spells(champion_id, build.summoner_spells)
+            .await
+        {
+            message.push_str(" + ");
+            message.push_str(&spell_msg);
+        }
+        self.bus.publish(AppEvent::RunesImported {
+            champion_id,
+            success: true,
+            message: message.clone(),
+        });
+        Ok(message)
     }
 
     pub async fn import_custom_setup(
@@ -823,6 +930,73 @@ fn parse_cdragon_position(pos: &str) -> Option<Role> {
     }
 }
 
+fn top_augments_by_rarity(
+    recs: &[AugmentRecommendation],
+    per_rarity: usize,
+) -> Vec<AugmentRecommendation> {
+    let mut out = Vec::new();
+    for rarity in [
+        AugmentRarity::Prismatic,
+        AugmentRarity::Gold,
+        AugmentRarity::Silver,
+    ] {
+        out.extend(
+            recs.iter()
+                .filter(|rec| rec.rarity == rarity)
+                .take(per_rarity)
+                .cloned(),
+        );
+    }
+    out
+}
+
+fn item_set_setup_for_build(
+    build: &ChampionBuild,
+    champion_name: &str,
+    selected_core: &[ItemId],
+) -> ItemSetSetup {
+    let (map_ids, mode_label) = match build.mode {
+        GameMode::Aram => (vec![12], "ARAM"),
+        GameMode::AramMayhem => (vec![12], "ARAM Mayhem"),
+        GameMode::Arena => (vec![30], "Arena"),
+        GameMode::RankedSolo => (vec![11], "Ranked"),
+        GameMode::Normal => (vec![11], "Normal"),
+    };
+
+    let mut blocks: Vec<ItemSetBlockSetup> = Vec::new();
+    let mut push_block = |title: &str, item_ids: &[ItemId]| {
+        let mut unique: Vec<ItemId> = Vec::new();
+        for &id in item_ids {
+            if !unique.contains(&id) {
+                unique.push(id);
+            }
+        }
+        if !unique.is_empty() {
+            blocks.push(ItemSetBlockSetup {
+                title: title.to_string(),
+                item_ids: unique,
+            });
+        }
+    };
+
+    push_block("Starting Items", &build.items.starter);
+    let core_items: Vec<ItemId> = if selected_core.is_empty() {
+        build.items.core.clone()
+    } else {
+        selected_core.to_vec()
+    };
+    push_block("Core Build", &core_items);
+    push_block("Boots", &build.items.boots);
+    push_block("Situational", &build.items.situational);
+
+    ItemSetSetup {
+        title: format!("diff • {champion_name} {mode_label}"),
+        champion_id: build.champion_id,
+        map_ids,
+        blocks,
+    }
+}
+
 /// Builds a verified, role- and archetype-accurate ItemBuildPath using live item IDs
 /// confirmed present in CommunityDragon's `items.json` + Data Dragon.
 fn build_verified_items_for_champion(
@@ -867,7 +1041,10 @@ fn build_verified_items_for_champion(
     } else if is_support {
         pick_existing(&[3865, 2003], 2) // World Atlas + Pot
     } else if is_aram {
-        if is_tank {
+        if matches!(mode, GameMode::AramMayhem) {
+            // ARAM Mayhem starting items come only from official/timeline data.
+            Vec::new()
+        } else if is_tank {
             pick_existing(&[2051, 2003], 2) // Guardian's Horn
         } else if is_mage || is_enchanter {
             pick_existing(&[3112, 2003], 2) // Guardian's Orb
