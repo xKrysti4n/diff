@@ -26,6 +26,10 @@ jobs:
       - name: Install cargo-nextest
         uses: taiki-e/install-action@nextest
 
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny
+
       - uses: swatinem/rust-cache@v2
         with:
           shared-key: "diff-windows-ci"
@@ -34,9 +38,7 @@ jobs:
         run: cargo fmt --all -- --check
 
       - name: Check dependency advisories and sources
-        uses: EmbarkStudios/cargo-deny-action@v2
-        with:
-          command: check advisories sources
+        run: cargo deny check advisories sources
 
       - name: Clippy lint (strict -D warnings)
         run: cargo lint-native
