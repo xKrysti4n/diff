@@ -14,7 +14,10 @@ use diff_types::{
     AppPhase, CacheStatus, ChampionBuild, ChampionId, DraftState, FixtureSummary, GameMode, ItemId,
     LcuStatus, MockScenario, Role, RuneId, StateSnapshot, TierListEntry, UserConfig,
 };
-use diff_ui::{ACCENT_GOLD, FONT_SANS, SURFACE_0, TEXT_PRIMARY, c};
+use diff_ui::{
+    ACCENT_GOLD, FONT_SANS, PATYNA_ACCENT, PATYNA_BASE, PATYNA_TEXT_PRIMARY, SURFACE_0,
+    TEXT_PRIMARY, c,
+};
 use gpui::prelude::*;
 use gpui::{
     Context, Entity, FocusHandle, MouseButton, RenderImage, ScrollHandle, ScrollStrategy,
@@ -32,6 +35,7 @@ use crate::models::{
     NavHistory, PaletteItem, PaletteMode, SettingsSection, build_palette_items, create_empty_draft,
 };
 use crate::tray::TrayHandle;
+use crate::views::tierlist::landscape::{PatynaBackdropView, pinned_motion_secs_from_env};
 
 pub struct DiffDesktopShell {
     pub(crate) backend: Arc<dyn DesktopBackend>,
@@ -55,6 +59,8 @@ pub struct DiffDesktopShell {
     pub(crate) nav: NavHistory,
     pub(crate) mode: GameMode,
     pub(crate) scene: SceneCache,
+    pub(crate) patyna_backdrop: Entity<PatynaBackdropView>,
+    pub(crate) last_patyna_tab_active: bool,
     pub(crate) draft_hero_rift: Option<Arc<RenderImage>>,
     pub(crate) region_valleys: HashMap<RuneterraRegion, (Arc<RenderImage>, Arc<RenderImage>)>,
     pub(crate) region_valley_order: Vec<RuneterraRegion>,
@@ -214,8 +220,9 @@ impl DiffDesktopShell {
         }
 
         let initial_w = f32::from(window.viewport_size().width);
+        let initial_motion_secs = pinned_motion_secs_from_env().unwrap_or(0.0);
         let (hour, _) = current_local_hour_and_next_tick_ms();
-        let scene = SceneCache::new(hour, initial_w >= 1400.0);
+        let scene = SceneCache::new_with_motion(hour, initial_motion_secs, false);
 
         let mut subscriptions = Vec::new();
 
@@ -357,11 +364,12 @@ impl DiffDesktopShell {
             },
         ));
 
-        // Refresh panorama time on window activation (zero continuous render loop)
+        // Refresh panorama time and animation activity on window activation (zero idle loop when hidden)
         subscriptions.push(cx.observe_window_activation(window, |this, window, cx| {
             if window.is_window_active() {
                 this.refresh_scene(window, cx);
             }
+            this.sync_patyna_motion(window, cx);
         }));
 
         let raw_hwnd = raw_window_handle::HasWindowHandle::window_handle(window)
@@ -371,6 +379,9 @@ impl DiffDesktopShell {
                 _ => None,
             })
             .unwrap_or(0);
+
+        let patyna_backdrop =
+            cx.new(|_| PatynaBackdropView::new(Arc::clone(&scene.prepared), raw_hwnd, rt.clone()));
 
         let (tray, tray_rx) = if raw_hwnd != 0 {
             if backend.is_remote_service() {
@@ -432,6 +443,8 @@ impl DiffDesktopShell {
             nav,
             mode: GameMode::RankedSolo,
             scene,
+            patyna_backdrop,
+            last_patyna_tab_active: initial_tab == AppTab::TierList,
             draft_hero_rift: None,
             region_valleys: HashMap::new(),
             region_valley_order: Vec::new(),
@@ -526,6 +539,7 @@ impl DiffDesktopShell {
             app.spawn_connection_state_listener(conn_rx, window, cx);
         }
         app.schedule_minute_scene_refresh(window, cx);
+        app.sync_patyna_motion(window, cx);
         app.bootstrap_data(window, cx);
 
         app
@@ -533,6 +547,9 @@ impl DiffDesktopShell {
 
     pub fn active_accent_hex(&self) -> u32 {
         let cur = self.nav.current();
+        if cur.tab == AppTab::TierList {
+            return PATYNA_ACCENT;
+        }
         if cur.tab == AppTab::Champion
             && let Some(ch) = self.catalog.champions.get(&cur.champion_id)
         {
@@ -760,18 +777,17 @@ impl Render for DiffDesktopShell {
         let vp_w = f32::from(window.viewport_size().width);
         let vp_h = f32::from(window.viewport_size().height);
         self.last_height = vp_h;
-        if (vp_w >= 1400.0) != (self.last_width >= 1400.0) {
-            self.last_width = vp_w;
-            let (hour, _) = current_local_hour_and_next_tick_ms();
-            let (_, stale) = self.scene.sync(hour, vp_w >= 1400.0);
-            for old in stale {
-                let _ = window.drop_image(old);
-            }
-        } else {
-            self.last_width = vp_w;
-        }
+        self.last_width = vp_w;
 
         let cur = self.nav.current();
+        let on_tierlist = cur.tab == AppTab::TierList;
+        if on_tierlist != self.last_patyna_tab_active {
+            self.last_patyna_tab_active = on_tierlist;
+            if on_tierlist {
+                self.refresh_scene(window, cx);
+            }
+            self.sync_patyna_motion(window, cx);
+        }
         let show_draft_banner = !(cur.tab == AppTab::Draft && self.snapshot.draft.is_some());
 
         div()
@@ -782,8 +798,16 @@ impl Render for DiffDesktopShell {
             .flex()
             .flex_col()
             .overflow_hidden()
-            .bg(c(SURFACE_0))
-            .text_color(c(TEXT_PRIMARY))
+            .bg(if on_tierlist {
+                c(PATYNA_BASE)
+            } else {
+                c(SURFACE_0)
+            })
+            .text_color(if on_tierlist {
+                c(PATYNA_TEXT_PRIMARY)
+            } else {
+                c(TEXT_PRIMARY)
+            })
             .font_family(FONT_SANS)
             .on_key_down(cx.listener(Self::handle_key_down))
             .on_mouse_down(

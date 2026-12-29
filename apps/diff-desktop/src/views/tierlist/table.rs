@@ -18,21 +18,22 @@ impl DiffDesktopShell {
                     .id(SharedString::from(format!("sort-{field:?}")))
                     .h_full()
                     .w_full()
-                    .rounded(px(6.0))
+                    .rounded(px(4.0))
                     .flex()
                     .items_center()
                     .when(align_end, |el| el.justify_end().pr(px(4.0)))
                     .when(!align_end, |el| el.justify_center())
                     .gap(px(4.0))
                     .cursor_pointer()
-                    .text_size(px(10.5))
-                    .font_weight(gpui::FontWeight::BOLD)
+                    .font_family(FONT_MONO)
+                    .text_size(px(11.0))
+                    .font_weight(gpui::FontWeight::MEDIUM)
                     .text_color(if active {
-                        c(TEXT_PRIMARY)
+                        c(PATYNA_ACCENT)
                     } else {
-                        c(TEXT_SECONDARY)
+                        c(PATYNA_TEXT_SECONDARY)
                     })
-                    .hover(|s| s.bg(white_a(0.045)).text_color(c(0xffffff)))
+                    .hover(|s| s.bg(c(PATYNA_HOVER)).text_color(c(PATYNA_ACCENT)))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.tl_model.toggle_sort(field, &this.catalog);
                         this.reset_tl_scroll();
@@ -44,7 +45,7 @@ impl DiffDesktopShell {
                             svg()
                                 .path(arrow_path)
                                 .size(px(12.0))
-                                .text_color(c(TEXT_PRIMARY)),
+                                .text_color(c(PATYNA_ACCENT)),
                         )
                     })
             };
@@ -53,21 +54,46 @@ impl DiffDesktopShell {
             .h(px(m.head_h))
             .w_full()
             .flex_shrink_0()
-            .rounded_t(px(9.0))
-            .bg(c(SURFACE_2))
+            .bg(c(PATYNA_SURFACE))
             .border_b_1()
-            .border_color(border_line())
+            .border_color(patyna_border())
             .flex()
             .items_center()
-            .text_size(px(10.5))
-            .font_weight(gpui::FontWeight::BOLD)
-            .text_color(c(TEXT_SECONDARY))
+            .font_family(FONT_MONO)
+            .text_size(px(11.0))
+            .font_weight(gpui::FontWeight::MEDIUM)
+            .text_color(c(PATYNA_TEXT_SECONDARY))
             .child(
                 div()
+                    .id("table-tier-col-head")
                     .w(px(m.side))
+                    .h_full()
                     .flex_shrink_0()
+                    .border_r_1()
+                    .border_color(patyna_border())
                     .flex()
+                    .items_center()
                     .justify_center()
+                    .text_color(if self.tl_model.tier.is_some() {
+                        c(PATYNA_ACCENT)
+                    } else {
+                        c(PATYNA_TEXT_SECONDARY)
+                    })
+                    .when(self.tl_model.tier.is_some(), |el| {
+                        el.cursor_pointer()
+                            .hover(|s| s.bg(c(PATYNA_HOVER)))
+                            .tooltip(|window, cx| {
+                                Tooltip::element(|_, _| {
+                                    tooltip_card("Show all tiers".into(), None, None, None)
+                                })
+                                .build(window, cx)
+                            })
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.tl_model.select_tier(None, &this.catalog);
+                                this.reset_tl_scroll();
+                                cx.notify();
+                            }))
+                    })
                     .child("TIER"),
             )
             .when(m.show_pos, |el| {
@@ -84,13 +110,13 @@ impl DiffDesktopShell {
                 div()
                     .flex_1()
                     .min_w(px(150.0))
-                    .pl(if m.show_pos { px(2.0) } else { px(8.0) })
+                    .pl(if m.show_pos { px(2.0) } else { px(10.0) })
                     .child("CHAMPION"),
             )
             .when(is_ranked, |el| {
                 el.child(
                     div()
-                        .w(px(64.0))
+                        .w(px(68.0))
                         .flex_shrink_0()
                         .flex()
                         .justify_center()
@@ -99,7 +125,7 @@ impl DiffDesktopShell {
             })
             .child(
                 div()
-                    .w(if m.show_meter { px(164.0) } else { px(88.0) })
+                    .w(if m.show_meter { px(170.0) } else { px(88.0) })
                     .h_full()
                     .flex_shrink_0()
                     .child(sort_btn(SortField::WinRate, "Win rate", false, cx)),
@@ -120,7 +146,7 @@ impl DiffDesktopShell {
                 .when(m.show_counters, |el2| {
                     el2.child(
                         div()
-                            .w(px(118.0))
+                            .w(px(120.0))
                             .flex_shrink_0()
                             .flex()
                             .justify_center()
@@ -149,11 +175,11 @@ impl DiffDesktopShell {
     ) -> AnyElement {
         let entry = &row.item.entry;
         let is_ranked = self.tl_model.is_ranked();
-        let tone_hex = tier_hex(row.tier);
+        let tone_hex = patyna_tier_hex(row.tier);
         let tone = c(tone_hex);
         let name = self.catalog.champion_name(entry.champion_id);
         let wr = entry.win_rate;
-        let wr_color = wr_tone(wr);
+        let wr_color = patyna_wr_tone(wr);
         let diff = wr - 50.0;
         let fill_frac = ((wr - 45.0) / 10.0).clamp(0.0, 1.0);
         let cid = entry.champion_id;
@@ -166,8 +192,8 @@ impl DiffDesktopShell {
                     .items_start()
                     .font_family(FONT_DISPLAY)
                     .font_weight(gpui::FontWeight::BOLD)
-                    .text_size(px(26.0))
-                    .line_height(px(26.0))
+                    .text_size(px(28.0))
+                    .line_height(px(28.0))
                     .text_color(tone)
                     .child("S")
                     .child(
@@ -182,14 +208,37 @@ impl DiffDesktopShell {
                 div()
                     .font_family(FONT_DISPLAY)
                     .font_weight(gpui::FontWeight::BOLD)
-                    .text_size(px(26.0))
-                    .line_height(px(26.0))
+                    .text_size(px(28.0))
+                    .line_height(px(28.0))
                     .text_color(tone)
                     .child(tier_label(row.tier))
                     .into_any_element()
             }
         } else {
             div().into_any_element()
+        };
+
+        let row_tier = row.tier;
+        let tier_filtered = self.tl_model.tier == Some(row_tier);
+        let (rail_variant, _, table_opacity) = patyna_tier_rail_style(row_tier);
+        let rail_dither_w = (m.side - 3.0).max(24.0);
+        let tier_total_h = row.tier_row_count as f32 * m.row_h;
+        let (rail_dither_rows, rail_dither_h) =
+            patyna_rail_dither_layout(rail_variant, rail_dither_w, (tier_total_h - 48.0).max(0.0));
+        let rail_eff_opacity = if rail_dither_rows <= 8 {
+            table_opacity * 0.72
+        } else {
+            table_opacity
+        };
+        let row_bottom_offset = row.rows_from_tier_end as f32 * m.row_h;
+        let show_rail_dither = rail_dither_rows > 0 && row_bottom_offset < rail_dither_h;
+        let rail_tip = if tier_filtered {
+            format!(
+                "Showing {} tier only · Click to show all",
+                tier_label(row_tier)
+            )
+        } else {
+            format!("Filter {} tier only", tier_label(row_tier))
         };
 
         div()
@@ -201,37 +250,81 @@ impl DiffDesktopShell {
             .w_full()
             .flex()
             .items_center()
-            .bg(white_a(0.015))
+            .bg(c(PATYNA_BASE))
             .when(row.is_last_in_tier, |el| {
-                el.border_b_1().border_color(border_line())
+                el.border_b_1().border_color(patyna_border())
             })
+            // Shared Tier Rail (clicking filters to this tier, clicking again clears filter)
             .child(
                 div()
+                    .id(SharedString::from(format!("table-tier-rail-{ix}")))
                     .relative()
                     .w(px(m.side))
                     .h_full()
                     .flex_shrink_0()
-                    .bg(linear_gradient(
-                        90.0,
-                        linear_color_stop(c_alpha(tone_hex, 0.09), 0.0),
-                        linear_color_stop(c_alpha(tone_hex, 0.02), 1.0),
-                    ))
+                    .overflow_hidden()
+                    .bg(if tier_filtered {
+                        c(PATYNA_SURFACE)
+                    } else {
+                        c(PATYNA_RAISED)
+                    })
                     .border_r_1()
-                    .border_color(border_seam())
+                    .border_color(patyna_border())
                     .flex()
                     .items_center()
                     .justify_center()
+                    .cursor_pointer()
+                    .hover(|s| s.bg(c(PATYNA_SURFACE)))
+                    .tooltip(move |window, cx| {
+                        let t = rail_tip.clone();
+                        Tooltip::element(move |_, _| tooltip_card(t.clone(), None, None, None))
+                            .build(window, cx)
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.tl_model.toggle_tier(row_tier, &this.catalog);
+                        this.reset_tl_scroll();
+                        cx.notify();
+                    }))
+                    .child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .bg(c_alpha(tone_hex, if tier_filtered { 0.06 } else { 0.03 })),
+                    )
+                    // Seamless per-tier cascading Bayer dither anchored at the bottom of each tier
+                    .when(show_rail_dither, |el| {
+                        el.child(
+                            div()
+                                .absolute()
+                                .left(px(2.0))
+                                .right_0()
+                                .bottom(px(-row_bottom_offset))
+                                .h(px(rail_dither_h))
+                                .child(
+                                    img(patyna_rail_dither_image(
+                                        tone_hex,
+                                        rail_eff_opacity,
+                                        rail_variant,
+                                        rail_dither_rows,
+                                    ))
+                                    .w_full()
+                                    .h_full()
+                                    .object_fit(ObjectFit::Fill),
+                                ),
+                        )
+                    })
                     .child(
                         div()
                             .absolute()
                             .left_0()
                             .top_0()
                             .bottom_0()
-                            .w(px(2.0))
-                            .bg(c_alpha(tone_hex, 0.70)),
+                            .w(if tier_filtered { px(3.0) } else { px(2.0) })
+                            .bg(c_alpha(tone_hex, if tier_filtered { 1.0 } else { 0.72 })),
                     )
-                    .child(tier_badge),
+                    .child(div().relative().child(tier_badge)),
             )
+            // Data row body
             .child(
                 div()
                     .id(SharedString::from(format!("tl-row-body-{ix}")))
@@ -242,9 +335,9 @@ impl DiffDesktopShell {
                     .items_center()
                     .cursor_pointer()
                     .when(!row.is_first_in_tier, |el| {
-                        el.border_t_1().border_color(border_seam())
+                        el.border_t_1().border_color(patyna_border_seam())
                     })
-                    .hover(|s| s.bg(c(SURFACE_2)))
+                    .hover(|s| s.bg(c(PATYNA_SURFACE)))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         let evt = this.tl_model.select_champion(cid, role);
                         this.open_champion_from_tierlist(evt, cx);
@@ -258,7 +351,7 @@ impl DiffDesktopShell {
                                 .justify_center()
                                 .font_family(FONT_MONO)
                                 .text_size(px(12.0))
-                                .text_color(c(TEXT_LOW))
+                                .text_color(c(PATYNA_TEXT_SECONDARY))
                                 .child(row.item.pos.to_string()),
                         )
                     })
@@ -266,7 +359,7 @@ impl DiffDesktopShell {
                         div()
                             .flex_1()
                             .min_w(px(150.0))
-                            .pl(if m.show_pos { px(0.0) } else { px(8.0) })
+                            .pl(if m.show_pos { px(0.0) } else { px(10.0) })
                             .flex()
                             .items_center()
                             .gap(px(12.0))
@@ -274,8 +367,8 @@ impl DiffDesktopShell {
                             .child(self.tl_champion_icon(
                                 cid,
                                 m.icon_sz,
-                                8.0,
-                                c_alpha(tone_hex, 0.50),
+                                5.0,
+                                c_alpha(PATYNA_TEXT_PRIMARY, 0.16),
                                 true,
                             ))
                             .child(
@@ -283,32 +376,67 @@ impl DiffDesktopShell {
                                     .min_w_0()
                                     .truncate()
                                     .font_family(FONT_SANS)
-                                    .font_weight(gpui::FontWeight::BOLD)
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_size(px(14.0))
-                                    .text_color(c(TEXT_PRIMARY))
+                                    .text_color(c(PATYNA_TEXT_PRIMARY))
                                     .child(name.clone()),
                             ),
                     )
                     .when(is_ranked, |el| {
                         el.child(
                             div()
-                                .w(px(64.0))
+                                .w(px(68.0))
+                                .h_full()
                                 .flex_shrink_0()
                                 .flex()
+                                .items_center()
                                 .justify_center()
                                 .when_some(role, |r_el, r| {
+                                    let tip = format!("Filter by {}", role_display(r));
                                     r_el.child(
-                                        svg()
-                                            .path(role_icon_path(r))
-                                            .size(px(19.0))
-                                            .text_color(c(0xb4b4bf)),
+                                        div()
+                                            .id(SharedString::from(format!("row-role-{ix}")))
+                                            .w(px(30.0))
+                                            .h(px(30.0))
+                                            .rounded(px(5.0))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .cursor_pointer()
+                                            .hover(|s| s.bg(c(PATYNA_HOVER)))
+                                            .tooltip(move |window, cx| {
+                                                let t = tip.clone();
+                                                Tooltip::element(move |_, _| {
+                                                    tooltip_card(t.clone(), None, None, None)
+                                                })
+                                                .build(window, cx)
+                                            })
+                                            .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                                cx.stop_propagation();
+                                            })
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                let next = if this.tl_model.role == Some(r) {
+                                                    None
+                                                } else {
+                                                    Some(r)
+                                                };
+                                                this.tl_model.select_role(next, &this.catalog);
+                                                this.reset_tl_scroll();
+                                                cx.notify();
+                                            }))
+                                            .child(
+                                                svg()
+                                                    .path(role_icon_path(r))
+                                                    .size(px(18.0))
+                                                    .text_color(c(PATYNA_TEXT_SECONDARY)),
+                                            ),
                                     )
                                 }),
                         )
                     })
                     .child(
                         div()
-                            .w(if m.show_meter { px(164.0) } else { px(88.0) })
+                            .w(if m.show_meter { px(170.0) } else { px(88.0) })
                             .flex_shrink_0()
                             .flex()
                             .items_center()
@@ -334,8 +462,8 @@ impl DiffDesktopShell {
                                     div()
                                         .id(SharedString::from(format!("wr-meter-{ix}")))
                                         .relative()
-                                        .w(px(52.0))
-                                        .h(px(12.0))
+                                        .w(px(63.0))
+                                        .h(px(14.0))
                                         .flex()
                                         .items_center()
                                         .gap(px(2.0))
@@ -348,22 +476,22 @@ impl DiffDesktopShell {
                                             .build(window, cx)
                                         })
                                         .children((0..13).map(|seg_ix| {
-                                            div().w(px(2.0)).h(px(10.0)).bg(
+                                            div().w(px(3.0)).h(px(11.0)).bg(
                                                 if seg_ix < active_segs {
                                                     wr_color
                                                 } else {
-                                                    white_a(0.13)
+                                                    c_alpha(PATYNA_TEXT_SECONDARY, 0.22)
                                                 },
                                             )
                                         }))
                                         .child(
                                             div()
                                                 .absolute()
-                                                .left(px(25.0))
+                                                .left(px(31.0))
                                                 .top(px(-1.0))
                                                 .bottom(px(-1.0))
                                                 .w(px(1.0))
-                                                .bg(white_a(0.60)),
+                                                .bg(c_alpha(PATYNA_TEXT_PRIMARY, 0.78)),
                                         ),
                                 )
                             }),
@@ -376,7 +504,7 @@ impl DiffDesktopShell {
                             .justify_center()
                             .font_family(FONT_MONO)
                             .text_size(px(13.0))
-                            .text_color(c(TEXT_STAT))
+                            .text_color(c(PATYNA_TEXT_NUM))
                             .child(fmt_pct(entry.pick_rate)),
                     )
                     .when(is_ranked, |el| {
@@ -388,13 +516,13 @@ impl DiffDesktopShell {
                                 .justify_center()
                                 .font_family(FONT_MONO)
                                 .text_size(px(13.0))
-                                .text_color(c(TEXT_SECONDARY))
+                                .text_color(c(PATYNA_TEXT_SECONDARY))
                                 .child(fmt_pct(entry.ban_rate)),
                         )
                         .when(m.show_counters, |el2| {
                             el2.child(
                                 div()
-                                    .w(px(118.0))
+                                    .w(px(120.0))
                                     .flex_shrink_0()
                                     .flex()
                                     .items_center()
@@ -403,9 +531,8 @@ impl DiffDesktopShell {
                                     .children(if entry.counters.is_empty() {
                                         vec![
                                             div()
-                                                .text_color(c(TEXT_LOW))
-                                                .opacity(0.55)
-                                                .child("â€”")
+                                                .text_color(c(PATYNA_TEXT_MUTED))
+                                                .child("—")
                                                 .into_any_element(),
                                         ]
                                     } else {
@@ -465,8 +592,8 @@ impl DiffDesktopShell {
                                                     .child(self.tl_champion_icon(
                                                         counter_id,
                                                         m.counter_sz,
-                                                        6.0,
-                                                        border_high(),
+                                                        4.0,
+                                                        c_alpha(PATYNA_TEXT_PRIMARY, 0.16),
                                                         true,
                                                     ))
                                                     .into_any_element()
@@ -485,8 +612,8 @@ impl DiffDesktopShell {
                                 .flex()
                                 .justify_end()
                                 .font_family(FONT_MONO)
-                                .text_size(px(12.0))
-                                .text_color(c(TEXT_SECONDARY))
+                                .text_size(px(12.5))
+                                .text_color(c(PATYNA_TEXT_SECONDARY))
                                 .child(fmt_int(entry.matches)),
                         )
                     })
@@ -500,7 +627,7 @@ impl DiffDesktopShell {
                                 svg()
                                     .path("diff/icon-chevron-right.svg")
                                     .size(px(15.0))
-                                    .text_color(c(TEXT_DIM)),
+                                    .text_color(c(PATYNA_TEXT_MUTED)),
                             ),
                     ),
             )
@@ -519,7 +646,7 @@ impl DiffDesktopShell {
             .relative()
             .flex_1()
             .min_h_0()
-            .mx(px(m.pad))
+            .w_full()
             .flex()
             .flex_col()
             .when(

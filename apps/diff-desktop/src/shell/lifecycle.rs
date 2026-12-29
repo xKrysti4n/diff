@@ -68,15 +68,26 @@ impl DiffDesktopShell {
     }
 
     pub(super) fn refresh_scene(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let w = f32::from(window.viewport_size().width);
         let (hour, _) = current_local_hour_and_next_tick_ms();
-        let (changed, stale) = self.scene.sync(hour, w >= 1400.0);
+        let motion_secs = self.patyna_backdrop.read(cx).current_motion_secs();
+        let (changed, stale) = self.scene.sync_with_motion(hour, motion_secs, false);
         for old in stale {
             let _ = window.drop_image(old);
         }
         if changed {
+            let prepared = Arc::clone(&self.scene.prepared);
+            self.patyna_backdrop.update(cx, |backdrop, cx| {
+                backdrop.set_prepared(prepared, cx);
+            });
             cx.notify();
         }
+    }
+
+    pub(super) fn sync_patyna_motion(&self, window: &Window, cx: &mut Context<Self>) {
+        let on_tierlist = self.nav.current().tab == AppTab::TierList;
+        self.patyna_backdrop.update(cx, |backdrop, cx| {
+            backdrop.sync_activity(on_tierlist, window, cx);
+        });
     }
 
     pub(super) fn bootstrap_data(&mut self, window: &Window, cx: &mut Context<Self>) {

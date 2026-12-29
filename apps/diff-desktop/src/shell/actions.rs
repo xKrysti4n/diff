@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use diff_types::{
-    ChampionId, DraftState, FeedbackSubmission, GameMode, MockScenario, RankTier, Role,
+    AppPhase, ChampionId, DraftState, FeedbackSubmission, GameMode, MockScenario, RankTier, Role,
     RunePageSetup, TierListFilter, UserConfig,
 };
 use gpui::{Context, point, px};
@@ -11,6 +11,13 @@ use crate::models::{AppTab, ChampionTab, DraftPickerTarget, create_sample_draft}
 use crate::shell::DiffDesktopShell;
 
 impl DiffDesktopShell {
+    fn is_update_blocked_by_game(&self) -> bool {
+        matches!(
+            self.snapshot.phase,
+            AppPhase::InGame | AppPhase::ChampSelect
+        )
+    }
+
     pub fn fetch_tier_list(&mut self, cx: &mut Context<Self>) {
         let backend = Arc::clone(&self.backend);
         let rt = self.rt.clone();
@@ -763,7 +770,91 @@ impl DiffDesktopShell {
 
             match dl_res {
                 Ok(path) => {
-                    // Request coordinated shutdown of diff-service & diff-overlay before applying update.
+                    let apply_now = this
+                        .update(cx, |view, cx| {
+                            if view.is_update_blocked_by_game() {
+                                view.update_state.status = UpdateStatus::Installing {
+                                    version: version.clone(),
+                                };
+                                view.show_toast(
+                                    format!(
+                                        "Update v{version} ready - installing after the match"
+                                    ),
+                                    cx,
+                                );
+                                cx.notify();
+                                false
+                            } else {
+                                view.update_state.status = UpdateStatus::Installing {
+                                    version: version.clone(),
+                                };
+                                view.show_toast(
+                                    format!("Installing verified v{version} and restarting..."),
+                                    cx,
+                                );
+                                cx.notify();
+                                true
+                            }
+                        })
+                        .unwrap_or(false);
+
+                    let mut should_apply = apply_now;
+                    while !should_apply {
+                        let wait = rt.spawn(async {
+                            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                        });
+                        if wait.await.is_err() {
+                            return;
+                        }
+                        match this.update(cx, |view, cx| {
+                            if view.is_update_blocked_by_game() {
+                                false
+                            } else {
+                                view.update_state.status = UpdateStatus::Installing {
+                                    version: version.clone(),
+                                };
+                                view.show_toast(
+                                    format!(
+                                        "Match ended - installing verified v{version} and restarting..."
+                                    ),
+                                    cx,
+                                );
+                                cx.notify();
+                                true
+                            }
+                        }) {
+                            Ok(true) => {
+                                should_apply = true;
+                            }
+                            Ok(false) => continue,
+                            Err(_) => return,
+                        }
+                    }
+
+                    let launched = matches!(
+                        this.update(cx, |view, cx| -> Result<(), ()> {
+                            view.backend.shutdown_overlay_sync();
+                            match crate::updater::launch_self_update(&path, is_installer) {
+                                Ok(()) => {
+                                    view.tray.set_allow_close(true);
+                                    Ok(())
+                                }
+                                Err(err) => {
+                                    view.update_state.status = UpdateStatus::Error(err.clone());
+                                    view.show_toast(err, cx);
+                                    cx.notify();
+                                    Err(())
+                                }
+                            }
+                        }),
+                        Ok(Ok(()))
+                    );
+                    if !launched {
+                        return;
+                    }
+
+                    // The updater is already waiting for this process to exit; now stop the
+                    // companion service/overlay gracefully before closing the desktop window.
                     if backend.is_remote_service() {
                         let _ = rt
                             .spawn({
@@ -773,28 +864,9 @@ impl DiffDesktopShell {
                             .await;
                     }
                     let _ = this.update(cx, |view, cx| {
-                        view.update_state.status = UpdateStatus::Installing {
-                            version: version.clone(),
-                        };
-                        view.show_toast(
-                            format!("Installing verified v{version} and restartingâ€¦"),
-                            cx,
-                        );
-                        cx.notify();
-
-                        view.backend.shutdown_overlay_sync();
-                        match crate::updater::launch_self_update(&path, is_installer) {
-                            Ok(()) => {
-                                view.tray.set_allow_close(true);
-                                view.tray.destroy();
-                                cx.quit();
-                            }
-                            Err(err) => {
-                                view.update_state.status = UpdateStatus::Error(err.clone());
-                                view.show_toast(err, cx);
-                                cx.notify();
-                            }
-                        }
+                        view.tray.set_allow_close(true);
+                        view.tray.destroy();
+                        cx.quit();
                     });
                 }
                 Err(err) => {

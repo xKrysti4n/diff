@@ -1,0 +1,811 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Patyna | Landscape reference</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+    }
+    body {
+      font: 14px system-ui;
+      margin: 0 auto;
+      max-width: 1100px;
+    }
+    button,
+    input {
+      cursor: pointer;
+    }
+    button,
+    select {
+      color: inherit;
+      background: transparent;
+      border: 1px solid #87989577;
+      padding: 7px 10px;
+      border-radius: 4px;
+    }
+    button:hover {
+      border-color: #369973;
+    }
+    .closeup {
+      margin: 12px 0;
+    }
+    .closeup canvas#detail {
+      position: static;
+      display: block;
+      width: 100%;
+      height: auto;
+      image-rendering: pixelated;
+      border-radius: 4px;
+      margin: 6px 0 9px;
+    }
+    .closeup .actions,
+    #checks {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .closeup .actions strong {
+      font-size: 13px;
+      margin-right: auto;
+    }
+    .closeup button {
+      border: 1px solid #8a9e993f;
+      padding: 5px 9px;
+      background: transparent;
+      color: inherit;
+      cursor: pointer;
+      font-size: 12px;
+      border-radius: 5px;
+    }
+    #checks {
+      gap: 6px 13px;
+    }
+    #checks label {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    #checks input {
+      margin: 0;
+      accent-color: #42b78d;
+    }
+
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      align-items: center;
+    }
+    #slider {
+      width: 100%;
+      margin: 12px 0;
+      accent-color: #42b78d;
+    }
+    #time {
+      font-variant-numeric: tabular-nums;
+      font-weight: 600;
+    }
+    #art {
+      width: 100%;
+      image-rendering: pixelated;
+      display: block;
+    }
+    figure {
+      position: relative;
+      margin: 16px 0;
+    }
+    figcaption {
+      position: absolute;
+      inset: 19.8% 7% 0;
+      background: #0b1917;
+      border: 1px solid #32524c;
+      display: grid;
+      place-items: center;
+      color: #a2beb6;
+    }
+    #result {
+      margin-left: 10px;
+    }
+  </style>
+  <body>
+    <div class="controls">
+      <output id="time"></output>
+      <button data-m="400">Dawn</button>
+      <button data-m="750">Day</button>
+      <button data-m="1130">Sunset</button>
+      <button data-m="1221">Twilight</button>
+      <button data-m="1380">Night</button>
+      <button id="now">Local time</button>
+      <button id="play">Play 24 h</button>
+    </div>
+    <input id="slider" type="range" min="0" max="1439" step="1" aria-label="Minute of day" />
+    <section class="closeup">
+      <div class="actions">
+        <strong>Landscape detail</strong>
+        <button id="flock">Replay flock</button>
+        <button id="freeze">Pause motion</button>
+      </div>
+      <canvas id="detail" width="398" height="76"></canvas>
+      <div id="checks">
+        <label>
+          <input type="checkbox" checked />
+          Clouds
+        </label>
+        <label>
+          <input type="checkbox" checked />
+          Birds
+        </label>
+        <label>
+          <input type="checkbox" checked />
+          Tower lights
+        </label>
+        <label>
+          <input type="checkbox" checked />
+          Stars
+        </label>
+        <label>
+          <input type="checkbox" checked />
+          Fireflies
+        </label>
+        <label>
+          <input type="checkbox" checked />
+          Reflections
+        </label>
+      </div>
+    </section>
+    <figure>
+      <canvas id="art" width="800" height="382"></canvas>
+      <figcaption>Tier List content area</figcaption>
+    </figure>
+    <button id="verify">Run visual checks</button>
+    <output id="result"></output>
+    <script>
+      const baseUI = ["#0B1917", "#152F29", "#66E5B2", "#A2BEB6", "#EFF7E9"];
+      const palettes = [
+        "0A191B 0C232E 102C40 143851 154864 1B6076 237A88 389A9D 71BFBA E5FFEE 154253 10323B 0C262A 081917",
+        "0D2325 103136 1C4553 265E6D 487B90 6996A2 7AB7B3 BFD9B4 FFBE92 FFFAD4 285665 183F4A 0E3036 0A2423",
+        "10332D 1F534A 48736A 9E886A E59B63 FFC27B FFD992 FFE6AA FFF3C4 FFFFF1 96715D 47645A 234339 0D2B26",
+        "0E2D27 184D3C 216956 349877 71C78E B4E798 EEEDAB F5F5BD FDFCDC FFFFEA 468C69 286249 164535 0A2420",
+        "102B28 16403B 196057 288776 44B98B 80E7AE B8F2B1 E3F7A5 FBF8C6 FFFCE7 267868 19564E 123E37 0A2423",
+        "102B28 1D433A 34604C 768552 C8A753 EBC564 F7DA7E FFEDAA FFF6DA FFFFEE 637550 355449 193D32 0D2623",
+        "102728 1B3936 4D5650 A46147 E47646 FFA555 FFC57A FFDF94 FFEAB5 FFF5CC 94533B 513F33 223934 0E2725",
+      ].map((p) => p.split(" ").map((s) => "#" + s));
+      const cycle = [
+        [0, 0, 1],
+        [4.75, 0, 1],
+        [5.6, 1, 0.35],
+        [6.5, 2, 0.05],
+        [8, 3, 0],
+        [10.5, 4, 0],
+        [15.8, 4, 0],
+        [17.7, 5, 0],
+        [19, 6, 0],
+        [19.65, 6, 0.08],
+        [20.35, 1, 0.38],
+        [21.5, 0, 1],
+        [24, 0, 1],
+      ];
+      const mix = (x, y, n) =>
+        "#" +
+        [1, 3, 5]
+          .map((i) =>
+            Math.round(parseInt(x.slice(i, i + 2), 16) * (1 - n) + parseInt(y.slice(i, i + 2), 16) * n)
+              .toString(16)
+              .padStart(2, "0"),
+          )
+          .join("");
+      function light(h) {
+        const i = cycle.findIndex((s) => s[0] > h),
+          a = cycle[i - 1],
+          b = cycle[i];
+        let f = (h - a[0]) / (b[0] - a[0]);
+        f = f * f * (3 - 2 * f);
+        let ramp = palettes[a[1]].map((v, j) => mix(v, palettes[b[1]][j], f));
+        return { sky: ramp.slice(0, 10), mt: ramp.slice(10), stars: a[2] + (b[2] - a[2]) * f, ui: baseUI };
+      }
+
+      // Separate the civil-time scene from the independent motion clock (seconds).
+      const effects = ["clouds", "birds", "windows", "stars", "fireflies", "water"];
+      const enabled = new Set(effects);
+      const $ = (q) => document.querySelector(q),
+        $$ = (q) => [...document.querySelectorAll(q)];
+      const layer = () => Object.assign(document.createElement("canvas"), { width: 800, height: 382 });
+      function smooth(x) {
+        x = Math.max(0, Math.min(x, 1));
+        return x * x * (3 - 2 * x);
+      }
+      function windowLevel(h) {
+        return Math.max(smooth((h - 18.7) / 2.25), 1 - smooth((h - 4.8) / 2.25));
+      }
+      function flight(t) {
+        const phase = t % 46;
+        return phase >= 3 && phase < 15 ? (phase - 3) / 12 : -1;
+      }
+      function buildScene(minute) {
+        const hour = minute / 60,
+          pal = light(hour);
+        const skyLayer = layer(),
+          rockLayer = layer(),
+          windows = [],
+          clouds = [],
+          stars = [];
+        const u = pal.ui,
+          mt = pal.mt,
+          deep = mix(u[0], "#000000", 0.24);
+        let c = skyLayer.getContext("2d", { alpha: false }),
+          W = 800,
+          H = 382;
+        c.fillStyle = u[0];
+        c.fillRect(0, 0, W, H);
+        let seed = 4738;
+        const rnd = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296,
+          { abs, sin, cos, floor, pow, min, max, hypot } = Math;
+        const b = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5],
+          noise = (x, y) => (b[(x & 3) + 4 * (y & 3)] + 0.5) / 16,
+          clamp = (x) => max(0, min(1, x)),
+          rect = (x, y, w, h, col) => {
+            c.fillStyle = col;
+            c.fillRect(floor(x), floor(y), Math.ceil(w), Math.ceil(h));
+          };
+
+        const sky = pal.sky,
+          night = pal.stars;
+        const sun = hour >= 5.6 && hour < 20.35;
+        const progress = sun ? (hour - 5.6) / 14.75 : ((hour + 3.65) % 24) / 9.25;
+        const rise = pow(max(0, sin(progress * Math.PI)), sun ? 0.38 : 0.33);
+        const sx = Math.round(512 + 109 * progress),
+          sy = Math.round(76 - 53 * rise);
+
+        const haloX = 566 + (sx - 566) * clamp(rise * 1.6);
+        const rx = sun ? 20 : 14;
+        const skyBuff = c.createImageData(W, 220),
+          px = new Uint32Array(skyBuff.data.buffer);
+        const rgba = (color) =>
+          0xff000000 |
+          (parseInt(color.slice(5, 7), 16) << 16) |
+          (parseInt(color.slice(3, 5), 16) << 8) |
+          parseInt(color.slice(1, 3), 16);
+        px.fill(rgba(u[0]));
+        const full = sky.map(rgba),
+          leftcol = [u[0], u[1], mix(u[1], mt[0], 0.49), mix(u[1], mt[0], 0.81)].map(rgba);
+        for (let y = 0; y < 220; y++)
+          for (let x = 0; x < W; x++) {
+            if (y > 83 && x > 59 && x < 742) continue;
+            let t = noise(x, y),
+              d = hypot((x - haloX) * 0.44, y - sy),
+              k = 7.6 - d * 0.068 + sin(x * 0.029 + y * 0.082) * 0.15;
+            let side = max(0, 1 - x / 110) * 2.45 * clamp((y + 15) / 65) * clamp((210 - y) / 110);
+            let p = max(k, side, 3.8 - abs(x - 799) / 57 - abs(y - 73) / 40);
+            p -= clamp((415 - x) / 84) * clamp((x - 92) / 40) * 1.4;
+            let v = full[max(0, min(8, floor(p + t)))];
+            if (x < 180) v = leftcol[max(0, min(3, floor(p + t)))];
+            const dist = hypot(x - sx, y - sy);
+            if (dist <= rx) {
+              if (sun) {
+                if (![7, 12, 16].includes(y - sy)) v = dist > rx - 0.8 ? full[8] : full[9];
+              } else if (hypot(x - sx - 6, y - sy + 4) > 12.5) v = full[9];
+            }
+            px[y * W + x] = v;
+          }
+        c.putImageData(skyBuff, 0, 0);
+        if (night > 0) {
+          let st = 101;
+          function star() {
+            return (st = Math.imul(st, 16807) >>> 0) / 4294967296;
+          }
+          for (let i = 0; i < 226; i++) {
+            let x = floor(star() * 465 + 335),
+              y = floor(2 + star() * 65),
+              b = star();
+            if (hypot(x - sx, y - sy) < 21) continue;
+
+            stars.push([x, y, b, i]);
+          }
+        }
+        for (let i = 0; i < 57; i++) {
+          const x = floor(rnd() * 810),
+            y = floor(4 + rnd() * 65),
+            w = floor(8 + rnd() * 48);
+          const height = [],
+            opacity = 0.45 + rnd() * 0.39;
+          for (let j = 0; j < w; j++)
+            height.push(rnd() > 0.085 ? 1 + floor(3 * abs(sin(j * 0.13)) * sin((j / w) * 3.14)) : 0);
+          clouds.push({ x, y, w, i, height, opacity });
+        }
+        c = rockLayer.getContext("2d");
+        function ridge(nodes, x) {
+          for (let i = 1; i < nodes.length; i++)
+            if (nodes[i][0] >= x) {
+              let [x0, y0] = nodes[i - 1],
+                [x1, y1] = nodes[i];
+              return y0 + ((y1 - y0) * (x - x0)) / (x1 - x0);
+            }
+          return 90;
+        }
+        function tree(x, y, h, col) {
+          rect(x, y - h, 1, h + 1, col);
+          for (let j = 2; j < h; j++) {
+            const w = (0.3 + rnd() * 0.7) * j * 0.26;
+            rect(x - w, y - h + j, 1 + 2 * w, 1, col);
+          }
+        }
+        const mountains = [
+          [
+            [0, 70],
+            [45, 86],
+            [235, 52],
+            [312, 35],
+            [350, 47],
+            [397, 22],
+            [407, 32],
+            [432, 13],
+            [464, 41],
+            [489, 27],
+            [504, 34],
+            [527, 25],
+            [545, 42],
+            [568, 58],
+            [597, 48],
+            [628, 26],
+            [651, 39],
+            [681, 21],
+            [726, 42],
+            [773, 58],
+            [800, 43],
+          ],
+          [
+            [0, 74],
+            [50, 104],
+            [183, 44],
+            [277, 35],
+            [329, 60],
+            [389, 38],
+            [416, 51],
+            [456, 31],
+            [520, 59],
+            [556, 67],
+            [583, 61],
+            [613, 49],
+            [647, 54],
+            [699, 28],
+            [731, 45],
+            [750, 67],
+            [775, 49],
+            [800, 81],
+          ],
+          [
+            [0, 83],
+            [40, 125],
+            [205, 85],
+            [313, 53],
+            [360, 32],
+            [433, 65],
+            [466, 42],
+            [515, 68],
+            [569, 82],
+            [606, 69],
+            [661, 39],
+            [718, 55],
+            [739, 68],
+            [757, 100],
+            [774, 87],
+            [799, 93],
+            [800, 91],
+          ],
+          [
+            [0, 100],
+            [45, 150],
+            [198, 77],
+            [322, 56],
+            [374, 78],
+            [446, 62],
+            [555, 98],
+            [590, 86],
+            [637, 65],
+            [693, 49],
+            [750, 70],
+            [774, 137],
+            [800, 102],
+          ],
+        ];
+        for (let m = 0; m < 4; m++) {
+          let col = [mt[0], mt[1], mt[2], mt[3]][m],
+            lit = [sky[5], sky[3], mt[1], mt[2]][m];
+          let j = 0;
+          for (let x = 0; x < W; x++) {
+            j = 0.8 * j + (rnd() - 0.5) * 2.5;
+            const base = ridge(mountains[m], x),
+              h = floor(base + j + sin(x * 0.54) + 2 * sin(x * 0.25 + m));
+            rect(x, h, 1, 220 - h, col);
+            const slope = base - ridge(mountains[m], x - 1);
+            const grain = rnd();
+            if ((x < sx && slope > 0) || (x > sx && slope < 0)) {
+              let l = floor((2 + sin(x * 0.3) * 2 + grain * 3) * min(1.2, abs(slope)));
+              for (let dy = 0; dy < l; dy++)
+                if (noise(x, h + dy) > 0.1 + (dy / l) * 0.72) rect(x, h + dy, 1, 1, lit);
+            }
+            if (m >= 2 && rnd() > 0.47) tree(x, h + 1, 3 + floor(rnd() ** 2 * (m === 3 ? 15 : 9)), col);
+          }
+        }
+        function tower(x, y, h, w, col, light) {
+          let top = y - h;
+          rect(x - w / 2, top, w, h, col);
+          rect(x - w / 2 - 1, top, w + 2, 2, col);
+          for (let i = 0; i < w; i += 3) rect(x - w / 2 + i, top - 2, 2, 2, col);
+          for (let i = 0; i < w; i++) {
+            let roof = floor((1 - (abs(i - w / 2) / w) * 2) * w * 1.1);
+            rect(x - w / 2 + i, top - roof, 1, roof, col);
+          }
+          rect(x, top - w * 1.6, 1, w * 0.65, col);
+          if (light) {
+            rect(x, top - w * 1.6, 1, 2, sky[8]);
+            rect(x + 1, top - w * 1.6, 4, 1, u[2]);
+          }
+          for (let a = 2; a < w - 1; a += 3)
+            for (let k = 4; k < h - 4; k += 6)
+              if (rnd() > 0.54) {
+                let f = rnd();
+                windows.push([floor(x - w / 2 + a), top + k, f]);
+                rect(x - w / 2 + a, top + k, 1, 2, mt[2]);
+              }
+        }
+        function fortress(x, y, s) {
+          const col = mt[3];
+          for (let i = 0; i < 5; i++)
+            tower(
+              x + (i - 2) * 9 * s,
+              y,
+              floor([16, 23, 33, 18, 14][i] * s),
+              floor([6, 8, 10, 6, 5][i] * s),
+              col,
+              true,
+            );
+        }
+        fortress(675, 58, 0.93);
+        fortress(18, 107, 1.23);
+        fortress(772, 134, 1.05);
+        for (let x = 0; x < W; x++) {
+          if (x > 57 && x < 743) continue;
+          let q = x < 58 ? x : W - x;
+          let top = 110 + q * 0.45 + sin(q * 0.29) * 7 + (x > 710 ? 17 : 0) + floor(rnd() * 6);
+          if (q < 6) top -= 20;
+          let g = c.createLinearGradient(0, top, 0, H);
+          g.addColorStop(0, u[0]);
+          g.addColorStop(0.4, mix(u[1], mt[2], 0.42));
+          g.addColorStop(1, deep);
+          rect(x, top, 1, H - top, g);
+          if (rnd() > 0.48) tree(x, top + 4, 9 + rnd() * 24, u[0]);
+          if (rnd() > 0.64) rect(x, top + 7, 1, rnd() * 54, u[1]);
+          if (rnd() > 0.63) tree(x, 213 + sin(q * 0.08) * 33 + q * 0.6, 34 + rnd() * 46, mt[3]);
+          if (rnd() > 0.64) tree(x, 293 + q * 0.87, 60 + rnd() * 63, deep);
+        }
+        for (let edge of [0, 1]) {
+          const xx = edge ? 789 : 11,
+            yy = edge ? 202 : 192;
+          for (let a = -12; a < 55; a++) {
+            let x = xx + (edge ? -a : a);
+            let y = yy + floor(13 * sin(((a + 11) / 60) * 3.14159));
+            rect(x, y, 1, 3, u[0]);
+            if (a % 6 === 0) rect(x, y - 4, 1, 7, u[0]);
+            rect(x, y - 5, 1, 1, mt[3]);
+          }
+          tower(xx, yy + 45, 60, 10, u[0], true);
+          for (let q = 0; q < 7; q++) rect(xx + q - 4, yy, 1, 52 + rnd() * 24, u[0]);
+        }
+        for (let i = 0; i < 250; i++) {
+          let x = floor(rnd() * 800),
+            y = floor(rnd() * 340);
+          if ((x > 56 && x < 744) || y < 130) continue;
+          rect(x, y, 1, 1, mt[2]);
+        }
+        for (let y = 0; y < H; y++)
+          for (let x = 0; x < W; x++) {
+            if (x > 58 && x < 742 && y > 82) continue;
+            let n = noise(x, y),
+              d = x < 172 ? clamp((x - 20) / 44) : clamp((435 - x) / 134) + 0.048 * sin(y * 0.08 + x * 0.01);
+            if ((x < 435 && n < d - 0.008) || (y >= 105 && n < (y - 143) / 235)) rect(x, y, 1, 1, u[0]);
+          }
+
+        const waterline = 59,
+          mid = 567;
+        const localLight = windowLevel(hour);
+        function draw(dest, t) {
+          c = dest.getContext("2d");
+          c.drawImage(skyLayer, 0, 0);
+          if (enabled.has("stars"))
+            for (const [x, y, b, i] of stars) {
+              const a =
+                night * (0.32 + b * 0.68) * (0.72 + 0.24 * sin(t * (0.72 + (i % 11) * 0.097) + i * 2.7));
+              c.globalAlpha = a;
+              rect(x, y, 1, 1, "#edffee");
+              if (b > 0.951) {
+                c.globalAlpha = a * 0.65;
+                rect(x - 1, y, 3, 1, "#b1f7e3");
+                rect(x, y - 2, 1, 5, "#b1f7e3");
+              }
+            }
+          c.globalAlpha = 1;
+          if (enabled.has("clouds"))
+            for (const { x, y, w, i, height, opacity } of clouds) {
+              const cx = ((x + 65 + t * (i % 2 ? 0.76 : 1.55)) % 880) - 65;
+              if (cx + w < 325) continue;
+              c.globalAlpha = opacity * (1 - 0.64 * night) * clamp((abs(cx + w / 2 - sx) - rx) / 25);
+              const color = mix(sky[2], sky[8], 0.31 + 0.47 * (1 - clamp(abs(cx - sx) / 180)));
+              for (let j = 0; j < w; j++) if (height[j]) rect(cx + j, y - height[j], 1, height[j], color);
+              rect(cx - 5, y + 2, w * 0.56, 1, color);
+            }
+          c.globalAlpha = 1;
+          const f = flight(t);
+          if (enabled.has("birds") && sun && night < 0.15 && f >= 0) {
+            c.globalAlpha = smooth(f * 8) * smooth((1 - f) * 8) * (1 - night / 0.15);
+            for (const [i, dx, dy, size] of [
+              [0, 0, 0, 4],
+              [1, -10, 5, 3],
+              [2, -19, 2, 3],
+              [3, -29, 7, 2],
+            ]) {
+              const x = 430 + f * 272 + dx,
+                y = 19 + dy + 4 * sin(f * 6.28 + i * 0.5) - 6 * sin(f * 3.14);
+              const wing = sin(9 * t + i * 1.6);
+              rect(x, y, 2, 1, mt[3]);
+              for (let j = 1; j <= size; j++) {
+                const level = y - j * (0.21 + wing * 0.54);
+                rect(x - j, level, 1, 1, mt[3]);
+                rect(x + j + 1, level, 1, 1, mt[3]);
+              }
+            }
+          }
+          c.globalAlpha = 1;
+          c.drawImage(rockLayer, 0, 0);
+          // A receding shore clips both the mirrored ridge and the highlights.
+          const base = mix(mt[1], sky[5], 0.47),
+            gleam = mix(sky[8], sky[9], 0.5);
+          for (let j = 0; j < 18; j++) {
+            const y = waterline + j,
+              half = 66 - j * 2.46 + sin(j * 3.35) * 4;
+            const left = mid - half,
+              right = mid + half;
+            const mirror = 58 - j;
+            rect(left, y, half * 2, 1, base);
+            c.globalAlpha = 0.53;
+            const offset = enabled.has("water") ? sin(t * 1.4 + j * 2.8) * 2.4 : 0;
+            c.drawImage(
+              rockLayer,
+              floor(left + offset),
+              mirror,
+              floor(half * 2),
+              1,
+              floor(left),
+              y,
+              floor(half * 2),
+              1,
+            );
+            c.globalAlpha = 1;
+            if (!enabled.has("water")) continue;
+            const axis = sx + sin(t * 1.8 + j * 4.7) * (1.7 + j * 0.17);
+            for (let k = 0; k < 6; k++) {
+              let x = axis + (k - 2.5) * (2 + j * 0.24) + 5 * sin(t * 0.84 + j * 3 + k * 7);
+              let w = 2 + 5 * (0.5 + 0.5 * cos(j * 2.2 + k * 5 + t * 1.41));
+              if (x <= left || x + w >= right) continue;
+              c.globalAlpha =
+                (0.16 + 0.6 * (1 - abs(k - 2.5) / 3)) *
+                (0.55 + 0.45 * sin(t * 1.9 + j * 2 + k)) *
+                (1 - j / 24) *
+                smooth((70 - sy) / 32);
+              rect(x, y, w, 1, gleam);
+            }
+            c.globalAlpha = 0.21;
+            const x = mid + sin(j * 21) * half * 0.72 + offset;
+            rect(x, y, 5, 1, sky[7]);
+            c.globalAlpha = 1;
+          }
+          if (enabled.has("windows")) {
+            for (const [x, y, f] of windows) {
+              const a = smooth((localLight - 0.79 * f) / 0.21);
+              if (a <= 0) continue;
+              c.globalAlpha = 0.11 * a;
+              rect(x - 1, y - 1, 3, 4, "#ffb451");
+              c.globalAlpha = 0.96 * a;
+              rect(x, y, 1, 2, f > 0.55 ? "#ffcd87" : "#ffaf55");
+            }
+          }
+          if (enabled.has("fireflies") && night > 0.08) {
+            for (let i = 0; i < 32; i++) {
+              const x = i < 20 ? 415 + ((i * 79) % 323) : i % 2 ? 756 + ((i * 17) % 35) : 9 + ((i * 13) % 36);
+              const y = i < 20 ? 47 + ((i * 23) % 24) : 110 + ((i * 47) % 140);
+              const px = x + 4 * sin(0.61 * t + 1.23 * i) + 2 * cos(t * 0.82 + i * 4),
+                py = y + 3.1 * cos(t * 0.83 + i * 3) + 1.2 * sin(t * 1.05 + i);
+              if (px > 493 && px < 640) continue;
+              const a =
+                smooth((night - 0.08) / 0.65) *
+                smooth((sin(t * (0.54 + (i % 7) * 0.115) + i * 7.7) + 0.28) / 1.28);
+              c.globalAlpha = 0.07 * a;
+              rect(px - 2, py - 2, 5, 5, "#a7ff71");
+              c.globalAlpha = 0.23 * a;
+              rect(px - 1, py - 1, 3, 3, "#9bff83");
+              c.globalAlpha = 0.96 * a;
+              rect(px, py, 1, 1, "#edffad");
+            }
+          }
+          c.globalAlpha = 1;
+        }
+        return draw;
+      }
+      const art = $("#art"),
+        detail = $("#detail"),
+        freeze = $("#freeze"),
+        replay = $("#flock");
+      let activeScene = null,
+        seconds = 0,
+        motion = !matchMedia("(prefers-reduced-motion: reduce)").matches;
+      let lastTime = performance.now(),
+        motionTimer;
+      function composite() {
+        if (!activeScene) return;
+        activeScene(art, seconds);
+        detail.getContext("2d").drawImage(art, 374, 0, 398, 76, 0, 0, 398, 76);
+      }
+      function tick() {
+        clearTimeout(motionTimer);
+        if (!motion || document.hidden || $(".viewport")?.classList.contains("old")) return;
+        const now = performance.now();
+        seconds += Math.min(0.2, (now - lastTime) / 1000);
+        lastTime = now;
+        if (mode !== "play") composite();
+        motionTimer = setTimeout(tick, 67);
+      }
+      function motionState(on) {
+        motion = on;
+        freeze.textContent = on ? "Pause motion" : "Resume motion";
+        freeze.setAttribute("aria-pressed", String(!on));
+        lastTime = performance.now();
+        tick();
+      }
+      freeze.onclick = () => motionState(!motion);
+      replay.onclick = () => {
+        seconds = 3;
+        setMode("manual");
+        show(750);
+        motionState(true);
+      };
+      for (const [i, input] of $$("#checks input").entries()) {
+        input.onchange = () => {
+          if (input.checked) enabled.add(effects[i]);
+          else enabled.delete(effects[i]);
+          composite();
+        };
+      }
+      document.addEventListener("visibilitychange", () => {
+        lastTime = performance.now();
+        tick();
+      });
+
+      let minute = 750,
+        mode = "manual",
+        timer = 0;
+      function show(m) {
+        minute = m;
+        $("#slider").value = m;
+        $("#time").textContent = [Math.floor(m / 60), m % 60]
+          .map((x) => String(x).padStart(2, "0"))
+          .join(":");
+        activeScene = buildScene(m);
+        composite();
+      }
+      function setMode(state) {
+        clearTimeout(timer);
+        mode = state;
+        $("#play").textContent = state === "play" ? "Pause clock" : "Play 24 h";
+        $("#now").setAttribute("aria-pressed", String(state === "local"));
+        const start = performance.now(),
+          from = minute;
+        function update() {
+          if (mode === "local") {
+            const d = new Date();
+            show(d.getHours() * 60 + d.getMinutes());
+            timer = setTimeout(update, 60010 - d.getSeconds() * 1000 - d.getMilliseconds());
+          } else if (mode === "play") {
+            const dt = performance.now() - start;
+            if (dt >= 30000) {
+              show(from);
+              setMode("manual");
+              return;
+            }
+            show((from + Math.floor(dt * 0.048)) % 1440);
+            timer = setTimeout(update, 66);
+          }
+        }
+        update();
+      }
+      for (const button of $$("[data-m]"))
+        button.onclick = () => {
+          setMode("manual");
+          show(+button.dataset.m);
+        };
+      $("#slider").oninput = (e) => {
+        setMode("manual");
+        show(+e.target.value);
+      };
+      $("#now").onclick = () => setMode("local");
+      $("#play").onclick = () => setMode(mode === "play" ? "manual" : "play");
+      function verify() {
+        const errors = [];
+        function check(ok, what) {
+          if (!ok) errors.push(what);
+        }
+        const saved = [...enabled],
+          canvas = layer(),
+          g = canvas.getContext("2d", { willReadFrequently: true });
+        const pixels = (render, t) => {
+          render(canvas, t);
+          return new Uint32Array(g.getImageData(374, 0, 398, 76).data.buffer);
+        };
+        const diff = (a, b) => a.reduce((n, x, i) => n + (x !== b[i]), 0);
+        try {
+          effects.forEach((name) => enabled.add(name));
+          const day = buildScene(750),
+            night = buildScene(1380);
+          check(!diff(pixels(day, 8), pixels(buildScene(750), 8)), "Unstable geometry");
+          for (const [name, render, t] of [
+            ["clouds", day, 1],
+            ["birds", day, 8],
+            ["windows", night, 1],
+            ["stars", night, 1],
+            ["fireflies", night, 1],
+            ["water", day, 1],
+          ]) {
+            const a = pixels(render, t),
+              b = pixels(render, t + 2);
+            enabled.delete(name);
+            const p = pixels(render, t),
+              q = pixels(render, t + 2);
+            enabled.add(name);
+            check(diff(a, p) > 0, name + " missing from header");
+            if (name !== "windows")
+              check(
+                a.some((v, i) => (v !== p[i] || b[i] !== q[i]) && v !== b[i]),
+                name + " frozen",
+              );
+          }
+          const absent = (name, render, t) => {
+            const a = pixels(render, t);
+            enabled.delete(name);
+            const b = pixels(render, t);
+            enabled.add(name);
+            check(!diff(a, b), name + " active outside its interval");
+          };
+          for (const n of ["windows", "stars", "fireflies"]) absent(n, day, 8);
+          absent("birds", night, 8);
+          absent("birds", day, 22);
+          const counts = [1120, 1190, 1260, 1380].map((m) => {
+            const r = buildScene(m);
+            const a = pixels(r, 0);
+            enabled.delete("windows");
+            const b = pixels(r, 0);
+            enabled.add("windows");
+            return diff(a, b);
+          });
+          check(
+            counts[0] === 0 && counts[1] > 0 && counts[2] > counts[1] && counts[3] >= counts[2],
+            "Tower sequence " + counts,
+          );
+          check(!diff(pixels(buildScene(1439), 1), pixels(buildScene(0), 1)), "Midnight discontinuity");
+        } finally {
+          enabled.clear();
+          saved.forEach((v) => enabled.add(v));
+        }
+        return errors;
+      }
+      $("#verify").onclick = () => {
+        const errors = verify();
+        $("#result").textContent = errors.length ? errors.join(", ") : "All checks passed";
+      };
+      show(minute);
+      motionState(motion);
+    </script>
+  </body>
+</html>

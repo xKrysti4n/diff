@@ -138,6 +138,44 @@ pub fn restore_and_focus_window(main_hwnd: isize) {
     }
 }
 
+/// Returns true when the native window is visible and not minimized (iconic).
+pub fn is_window_visible_and_not_minimized(main_hwnd: isize) -> bool {
+    #[cfg(windows)]
+    {
+        if main_hwnd == 0 {
+            return true;
+        }
+        imp::is_hwnd_visible_and_restored(main_hwnd)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = main_hwnd;
+        true
+    }
+}
+
+/// Returns true when the user disabled OS client-area animations (reduced motion)
+/// or explicitly set `DIFF_REDUCED_MOTION=1`.
+pub fn prefers_reduced_motion() -> bool {
+    if let Ok(raw) = std::env::var("DIFF_REDUCED_MOTION") {
+        let trimmed = raw.trim();
+        if trimmed == "1" || trimmed.eq_ignore_ascii_case("true") {
+            return true;
+        }
+        if trimmed == "0" || trimmed.eq_ignore_ascii_case("false") {
+            return false;
+        }
+    }
+    #[cfg(windows)]
+    {
+        imp::os_prefers_reduced_motion()
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
 #[cfg(windows)]
 pub fn spawn_tray(
     main_hwnd: isize,
@@ -184,13 +222,14 @@ mod imp {
     use windows::Win32::UI::WindowsAndMessaging::{
         AppendMenuW, CreateIconFromResourceEx, CreatePopupMenu, CreateWindowExW, DefWindowProcW,
         DestroyIcon, DestroyMenu, DestroyWindow, DispatchMessageW, EVENT_SYSTEM_MINIMIZESTART,
-        GetCursorPos, GetMessageW, HICON, ICON_BIG, ICON_SMALL, IDI_APPLICATION, LR_DEFAULTCOLOR,
-        LoadIconW, MF_SEPARATOR, MF_STRING, MSG, PostMessageW, PostQuitMessage, RegisterClassW,
-        SW_HIDE, SW_RESTORE, SW_SHOW, SendMessageW, SetForegroundWindow, ShowWindow,
-        TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage,
-        WINDOW_EX_STYLE, WINDOW_STYLE, WINEVENT_OUTOFCONTEXT, WM_APP, WM_CLOSE, WM_COMMAND,
-        WM_CONTEXTMENU, WM_DESTROY, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_RBUTTONUP, WM_SETICON,
-        WNDCLASSW,
+        GetCursorPos, GetMessageW, HICON, ICON_BIG, ICON_SMALL, IDI_APPLICATION, IsIconic,
+        IsWindowVisible, LR_DEFAULTCOLOR, LoadIconW, MF_SEPARATOR, MF_STRING, MSG, PostMessageW,
+        PostQuitMessage, RegisterClassW, SPI_GETCLIENTAREAANIMATION, SW_HIDE, SW_RESTORE, SW_SHOW,
+        SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SendMessageW, SetForegroundWindow, ShowWindow,
+        SystemParametersInfoW, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RIGHTBUTTON, TrackPopupMenu,
+        TranslateMessage, WINDOW_EX_STYLE, WINDOW_STYLE, WINEVENT_OUTOFCONTEXT, WM_APP, WM_CLOSE,
+        WM_COMMAND, WM_CONTEXTMENU, WM_DESTROY, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_RBUTTONUP,
+        WM_SETICON, WNDCLASSW,
     };
     use windows::core::PCWSTR;
 
@@ -252,6 +291,27 @@ mod imp {
             let _ = ShowWindow(hwnd, SW_RESTORE);
             let _ = SetForegroundWindow(hwnd);
         }
+    }
+
+    pub fn is_hwnd_visible_and_restored(raw: isize) -> bool {
+        unsafe {
+            let hwnd = HWND(raw as *mut c_void);
+            IsWindowVisible(hwnd).as_bool() && !IsIconic(hwnd).as_bool()
+        }
+    }
+
+    pub fn os_prefers_reduced_motion() -> bool {
+        let mut animations_enabled: i32 = 1;
+        let ok = unsafe {
+            SystemParametersInfoW(
+                SPI_GETCLIENTAREAANIMATION,
+                0,
+                Some((&mut animations_enabled as *mut i32).cast::<c_void>()),
+                SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+            )
+            .is_ok()
+        };
+        ok && animations_enabled == 0
     }
 
     pub fn post_destroy(tray_raw: isize) {

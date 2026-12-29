@@ -1,5 +1,6 @@
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
@@ -365,6 +366,39 @@ pub fn verify_artifact_signature(
     })
 }
 
+/// Verifies an in-memory signed file (for example a Velopack `releases.*.json` feed)
+/// against its detached `.sig` envelope and a pinned Ed25519 public key.
+pub fn verify_signed_bytes(
+    file_name: &str,
+    bytes: &[u8],
+    signature_json: &[u8],
+    trusted_public_key: &str,
+) -> Result<VerifiedArtifact, String> {
+    let envelope =
+        verify_signature_envelope_metadata(file_name, signature_json, trusted_public_key)?;
+    if bytes.is_empty() {
+        return Err("Signed payload is empty; rejecting update.".into());
+    }
+    if bytes.len() as u64 != envelope.size {
+        return Err(format!(
+            "Signed payload size mismatch (got {} bytes, signed {} bytes).",
+            bytes.len(),
+            envelope.size
+        ));
+    }
+    let mut hasher = Sha256Context::new(&SHA256);
+    hasher.update(bytes);
+    let actual_sha256 = hex_encode_lower(hasher.finish().as_ref());
+    if actual_sha256 != envelope.sha256 {
+        return Err("Signed payload SHA-256 digest does not match signed metadata.".into());
+    }
+    Ok(VerifiedArtifact {
+        file: envelope.file,
+        size: envelope.size,
+        sha256: actual_sha256,
+    })
+}
+
 pub fn parse_semver(raw: &str) -> Option<(u64, u64, u64)> {
     let clean = raw
         .trim()
@@ -500,6 +534,11 @@ async fn check_latest_via_redirect(
 }
 
 pub async fn check_latest_release() -> Result<Option<ReleaseInfo>, String> {
+    if is_velopack_installed() {
+        return tokio::task::spawn_blocking(velopack_check_latest_sync)
+            .await
+            .map_err(|err| format!("Update check task failed: {err}"))?;
+    }
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(10))
         .user_agent(format!("diff-desktop/{}", env!("CARGO_PKG_VERSION")))
@@ -615,6 +654,360 @@ pub async fn check_latest_release() -> Result<Option<ReleaseInfo>, String> {
     }))
 }
 
+const VELOPACK_REPO: &str = "xKrysti4n/diff";
+const VELOPACK_FEED_BASE: &str = "https://github.com/xKrysti4n/diff/releases/latest/download";
+
+static VELOPACK_PENDING: OnceLock<Mutex<Option<velopack::UpdateInfo>>> = OnceLock::new();
+
+fn velopack_pending_cell() -> &'static Mutex<Option<velopack::UpdateInfo>> {
+    VELOPACK_PENDING.get_or_init(|| Mutex::new(None))
+}
+
+fn is_safe_velopack_path_segment(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 200
+        && !value.contains("..")
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_' | b'+'))
+}
+
+fn velopack_http_options() -> velopack::download::HttpOptions {
+    velopack::download::HttpOptions {
+        Headers: vec![velopack::download::HttpHeader {
+            Name: "User-Agent".to_string(),
+            Value: format!("diff-desktop/{}", env!("CARGO_PKG_VERSION")),
+        }],
+        TimeoutMilliseconds: 120_000,
+    }
+}
+
+/// Velopack update source backed by the release feed signed with the pinned Ed25519 key.
+///
+/// The feed (`releases.<channel>.json`) and its detached `.sig` are verified BEFORE parsing,
+/// and package downloads are resolved by version tag so delta chains can reference older
+/// releases. Velopack itself additionally verifies every package's size and SHA-256 against
+/// the signed feed.
+struct SignedFeedSource {
+    base_url: String,
+    download_base_url: String,
+    public_key: String,
+}
+
+impl SignedFeedSource {
+    fn new(base_url: &str, public_key: String) -> Self {
+        Self::with_download_base(
+            base_url,
+            "https://github.com/xKrysti4n/diff/releases/download",
+            public_key,
+        )
+    }
+
+    fn with_download_base(base_url: &str, download_base_url: &str, public_key: String) -> Self {
+        Self {
+            base_url: base_url.trim_end_matches('/').to_string(),
+            download_base_url: download_base_url.trim_end_matches('/').to_string(),
+            public_key,
+        }
+    }
+}
+
+impl velopack::sources::UpdateSource for SignedFeedSource {
+    fn get_release_feed(
+        &self,
+        channel: &str,
+        _app: &velopack::bundle::Manifest,
+        _staged_user_id: &str,
+    ) -> Result<velopack::VelopackAssetFeed, velopack::Error> {
+        if !is_safe_velopack_path_segment(channel) {
+            return Err(velopack::Error::Other(
+                "Unsafe Velopack update channel name.".to_string(),
+            ));
+        }
+        let feed_name = format!("releases.{channel}.json");
+        let feed_url = format!("{}/{feed_name}", self.base_url);
+        let sig_url = format!("{feed_url}.sig");
+        let options = velopack_http_options();
+        let signature_json = velopack::download::download_url_as_string(&sig_url, Some(&options))?;
+        let feed_json = velopack::download::download_url_as_string(&feed_url, Some(&options))?;
+        verify_signed_bytes(
+            &feed_name,
+            feed_json.as_bytes(),
+            signature_json.as_bytes(),
+            &self.public_key,
+        )
+        .map_err(|err| velopack::Error::Other(format!("Signed Velopack feed rejected: {err}")))?;
+        Ok(serde_json::from_str::<velopack::VelopackAssetFeed>(
+            &feed_json,
+        )?)
+    }
+
+    fn download_release_entry(
+        &self,
+        asset: &velopack::VelopackAsset,
+        local_file: &Path,
+        progress_sender: Option<std::sync::mpsc::Sender<i16>>,
+    ) -> Result<(), velopack::Error> {
+        if !is_safe_velopack_path_segment(&asset.Version)
+            || !is_safe_velopack_path_segment(&asset.FileName)
+        {
+            return Err(velopack::Error::InvalidPackage(
+                "Unsafe Velopack asset metadata in signed feed.".to_string(),
+            ));
+        }
+        let tag = format!("v{}", asset.Version);
+        let url = format!("{}/{tag}/{}", self.download_base_url, asset.FileName);
+        let options = velopack_http_options();
+        velopack::download::download_url_to_file(
+            &url,
+            local_file,
+            Some(&options),
+            move |percent| {
+                if let Some(sender) = &progress_sender {
+                    let _ = sender.send(percent);
+                }
+            },
+        )?;
+        Ok(())
+    }
+}
+
+pub fn is_velopack_installed() -> bool {
+    velopack::UpdateManager::new(velopack::sources::NoneSource {}, None, None).is_ok()
+}
+
+fn velopack_manager() -> Result<velopack::UpdateManager, String> {
+    let feed_override = std::env::var("DIFF_VELOPACK_FEED_BASE")
+        .ok()
+        .map(|value| value.trim().trim_end_matches('/').to_string())
+        .filter(|value| !value.is_empty());
+    let download_override = std::env::var("DIFF_VELOPACK_DOWNLOAD_BASE")
+        .ok()
+        .map(|value| value.trim().trim_end_matches('/').to_string())
+        .filter(|value| !value.is_empty());
+    let public_key = configured_public_key().to_string();
+    let source = match (feed_override, download_override) {
+        (None, None) => SignedFeedSource::new(VELOPACK_FEED_BASE, public_key),
+        (feed_base, download_base) => SignedFeedSource::with_download_base(
+            feed_base.as_deref().unwrap_or(VELOPACK_FEED_BASE),
+            download_base
+                .as_deref()
+                .unwrap_or("https://github.com/xKrysti4n/diff/releases/download"),
+            public_key,
+        ),
+    };
+    let explicit_channel = std::env::var("DIFF_UPDATE_CHANNEL")
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty());
+    let options = velopack::UpdateOptions {
+        ExplicitChannel: explicit_channel,
+        ..Default::default()
+    };
+    velopack::UpdateManager::new(source, Some(options), None)
+        .map_err(|err| format!("Velopack update manager is unavailable: {err}"))
+}
+
+fn velopack_check_latest_sync() -> Result<Option<ReleaseInfo>, String> {
+    let manager = velopack_manager()?;
+    let update_check = manager
+        .check_for_updates()
+        .map_err(|err| format!("Velopack update check failed: {err}"))?;
+    match update_check {
+        velopack::UpdateCheck::RemoteIsEmpty | velopack::UpdateCheck::NoUpdateAvailable => Ok(None),
+        velopack::UpdateCheck::UpdateAvailable(info) => {
+            let info = *info;
+            let target = info.TargetFullRelease.clone();
+            let version = target.Version.clone();
+            let notes = if target.NotesMarkdown.trim().is_empty() {
+                None
+            } else {
+                Some(target.NotesMarkdown.clone())
+            };
+            let html_url = Some(format!(
+                "https://github.com/{VELOPACK_REPO}/releases/tag/v{version}"
+            ));
+            let asset_name = Some(target.FileName.clone());
+            {
+                let mut guard = velopack_pending_cell()
+                    .lock()
+                    .map_err(|_| "Velopack pending update lock poisoned.".to_string())?;
+                *guard = Some(info);
+            }
+            Ok(Some(ReleaseInfo {
+                version,
+                notes,
+                html_url,
+                download_url: Some("velopack://update".to_string()),
+                signature_url: None,
+                asset_name,
+                is_installer: true,
+            }))
+        }
+    }
+}
+
+fn velopack_download_pending<F: FnMut(u8) + Send>(mut on_progress: F) -> Result<(), String> {
+    let info = {
+        let existing = velopack_pending_cell()
+            .lock()
+            .ok()
+            .and_then(|guard| guard.clone());
+        match existing {
+            Some(info) => info,
+            None => {
+                velopack_check_latest_sync()?;
+                velopack_pending_cell()
+                    .lock()
+                    .ok()
+                    .and_then(|guard| guard.clone())
+                    .ok_or_else(|| "No Velopack update is available to download.".to_string())?
+            }
+        }
+    };
+    let manager = velopack_manager()?;
+    let (tx, rx) = std::sync::mpsc::channel::<i16>();
+    std::thread::scope(|scope| {
+        let forward = scope.spawn(move || {
+            while let Ok(percent) = rx.recv() {
+                on_progress(percent.clamp(0, 100) as u8);
+            }
+        });
+        let result = manager.download_updates(&info, Some(tx));
+        let _ = forward.join();
+        result.map_err(|err| format!("Velopack update download failed: {err}"))
+    })
+}
+
+fn velopack_apply_pending() -> Result<(), String> {
+    let asset = {
+        let existing = velopack_pending_cell()
+            .lock()
+            .ok()
+            .and_then(|guard| guard.as_ref().map(|info| info.TargetFullRelease.clone()));
+        match existing {
+            Some(asset) => asset,
+            None => {
+                velopack_check_latest_sync()?;
+                velopack_pending_cell()
+                    .lock()
+                    .ok()
+                    .and_then(|guard| guard.as_ref().map(|info| info.TargetFullRelease.clone()))
+                    .ok_or_else(|| "No Velopack update is pending.".to_string())?
+            }
+        }
+    };
+    let manager = velopack_manager()?;
+    manager
+        .wait_exit_then_apply_updates(asset.clone(), true, true, Vec::<String>::new())
+        .map_err(|err| format!("Failed to launch Velopack updater: {err}"))?;
+    info!(
+        version = %asset.Version,
+        "Launched Velopack updater; waiting for application exit"
+    );
+    Ok(())
+}
+
+#[cfg(windows)]
+fn run_velopack_hook_powershell(script: &str) {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let hook_dir = std::env::current_exe()
+        .ok()
+        .and_then(|path| path.parent().map(Path::to_path_buf))
+        .unwrap_or_default();
+    let _ = std::process::Command::new("powershell.exe")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-WindowStyle",
+            "Hidden",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-Command",
+            script,
+        ])
+        .env("DIFF_HOOK_DIR", &hook_dir)
+        .env("DIFF_HOOK_PID", std::process::id().to_string())
+        .creation_flags(CREATE_NO_WINDOW)
+        .status();
+}
+
+#[cfg(windows)]
+fn velopack_stop_companion_processes() {
+    run_velopack_hook_powershell(
+        r#"
+$hookDir = $env:DIFF_HOOK_DIR
+$selfPid = [int]$env:DIFF_HOOK_PID
+if ($hookDir) {
+    $prefix = $hookDir.TrimEnd('\') + '\'
+    Get-Process -Name 'diff-desktop','diff-service','diff-overlay' -ErrorAction SilentlyContinue | ForEach-Object {
+        if ($_.Id -eq $selfPid) { return }
+        $path = $null
+        try { $path = $_.Path } catch {}
+        if ($path -and $path.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) {
+            try { Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue } catch {}
+        }
+    }
+}
+"#,
+    );
+}
+
+#[cfg(windows)]
+fn velopack_before_uninstall_hook() {
+    velopack_stop_companion_processes();
+    run_velopack_hook_powershell(
+        r#"
+$shimDir = Join-Path $env:LOCALAPPDATA 'diff\bin'
+Remove-Item -LiteralPath (Join-Path $shimDir 'diff.cmd') -Force -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath (Join-Path $shimDir 'diff-app.cmd') -Force -ErrorAction SilentlyContinue
+if ((Test-Path -LiteralPath $shimDir) -and -not (Get-ChildItem -LiteralPath $shimDir -Force -ErrorAction SilentlyContinue)) {
+    Remove-Item -LiteralPath $shimDir -Force -ErrorAction SilentlyContinue
+}
+try {
+    $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true)
+    if ($key) {
+        try {
+            $rawPath = [string]$key.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+            if ($rawPath) {
+                $kind = $key.GetValueKind('Path')
+                $kept = @()
+                $changed = $false
+                foreach ($entry in ($rawPath -split ';')) {
+                    if ([string]::IsNullOrWhiteSpace($entry)) { continue }
+                    if ($entry.Trim().TrimEnd('\') -ieq $shimDir.TrimEnd('\')) { $changed = $true; continue }
+                    $kept += $entry
+                }
+                if ($changed) {
+                    $key.SetValue('Path', ($kept -join ';'), $kind)
+                }
+            }
+        } finally {
+            $key.Close()
+        }
+    }
+} catch {}
+"#,
+    );
+}
+
+/// Initializes Velopack startup hooks. Must be called as the first statement in `main()`.
+pub fn init_velopack() {
+    #[cfg(windows)]
+    let mut app = velopack::VelopackApp::build()
+        .set_auto_apply_on_startup(false)
+        .on_before_update_fast_callback(|_| {
+            velopack_stop_companion_processes();
+        })
+        .on_before_uninstall_fast_callback(|_| {
+            velopack_before_uninstall_hook();
+        });
+    #[cfg(not(windows))]
+    let mut app = velopack::VelopackApp::build().set_auto_apply_on_startup(false);
+    app.run();
+}
+
 /// Downloads an update package and its detached `.sig` file into `%TEMP%\diff-updates`,
 /// verifies the Ed25519 signature and SHA-256 digest against the trusted public key,
 /// and deletes any unverified/corrupted files immediately on failure.
@@ -622,11 +1015,28 @@ pub async fn download_and_verify_update<F>(
     download_url: &str,
     signature_url: Option<&str>,
     asset_name: &str,
-    mut on_progress: F,
+    on_progress: F,
 ) -> Result<PathBuf, String>
 where
     F: FnMut(u8) + Send,
 {
+    if download_url.starts_with("velopack://") {
+        let multi_thread = tokio::runtime::Handle::try_current()
+            .map(|handle| {
+                matches!(
+                    handle.runtime_flavor(),
+                    tokio::runtime::RuntimeFlavor::MultiThread
+                )
+            })
+            .unwrap_or(false);
+        if multi_thread {
+            tokio::task::block_in_place(|| velopack_download_pending(on_progress))?;
+        } else {
+            velopack_download_pending(on_progress)?;
+        }
+        return Ok(PathBuf::from("velopack://pending"));
+    }
+    let mut on_progress = on_progress;
     let trusted_key = configured_public_key();
     // Fail fast before downloading large payloads if key configuration is broken.
     let _ = parse_verifying_key(trusted_key)?;
@@ -957,6 +1367,9 @@ Start-Sleep -Milliseconds 250
 
 #[cfg(windows)]
 pub fn launch_self_update(downloaded_path: &Path, is_installer: bool) -> Result<(), String> {
+    if is_velopack_installed() {
+        return velopack_apply_pending();
+    }
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
@@ -1313,5 +1726,147 @@ mod tests {
         assert!(updates_dir.join("last-update-error.log").exists());
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn signed_velopack_feed_bytes_verify_and_reject_tamper() {
+        let signing_key = Ed25519KeyPair::from_seed_unchecked(&[9u8; 32]).unwrap();
+        let pub_b64 = signing_key_public_base64(&signing_key);
+        let dir = test_temp_dir("feed");
+        let feed_path = dir.join("releases.win.json");
+        let feed = br#"{"Assets":[]}"#;
+        std::fs::write(&feed_path, feed).unwrap();
+        let envelope = sign_artifact(&feed_path, "releases.win.json", &signing_key).unwrap();
+        let sig_json = serde_json::to_vec(&envelope).unwrap();
+
+        let verified = verify_signed_bytes("releases.win.json", feed, &sig_json, &pub_b64)
+            .expect("signed feed bytes must verify");
+        assert_eq!(verified.file, "releases.win.json");
+        assert!(verify_signed_bytes("releases.win.json", b"{}", &sig_json, &pub_b64).is_err());
+        assert!(verify_signed_bytes("releases.win.json", feed, b"", &pub_b64).is_err());
+        let mut tampered = feed.to_vec();
+        tampered[0] = b'X';
+        assert!(verify_signed_bytes("releases.win.json", &tampered, &sig_json, &pub_b64).is_err());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn spawn_feed_server(
+        feed: Vec<u8>,
+        sig: Vec<u8>,
+        package: Vec<u8>,
+        expected_requests: usize,
+    ) -> (String, String, std::thread::JoinHandle<()>) {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = std::thread::spawn(move || {
+            for stream in listener.incoming().take(expected_requests) {
+                let Ok(mut stream) = stream else { continue };
+                let mut buf = [0u8; 4096];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                let request = String::from_utf8_lossy(&buf[..n]);
+                let path = request.split_whitespace().nth(1).unwrap_or("/");
+                let body: &[u8] = if path == "/releases.win.json" {
+                    &feed
+                } else if path == "/releases.win.json.sig" {
+                    &sig
+                } else if path == "/download/v0.0.10/diff-companion-0.0.10-full.nupkg" {
+                    &package
+                } else {
+                    b"not found"
+                };
+                let status = if body == b"not found" {
+                    "404 Not Found"
+                } else {
+                    "200 OK"
+                };
+                let header = format!(
+                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = stream.write_all(header.as_bytes());
+                let _ = stream.write_all(body);
+            }
+        });
+        (
+            format!("http://{addr}"),
+            format!("http://{addr}/download"),
+            handle,
+        )
+    }
+
+    #[test]
+    fn signed_velopack_feed_source_and_update_manager_download() {
+        let signing_key = Ed25519KeyPair::from_seed_unchecked(&[10u8; 32]).unwrap();
+        let pub_b64 = signing_key_public_base64(&signing_key);
+        let package = b"synthetic-velopack-nupkg-bytes".to_vec();
+        let sha256 = {
+            let mut ctx = Sha256Context::new(&SHA256);
+            ctx.update(&package);
+            hex_encode_lower(ctx.finish().as_ref())
+        };
+        let feed = format!(
+            r#"{{"Assets":[{{"PackageId":"diff-companion","Version":"0.0.10","Type":"Full","FileName":"diff-companion-0.0.10-full.nupkg","SHA1":"","SHA256":"{sha256}","Size":{}}}]}}"#,
+            package.len()
+        )
+        .into_bytes();
+        let dir = test_temp_dir("velopack-feed");
+        let feed_path = dir.join("releases.win.json");
+        std::fs::write(&feed_path, &feed).unwrap();
+        let sig = sign_artifact(&feed_path, "releases.win.json", &signing_key).unwrap();
+        let sig_bytes = serde_json::to_vec(&sig).unwrap();
+
+        let (feed_base, download_base, server) =
+            spawn_feed_server(feed.clone(), sig_bytes.clone(), package.clone(), 3);
+        let root = dir.join("install");
+        let current = root.join("current");
+        let packages = root.join("packages");
+        std::fs::create_dir_all(&current).unwrap();
+        std::fs::create_dir_all(&packages).unwrap();
+        let manifest_xml = r#"<?xml version="1.0" encoding="utf-8"?><package xmlns="http://schemas.microsoft.com/packaging/2010/07/nuspec.xsd"><metadata><id>diff-companion</id><title>diff</title><description>diff</description><authors>diff contributors</authors><version>0.0.9</version><channel>win</channel><mainExe>diff-desktop.exe</mainExe><os>win</os><rid>win</rid></metadata></package>"#;
+        std::fs::write(current.join("sq.version"), manifest_xml).unwrap();
+        std::fs::write(root.join("Update.exe"), b"stub").unwrap();
+        let locator = velopack::locator::VelopackLocatorConfig {
+            RootAppDir: root.clone(),
+            UpdateExePath: root.join("Update.exe"),
+            PackagesDir: packages.clone(),
+            ManifestPath: current.join("sq.version"),
+            CurrentBinaryDir: current.clone(),
+            IsPortable: false,
+        };
+        let source =
+            SignedFeedSource::with_download_base(&feed_base, &download_base, pub_b64.clone());
+        let manager = velopack::UpdateManager::new(
+            source,
+            Some(velopack::UpdateOptions {
+                ExplicitChannel: Some("win".into()),
+                ..Default::default()
+            }),
+            Some(locator.clone()),
+        )
+        .unwrap();
+        let check = manager.check_for_updates().unwrap();
+        let velopack::UpdateCheck::UpdateAvailable(info) = check else {
+            panic!("expected an available update from the signed feed");
+        };
+        assert_eq!(info.TargetFullRelease.Version, "0.0.10");
+        manager.download_updates(&info, None).unwrap();
+        let downloaded = packages.join("diff-companion-0.0.10-full.nupkg");
+        assert_eq!(std::fs::read(&downloaded).unwrap(), package);
+        server.join().unwrap();
+
+        // A feed modified after signing (same old .sig) must be rejected before parsing.
+        let mut tampered_feed = feed.clone();
+        tampered_feed.extend_from_slice(b" ");
+        let (bad_feed_base, bad_download_base, bad_server) =
+            spawn_feed_server(tampered_feed, sig_bytes, package, 2);
+        let bad_source =
+            SignedFeedSource::with_download_base(&bad_feed_base, &bad_download_base, pub_b64);
+        let bad_manager = velopack::UpdateManager::new(bad_source, None, Some(locator)).unwrap();
+        assert!(bad_manager.check_for_updates().is_err());
+        bad_server.join().unwrap();
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

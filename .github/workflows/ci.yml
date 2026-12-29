@@ -23,12 +23,23 @@ jobs:
       - name: Setup Rust components
         run: rustup component add clippy rustfmt
 
+      - name: Setup .NET SDK for Velopack vpk
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
       - name: Install cargo-nextest
         uses: taiki-e/install-action@nextest
 
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-deny
+
+      - name: Install Velopack CLI
+        shell: pwsh
+        run: |
+          dotnet tool install --tool-path "$env:RUNNER_TEMP\vpk" vpk --version 1.2.161
+          "VPK_EXE=$env:RUNNER_TEMP\vpk\vpk.exe" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
       - uses: swatinem/rust-cache@v2
         with:
@@ -52,8 +63,19 @@ jobs:
       - name: Build release bundle
         run: cargo build-bundle
 
-      - name: Compile installer and verify portable archive
-        run: ./scripts/package.ps1 -Version 0.0.0-ci
+      - name: Test installer bootstrap helpers and release manifests
+        shell: pwsh
+        run: ./scripts/test-installer.ps1
+
+      - name: Compile legacy installer, pack Velopack release, and verify portable archive
+        shell: pwsh
+        run: ./scripts/package.ps1 -Version 0.0.1-ci
+
+      - name: Generate and validate Winget manifest
+        shell: pwsh
+        run: |
+          ./scripts/generate-winget-manifest.ps1 -Version 0.0.1-ci -InstallerPath dist/velopack/diff-companion-win-Setup.exe -OutputDir dist/winget
+          winget validate --manifest dist/winget/x/xKrysti4n/diff/0.0.1-ci
 
       - name: Verify update signing and bootstrap Ed25519 verifier with isolated test key
         shell: pwsh
@@ -69,9 +91,12 @@ jobs:
           & .\target\release\diff-sign.exe check-key --key-env CI_TEST_SIGNING_KEY --pubkey $pubKey
           if ($LASTEXITCODE -ne 0) { throw "check-key failed" }
 
-          $setup = "dist/diff-0.0.0-ci-setup.exe"
-          $zip = "dist/diff-0.0.0-ci-windows-x86_64-portable.zip"
-          foreach ($artifact in @($setup, $zip)) {
+          $legacySetup = "dist/diff-0.0.1-ci-setup.exe"
+          $legacyZip = "dist/diff-0.0.1-ci-windows-x86_64-portable.zip"
+          $velopackSetup = "dist/velopack/diff-companion-win-Setup.exe"
+          $velopackPortable = "dist/velopack/diff-companion-win-Portable.zip"
+          $velopackFeed = "dist/velopack/releases.win.json"
+          foreach ($artifact in @($legacySetup, $legacyZip, $velopackSetup, $velopackPortable, $velopackFeed)) {
             & .\target\release\diff-sign.exe sign $artifact --key-env CI_TEST_SIGNING_KEY
             if ($LASTEXITCODE -ne 0) { throw "Failed to sign $artifact" }
             & .\target\release\diff-sign.exe verify $artifact "$artifact.sig" --pubkey $pubKey
@@ -81,5 +106,16 @@ jobs:
           $env:DIFF_INSTALLER_LIB_ONLY = "1"
           . .\install.ps1
           Remove-Item Env:DIFF_INSTALLER_LIB_ONLY
-          Verify-DiffSignedArtifact -ArtifactPath $setup -SigPath "$setup.sig" -ExpectedFileName (Split-Path -Leaf $setup) -TrustedPublicKey $pubKey
+          Verify-DiffSignedArtifact -ArtifactPath $legacySetup -SigPath "$legacySetup.sig" -ExpectedFileName (Split-Path -Leaf $legacySetup) -TrustedPublicKey $pubKey
+          Verify-DiffSignedArtifact -ArtifactPath $velopackSetup -SigPath "$velopackSetup.sig" -ExpectedFileName (Split-Path -Leaf $velopackSetup) -TrustedPublicKey $pubKey
+          Verify-DiffSignedArtifact -ArtifactPath $velopackFeed -SigPath "$velopackFeed.sig" -ExpectedFileName "releases.win.json" -TrustedPublicKey $pubKey
+
+          $latest = Get-Content -LiteralPath dist/latest.json -Raw | ConvertFrom-Json
+          if ($latest.version -ne "0.0.1-ci") { throw "latest.json version mismatch" }
+          $manifestRelease = ConvertFrom-DiffReleaseManifest -Manifest $latest
+          if ($manifestRelease.Mode -ne "velopack") { throw "latest.json did not select Velopack" }
+
+          $scoop = Get-Content -LiteralPath bucket/diff.json -Raw | ConvertFrom-Json
+          if ($scoop.version -notmatch '^\d+\.\d+\.\d+') { throw "Invalid Scoop manifest version" }
+
           Write-Output "CI isolated signing & bootstrap Ed25519 verification passed."

@@ -4,8 +4,9 @@
 use diff_types::AppPhase;
 use diff_ui::{
     ACCENT_EMERALD, ACCENT_GOLD, ACCENT_RED, DANGER_CLOSE, FONT_DISPLAY, FONT_MONO, FONT_SANS,
-    SURFACE_1, SURFACE_2, TEXT_LOW, TEXT_PRIMARY, TEXT_SECONDARY, border_line, c, c_alpha,
-    game_icon, led_dot, white_a,
+    PATYNA_ACCENT, PATYNA_COAL, PATYNA_HOVER, PATYNA_SURFACE, PATYNA_TEXT_PRIMARY,
+    PATYNA_TEXT_SECONDARY, SURFACE_1, SURFACE_2, TEXT_LOW, TEXT_PRIMARY, TEXT_SECONDARY,
+    border_line, c, c_alpha, game_icon, led_dot, patyna_border, white_a,
 };
 use gpui::prelude::*;
 use gpui::{
@@ -20,12 +21,43 @@ use crate::shell::DiffDesktopShell;
 impl DiffDesktopShell {
     pub fn render_top_chrome(&self, window: &Window, _cx: &mut Context<Self>) -> AnyElement {
         let cur = self.nav.current();
+        let is_patyna = cur.tab == AppTab::TierList;
         let accent = self.active_accent_hex();
         let is_maximized = window.is_maximized();
         let patch = self.catalog.patch.clone();
         let hud_running = self.overlay_running;
         let vp_w = f32::from(window.viewport_size().width);
         let pad = (vp_w * 0.02).clamp(16.0, 26.0);
+        let bar_bg = if is_patyna {
+            c(PATYNA_COAL)
+        } else {
+            c(SURFACE_1)
+        };
+        let bar_border = if is_patyna {
+            patyna_border()
+        } else {
+            border_line()
+        };
+        let primary_txt = if is_patyna {
+            c(PATYNA_TEXT_PRIMARY)
+        } else {
+            c(0xffffff)
+        };
+        let secondary_txt = if is_patyna {
+            c(PATYNA_TEXT_SECONDARY)
+        } else {
+            c(TEXT_SECONDARY)
+        };
+        let quick_bg = if is_patyna {
+            c(PATYNA_SURFACE)
+        } else {
+            c(SURFACE_2)
+        };
+        let quick_hover = if is_patyna {
+            c(PATYNA_HOVER)
+        } else {
+            c(0x1c1e28)
+        };
 
         let nav_tabs = [
             (
@@ -63,9 +95,9 @@ impl DiffDesktopShell {
             .h(px(52.0))
             .w_full()
             .flex_shrink_0()
-            .bg(c(SURFACE_1))
+            .bg(bar_bg)
             .border_b_1()
-            .border_color(border_line())
+            .border_color(bar_border)
             .flex()
             .items_center()
             .gap(px(12.0))
@@ -94,7 +126,7 @@ impl DiffDesktopShell {
                                 svg()
                                     .path("diff/brand-mark-base.svg")
                                     .size_full()
-                                    .text_color(c(0xffffff)),
+                                    .text_color(primary_txt),
                             )
                             .child(
                                 svg()
@@ -111,7 +143,7 @@ impl DiffDesktopShell {
                             .font_weight(gpui::FontWeight::BOLD)
                             .text_size(px(22.0))
                             .line_height(px(22.0))
-                            .text_color(c(0xffffff))
+                            .text_color(primary_txt)
                             .child("diff"),
                     )
                     .child(
@@ -122,11 +154,15 @@ impl DiffDesktopShell {
                             .rounded(px(5.0))
                             .bg(white_a(0.045))
                             .border_1()
-                            .border_color(border_line())
+                            .border_color(bar_border)
                             .font_family(FONT_MONO)
                             .text_size(px(10.5))
                             .font_weight(gpui::FontWeight::MEDIUM)
-                            .text_color(c(TEXT_LOW))
+                            .text_color(if is_patyna {
+                                secondary_txt
+                            } else {
+                                c(TEXT_LOW)
+                            })
                             .child(patch),
                     ),
             )
@@ -162,8 +198,9 @@ impl DiffDesktopShell {
                                     ))
                                 })
                                 .when(!active, |el| {
-                                    el.text_color(c(TEXT_SECONDARY))
-                                        .hover(|s| s.text_color(c(0xffffff)).bg(white_a(0.045)))
+                                    el.text_color(secondary_txt).hover(move |s| {
+                                        s.text_color(primary_txt).bg(white_a(0.045))
+                                    })
                                 })
                                 .on_click(_cx.listener(move |this, _, _, cx| {
                                     this.navigate(tab, None, None, cx);
@@ -171,7 +208,7 @@ impl DiffDesktopShell {
                                 .child(svg().path(icon_path).size(px(16.0)).text_color(if active {
                                     c(accent)
                                 } else {
-                                    c(TEXT_SECONDARY)
+                                    secondary_txt
                                 }))
                                 .child(div().child(label))
                                 .when(has_led, |el| el.child(led_dot(led_state, true)))
@@ -207,16 +244,16 @@ impl DiffDesktopShell {
                     .pl(px(11.0))
                     .pr(px(8.0))
                     .rounded(px(8.0))
-                    .bg(c(SURFACE_2))
+                    .bg(quick_bg)
                     .border_1()
-                    .border_color(border_line())
+                    .border_color(bar_border)
                     .flex()
                     .items_center()
                     .gap(px(8.0))
                     .text_size(px(12.0))
                     .font_weight(gpui::FontWeight::MEDIUM)
                     .cursor_pointer()
-                    .hover(|s| s.bg(c(0x1c1e28)).border_color(white_a(0.135)))
+                    .hover(move |s| s.bg(quick_hover).border_color(white_a(0.18)))
                     .on_click(_cx.listener(|this, _, window, cx| {
                         this.open_palette(PaletteMode::Find, window, cx);
                     }))
@@ -224,12 +261,20 @@ impl DiffDesktopShell {
                         svg()
                             .path("diff/icon-search.svg")
                             .size(px(14.0))
-                            .text_color(c(0x9999a4)),
+                            .text_color(if is_patyna {
+                                secondary_txt
+                            } else {
+                                c(0x9999a4)
+                            }),
                     )
                     .child(
                         div()
                             .flex_1()
-                            .text_color(c(0x9999a4))
+                            .text_color(if is_patyna {
+                                secondary_txt
+                            } else {
+                                c(0x9999a4)
+                            })
                             .child("Search champions"),
                     )
                     .child(
@@ -238,12 +283,12 @@ impl DiffDesktopShell {
                             .py(px(1.0))
                             .rounded(px(4.0))
                             .border_1()
-                            .border_color(white_a(0.11))
+                            .border_color(if is_patyna { bar_border } else { white_a(0.11) })
                             .bg(white_a(0.03))
                             .font_family(FONT_MONO)
                             .text_size(px(10.0))
                             .font_weight(gpui::FontWeight::MEDIUM)
-                            .text_color(c(TEXT_SECONDARY))
+                            .text_color(secondary_txt)
                             .child("Ctrl K"),
                     ),
             )
@@ -744,6 +789,27 @@ impl DiffDesktopShell {
         let settings_active = self.nav.current().tab == AppTab::Settings;
         let cur_tab = self.nav.current().tab;
         let cur_champ = self.nav.current().champion_id;
+        let is_patyna = cur_tab == AppTab::TierList;
+        let bar_bg = if is_patyna {
+            c(PATYNA_COAL)
+        } else {
+            c(SURFACE_1)
+        };
+        let bar_border = if is_patyna {
+            patyna_border()
+        } else {
+            border_line()
+        };
+        let bar_text = if is_patyna {
+            c(PATYNA_TEXT_SECONDARY)
+        } else {
+            c(TEXT_SECONDARY)
+        };
+        let active_accent = if is_patyna {
+            PATYNA_ACCENT
+        } else {
+            ACCENT_GOLD
+        };
 
         let tool_button = |id: &'static str,
                            label: &'static str,
@@ -764,16 +830,17 @@ impl DiffDesktopShell {
                 .text_size(px(12.0))
                 .whitespace_nowrap()
                 .when(active, |el| {
-                    el.text_color(c(ACCENT_GOLD)).bg(c_alpha(ACCENT_GOLD, 0.10))
+                    el.text_color(c(active_accent))
+                        .bg(c_alpha(active_accent, 0.10))
                 })
                 .when(!active, |el| {
-                    el.text_color(c(TEXT_SECONDARY))
+                    el.text_color(bar_text)
                         .hover(|s| s.bg(white_a(0.06)).text_color(c(0xffffff)))
                 })
                 .child(svg().path(icon).size(px(14.0)).text_color(if active {
-                    c(ACCENT_GOLD)
+                    c(active_accent)
                 } else {
-                    c(TEXT_SECONDARY)
+                    bar_text
                 }))
                 .child(label)
         };
@@ -782,16 +849,16 @@ impl DiffDesktopShell {
             .h(px(48.0))
             .w_full()
             .flex_shrink_0()
-            .bg(c(SURFACE_1))
+            .bg(bar_bg)
             .border_t_1()
-            .border_color(border_line())
+            .border_color(bar_border)
             .px(px(26.0))
             .flex()
             .items_center()
             .gap(px(16.0))
             .font_family(FONT_SANS)
             .text_size(px(12.0))
-            .text_color(c(TEXT_SECONDARY))
+            .text_color(bar_text)
             // Client status button `.ds-client-btn`
             .child(
                 div()

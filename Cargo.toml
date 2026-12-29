@@ -14,7 +14,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 license = "MIT"
 authors = ["diff contributors"]
@@ -52,6 +52,9 @@ directories = "6"
 
 # Update Verification Cryptography (reuses ring already pulled in by rustls/reqwest)
 ring = "0.17"
+
+# Velopack updater/installer runtime (pinned to the vpk CLI version used for packaging)
+velopack = { version = "=1.2.161", features = ["public-utils"] }
 
 # Windows Resource Embedding
 winresource = "0.1"

@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v0.2.4)"
+        description: "Release tag (e.g. v0.4.0)"
         required: false
         default: ""
   push:
@@ -29,6 +29,17 @@ jobs:
         with:
           toolchain: "1.101.0"
           components: clippy, rustfmt
+
+      - name: Setup .NET SDK for Velopack vpk
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Install Velopack CLI
+        shell: pwsh
+        run: |
+          dotnet tool install --tool-path "$env:RUNNER_TEMP\vpk" vpk --version 1.2.161
+          "VPK_EXE=$env:RUNNER_TEMP\vpk\vpk.exe" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
       - name: Rust cache
         uses: swatinem/rust-cache@v2
@@ -72,6 +83,10 @@ jobs:
             throw "DIFF_UPDATE_SIGNING_KEY does not match the embedded public key in diff-desktop/diff-sign"
           }
 
+      - name: Test installer bootstrap helpers and release manifests
+        shell: pwsh
+        run: ./scripts/test-installer.ps1
+
       - name: Determine release tag & version
         id: meta
         env:
@@ -88,21 +103,95 @@ jobs:
           }
           if ($tag -notmatch '^v?([0-9]+[.][0-9]+[.][0-9]+(-[A-Za-z0-9.-]+)?)$') { throw "Invalid release tag" }
           $version = $Matches[1]
+          if (-not $tag.StartsWith("v")) { $tag = "v$tag" }
           "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Detect optional signing and publishing credentials
+        shell: pwsh
+        env:
+          AZURE_CREDENTIALS: ${{ secrets.AZURE_CREDENTIALS }}
+          AZURE_TRUSTED_SIGNING_ENDPOINT: ${{ secrets.AZURE_TRUSTED_SIGNING_ENDPOINT }}
+          AZURE_TRUSTED_SIGNING_ACCOUNT: ${{ secrets.AZURE_TRUSTED_SIGNING_ACCOUNT }}
+          AZURE_TRUSTED_SIGNING_PROFILE: ${{ secrets.AZURE_TRUSTED_SIGNING_PROFILE }}
+          WINGET_GITHUB_TOKEN: ${{ secrets.WINGET_GITHUB_TOKEN }}
+        run: |
+          $azureReady = (-not [string]::IsNullOrWhiteSpace($env:AZURE_CREDENTIALS)) -and (-not [string]::IsNullOrWhiteSpace($env:AZURE_TRUSTED_SIGNING_ENDPOINT)) -and (-not [string]::IsNullOrWhiteSpace($env:AZURE_TRUSTED_SIGNING_ACCOUNT)) -and (-not [string]::IsNullOrWhiteSpace($env:AZURE_TRUSTED_SIGNING_PROFILE))
+          if ($azureReady) { "HAS_AZURE_SIGNING=true" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8 }
+          else { "HAS_AZURE_SIGNING=false" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8 }
+          if (-not [string]::IsNullOrWhiteSpace($env:WINGET_GITHUB_TOKEN)) { "HAS_WINGET_TOKEN=true" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8 }
+          else { "HAS_WINGET_TOKEN=false" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8 }
+
+      - name: Azure login for Artifact Signing (optional)
+        if: env.HAS_AZURE_SIGNING == 'true'
+        uses: azure/login@v2
+        with:
+          creds: ${{ secrets.AZURE_CREDENTIALS }}
+
+      - name: Fetch previous Velopack release for delta generation
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist/velopack | Out-Null
+          & $env:VPK_EXE download github --repoUrl "https://github.com/${{ github.repository }}" --outputDir dist/velopack --channel win --token "${{ secrets.GITHUB_TOKEN }}"
 
       - name: Package, sign, and verify Windows artifacts
         shell: pwsh
         env:
           PACKAGE_VERSION: ${{ steps.meta.outputs.version }}
           DIFF_UPDATE_SIGNING_KEY: ${{ secrets.DIFF_UPDATE_SIGNING_KEY }}
+          DIFF_AZURE_SIGNING_ENDPOINT: ${{ secrets.AZURE_TRUSTED_SIGNING_ENDPOINT }}
+          DIFF_AZURE_SIGNING_ACCOUNT: ${{ secrets.AZURE_TRUSTED_SIGNING_ACCOUNT }}
+          DIFF_AZURE_SIGNING_PROFILE: ${{ secrets.AZURE_TRUSTED_SIGNING_PROFILE }}
         run: |
+          $ErrorActionPreference = 'Stop'
+          $env:RELEASE_PUBLISHED_AT = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
           ./scripts/package.ps1 -Version $env:PACKAGE_VERSION -Sign
-          $setup = "dist/diff-$($env:PACKAGE_VERSION)-setup.exe"
+
           $env:DIFF_INSTALLER_LIB_ONLY = "1"
           . .\install.ps1
           Remove-Item Env:DIFF_INSTALLER_LIB_ONLY
-          Verify-DiffSignedArtifact -ArtifactPath $setup -SigPath "$setup.sig" -ExpectedFileName (Split-Path -Leaf $setup) -TrustedPublicKey $PinnedPublicKey
+          $legacySetup = "dist/diff-$($env:PACKAGE_VERSION)-setup.exe"
+          $velopackSetup = "dist/velopack/diff-companion-win-Setup.exe"
+          $velopackFeed = "dist/velopack/releases.win.json"
+          Verify-DiffSignedArtifact -ArtifactPath $legacySetup -SigPath "$legacySetup.sig" -ExpectedFileName (Split-Path -Leaf $legacySetup) -TrustedPublicKey $PinnedPublicKey
+          Verify-DiffSignedArtifact -ArtifactPath $velopackSetup -SigPath "$velopackSetup.sig" -ExpectedFileName (Split-Path -Leaf $velopackSetup) -TrustedPublicKey $PinnedPublicKey
+          Verify-DiffSignedArtifact -ArtifactPath $velopackFeed -SigPath "$velopackFeed.sig" -ExpectedFileName "releases.win.json" -TrustedPublicKey $PinnedPublicKey
+
+          $latest = Get-Content -LiteralPath dist/latest.json -Raw | ConvertFrom-Json
+          if ($latest.version -ne $env:PACKAGE_VERSION) { throw "latest.json version mismatch" }
+          [void](ConvertFrom-DiffReleaseManifest -Manifest $latest)
+
+          ./scripts/generate-winget-manifest.ps1 -Version $env:PACKAGE_VERSION -InstallerPath $velopackSetup -OutputDir dist/winget
+          winget validate --manifest "dist/winget/x/xKrysti4n/diff/$($env:PACKAGE_VERSION)"
+
+      - name: Build release asset list
+        id: assets
+        shell: pwsh
+        run: |
+          $v = "${{ steps.meta.outputs.version }}"
+          $paths = @(
+            "dist/latest.json",
+            "dist/velopack/diff-companion-win-Setup.exe",
+            "dist/velopack/diff-companion-win-Setup.exe.sig",
+            "dist/velopack/diff-companion-win-Portable.zip",
+            "dist/velopack/diff-companion-win-Portable.zip.sig",
+            "dist/velopack/releases.win.json",
+            "dist/velopack/releases.win.json.sig",
+            "dist/velopack/diff-companion-$v-full.nupkg",
+            "dist/diff-$v-setup.exe",
+            "dist/diff-$v-setup.exe.sig",
+            "dist/diff-$v-windows-x86_64-portable.zip",
+            "dist/diff-$v-windows-x86_64-portable.zip.sig"
+          )
+          $delta = "dist/velopack/diff-companion-$v-delta.nupkg"
+          if (Test-Path -LiteralPath $delta -PathType Leaf) { $paths += $delta }
+          foreach ($path in $paths) {
+            if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Missing release asset: $path" }
+          }
+          "files<<EOF" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          ($paths -join "`n") | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "EOF" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
@@ -112,12 +201,31 @@ jobs:
           body: |
             ## diff ${{ steps.meta.outputs.tag }} (Windows x64)
 
-            - **diff-${{ steps.meta.outputs.version }}-setup.exe** (+ `.sig`) — Windows Inno Setup installer (recommended; installs `diff-desktop`, `diff-service`, and `diff-overlay` with Start Menu and optional Desktop shortcuts)
-            - **diff-${{ steps.meta.outputs.version }}-windows-x86_64-portable.zip** (+ `.sig`) — Portable archive (extract all three `.exe` binaries together and launch `diff-desktop.exe`)
-          files: |
-            dist/diff-${{ steps.meta.outputs.version }}-setup.exe
-            dist/diff-${{ steps.meta.outputs.version }}-setup.exe.sig
-            dist/diff-${{ steps.meta.outputs.version }}-windows-x86_64-portable.zip
-            dist/diff-${{ steps.meta.outputs.version }}-windows-x86_64-portable.zip.sig
+            ### Install (recommended)
+            ```powershell
+            irm https://getdiff.pages.dev/install | iex
+            ```
+            Or download **diff-companion-win-Setup.exe** (+ `.sig`) — a per-user Velopack installer with signed delta updates and automatic background updates. Existing Inno Setup installations are migrated automatically by the PowerShell installer.
+
+            ### Portable
+            - **diff-companion-win-Portable.zip** (+ `.sig`) — extract and run `diff.exe`; self-updating.
+
+            ### Auto-update feed
+            - `releases.win.json` (+ `.sig`), `latest.json`, `diff-companion-${{ steps.meta.outputs.version }}-*.nupkg` (full and delta when available).
+
+            ### Legacy transition assets
+            - `diff-${{ steps.meta.outputs.version }}-setup.exe` and `diff-${{ steps.meta.outputs.version }}-windows-x86_64-portable.zip` (+ `.sig`) remain for existing Inno/portable clients; new installs should use the installer above.
+          files: ${{ steps.assets.outputs.files }}
           draft: false
           prerelease: false
+
+      - name: Publish Winget manifest (optional)
+        if: env.HAS_WINGET_TOKEN == 'true'
+        shell: pwsh
+        env:
+          WINGET_GITHUB_TOKEN: ${{ secrets.WINGET_GITHUB_TOKEN }}
+        run: |
+          if (-not (Get-Command wingetcreate.exe -ErrorAction SilentlyContinue) -and -not (Get-Command wingetcreate -ErrorAction SilentlyContinue)) {
+            winget install --id Microsoft.WingetCreate -e --silent --accept-package-agreements --accept-source-agreements --disable-interactivity
+          }
+          ./scripts/publish-winget.ps1 -Version ${{ steps.meta.outputs.version }} -InstallerUrl "https://github.com/${{ github.repository }}/releases/download/v${{ steps.meta.outputs.version }}/diff-companion-win-Setup.exe"

@@ -2,8 +2,8 @@ use std::hint::black_box;
 
 use criterion::{Criterion, criterion_group, criterion_main};
 use diff_graphics::{
-    RuneterraRegion, atmosphere, dither_hero_splash_bgra, render_region_valley_bgra,
-    render_rift_bgra,
+    PATYNA_DEFAULT_SEED, PatynaEffects, PatynaPreparedScene, RuneterraRegion, atmosphere,
+    dither_hero_splash_bgra, render_region_valley_bgra, render_rift_bgra,
 };
 use image::{Rgba, RgbaImage};
 
@@ -38,6 +38,52 @@ fn bench_graphics_generation(c: &mut Criterion) {
     let atmo = atmosphere(13.0);
     group.bench_function("render_rift_panorama_noon", |b| {
         b.iter(|| render_rift_bgra(black_box(&atmo)))
+    });
+    group.bench_function("patyna_prepare_noon", |b| {
+        b.iter(|| PatynaPreparedScene::new(black_box(12.5), black_box(PATYNA_DEFAULT_SEED)))
+    });
+    let prepared_noon = PatynaPreparedScene::new(12.5, PATYNA_DEFAULT_SEED);
+    let mut header_buf = RgbaImage::new(896, 144);
+    group.bench_function("patyna_compose_header_frame_noon", |b| {
+        b.iter(|| {
+            prepared_noon.compose_header_into_bgra(
+                black_box(8.0),
+                black_box(PatynaEffects::ALL),
+                &mut header_buf,
+            )
+        })
+    });
+    let prepared_night = PatynaPreparedScene::new(23.0, PATYNA_DEFAULT_SEED);
+    let mut anim_strip_buf = RgbaImage::new(960, 164);
+    group.bench_function("patyna_compose_anim_strip_noon", |b| {
+        b.iter(|| {
+            prepared_noon.compose_anim_strip_into_bgra(
+                black_box(8.0),
+                black_box(PatynaEffects::ALL),
+                &mut anim_strip_buf,
+            )
+        })
+    });
+    group.bench_function("patyna_render_full_backdrop_night", |b| {
+        b.iter(|| prepared_night.render_full_backdrop_bgra(black_box(PatynaEffects::ALL)))
+    });
+    group.bench_function("patyna_compose_header_frame_night", |b| {
+        b.iter(|| {
+            prepared_night.compose_header_into_bgra(
+                black_box(8.0),
+                black_box(PatynaEffects::ALL),
+                &mut header_buf,
+            )
+        })
+    });
+    group.bench_function("patyna_render_valley_night", |b| {
+        b.iter(|| {
+            prepared_night.render_valley_bgra(
+                black_box(false),
+                black_box(8.0),
+                black_box(PatynaEffects::ALL),
+            )
+        })
     });
     group.bench_function("render_region_valley_ionia", |b| {
         b.iter(|| render_region_valley_bgra(black_box(RuneterraRegion::Ionia), black_box(false)))

@@ -81,9 +81,21 @@
 
 ## Install on Windows x64
 
-Download the installer or portable ZIP from [GitHub Releases](https://github.com/xKrysti4n/diff/releases/latest). For portable builds, extract the entire archive into one folder and start `diff-desktop.exe`. Keep `diff-service.exe` and `diff-overlay.exe` in the same folder.
+Open PowerShell and run the signed installer:
 
-Windows builds use Inno Setup and default to `%LOCALAPPDATA%\Programs\diff`. Close the app from the tray before replacing a portable build. The native updater verifies the release signature before applying an update.
+```powershell
+irm https://getdiff.pages.dev/install | iex
+```
+
+No admin rights are required. The bootstrap verifies the release with the pinned Ed25519 key, installs to `%LOCALAPPDATA%\diff-companion` (migrating legacy Inno Setup installs automatically), installs the `diff-app` command (`diff-app`, `diff-app update`, `diff-app uninstall`, `diff-app version`; `diff.cmd` also works, while PowerShell reserves the plain `diff` alias for `Compare-Object`) and launches the app. Settings and favorites stay in `%LOCALAPPDATA%\diff`.
+
+Alternatives:
+
+- **Winget:** `winget install --id xKrysti4n.diff -e` (manifest published from the release workflow).
+- **Scoop:** `scoop bucket add diff https://github.com/xKrysti4n/diff` then `scoop install diff`.
+- **Manual:** download `diff-companion-win-Setup.exe` or the self-updating `diff-companion-win-Portable.zip` from [GitHub Releases](https://github.com/xKrysti4n/diff/releases/latest). For the portable archive, extract it into one folder and run `diff.exe`.
+
+Installed builds use Velopack for one-click installation and signed delta updates. Legacy `diff-<version>-setup.exe` and `*-windows-x86_64-portable.zip` assets remain available for transition from older Inno Setup/portable installs. Close the app from the tray before replacing a portable build.
 
 <a id="overlay"></a>
 
@@ -101,11 +113,11 @@ Windows builds use Inno Setup and default to `%LOCALAPPDATA%\Programs\diff`. Clo
 
 ## Architecture
 
-The GPUI desktop connects to a per-user background process over Windows named pipes. The service can keep the overlay running while the main window is closed. The service owns League integration, configuration and game state. See the [production contract](ARCHITECTURE.md).
+The GPUI desktop connects to a per-user background process over Windows named pipes. The service can keep the overlay running while the main window is closed. The service owns League integration, configuration and game state; updates are verified against the pinned Ed25519 release key, applied by Velopack after the service and overlay stop, and deferred while a match is in progress. See the [production contract](ARCHITECTURE.md).
 
 ## Build from source
 
-Use Windows x64, Visual Studio Build Tools with Desktop development with C++, a Windows SDK and rustup. Run from the repository root in PowerShell.
+Use Windows x64, Visual Studio Build Tools with Desktop development with C++, a Windows SDK, rustup, and (for release packaging) the .NET 8 SDK with `dotnet tool install -g vpk --version 1.2.161` plus Inno Setup 6. Run from the repository root in PowerShell.
 
 ```powershell
 rustup component add rustfmt clippy

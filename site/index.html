@@ -3,43 +3,134 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>diff — League of Legends Companion</title>
+    <title>diff — League of Legends companion for Windows</title>
     <meta
       name="description"
-      content="diff is a fast League of Legends companion with tier lists, builds, draft analysis, augments, and a native DX12 overlay."
+      content="diff is a fast native League of Legends companion for Windows with tier lists, builds, live draft analysis, ARAM Mayhem augments, and a Direct3D 11 in-game overlay."
     />
+    <meta name="theme-color" content="#09090b" />
+    <meta property="og:title" content="diff — League of Legends companion" />
+    <meta
+      property="og:description"
+      content="Tier lists, builds, live draft analysis, ARAM Mayhem augments and an in-game HUD. Install with one PowerShell command."
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:image" content="/og-image.png" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="icon" href="/favicon.png" type="image/png" sizes="32x32" />
     <style>
       :root {
-        --bg: #07080b;
-        --card: #131317;
-        --border: rgba(255, 255, 255, 0.08);
-        --text: #f2f2f3;
-        --muted: #8e8e98;
+        --surface-0: #09090b;
+        --surface-1: #0e0f14;
+        --surface-2: #14151c;
+        --surface-3: #1c1e28;
+        --border-subtle: rgba(255, 255, 255, 0.057);
+        --border-default: rgba(255, 255, 255, 0.085);
+        --border-strong: rgba(255, 255, 255, 0.14);
+        --text-primary: #f4f4f6;
+        --text-secondary: #a1a1aa;
+        --text-muted: #71717a;
         --accent: #4ade80;
-        --accent-soft: rgba(74, 222, 128, 0.14);
+        --accent-sky: #60a5fa;
+        --accent-gold: #e6b968;
+        --accent-soft: rgba(74, 222, 128, 0.12);
+        --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        --sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto,
+          sans-serif;
+        --display: "Space Grotesk", var(--sans);
       }
 
       * {
         box-sizing: border-box;
       }
 
+      html {
+        color-scheme: dark;
+        scroll-behavior: smooth;
+      }
+
       body {
         margin: 0;
         min-height: 100vh;
-        display: grid;
-        place-items: center;
-        padding: 24px;
         background:
-          radial-gradient(600px 300px at 50% -10%, rgba(74, 222, 128, 0.09), transparent 70%),
-          var(--bg);
-        color: var(--text);
-        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+          radial-gradient(700px 360px at 18% -8%, rgba(74, 222, 128, 0.1), transparent 70%),
+          radial-gradient(640px 320px at 88% 4%, rgba(96, 165, 250, 0.08), transparent 72%),
+          var(--surface-0);
+        color: var(--text-primary);
+        font-family: var(--sans);
         -webkit-font-smoothing: antialiased;
       }
 
-      main {
-        width: 100%;
-        max-width: 640px;
+      a {
+        color: var(--text-secondary);
+        text-decoration: none;
+        transition: color 130ms ease;
+      }
+
+      a:hover {
+        color: var(--text-primary);
+      }
+
+      button {
+        font: inherit;
+      }
+
+      code {
+        font-family: var(--mono);
+      }
+
+      .wrap {
+        width: min(1120px, calc(100% - 40px));
+        margin: 0 auto;
+      }
+
+      .nav {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        padding: 22px 0;
+      }
+
+      .brand {
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+        color: var(--text-primary);
+        font-family: var(--display);
+        font-weight: 700;
+        letter-spacing: -0.02em;
+        font-size: 18px;
+      }
+
+      .brand-mark {
+        display: inline-grid;
+        place-items: center;
+        width: 28px;
+        height: 28px;
+        border-radius: 8px;
+        border: 1px solid rgba(74, 222, 128, 0.35);
+        background: linear-gradient(145deg, rgba(74, 222, 128, 0.2), rgba(74, 222, 128, 0.04));
+        color: var(--accent);
+        font-family: var(--mono);
+        font-size: 13px;
+        font-weight: 700;
+      }
+
+      .nav-links {
+        display: flex;
+        align-items: center;
+        gap: 20px;
+        font-size: 13px;
+      }
+
+      .hero {
+        display: grid;
+        grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
+        gap: 48px;
+        align-items: center;
+        padding: 56px 0 72px;
       }
 
       .badge {
@@ -48,9 +139,9 @@
         gap: 8px;
         padding: 5px 11px;
         border-radius: 999px;
-        border: 1px solid var(--border);
-        background: var(--card);
-        color: var(--muted);
+        border: 1px solid var(--border-default);
+        background: rgba(255, 255, 255, 0.025);
+        color: var(--text-secondary);
         font-size: 12px;
         font-weight: 500;
       }
@@ -60,57 +151,143 @@
         height: 7px;
         border-radius: 50%;
         background: var(--accent);
-        box-shadow: 0 0 10px var(--accent);
+        box-shadow: 0 0 12px var(--accent);
       }
 
       h1 {
-        margin: 18px 0 10px;
-        font-size: clamp(32px, 6vw, 44px);
-        line-height: 1.08;
-        letter-spacing: -0.03em;
+        margin: 18px 0 12px;
+        font-family: var(--display);
+        font-size: clamp(40px, 6vw, 64px);
+        line-height: 0.98;
+        letter-spacing: -0.045em;
+        font-weight: 700;
       }
 
       .subtitle {
         margin: 0 0 28px;
-        color: var(--muted);
+        max-width: 520px;
+        color: var(--text-secondary);
         font-size: 15px;
-        line-height: 1.6;
+        line-height: 1.65;
+      }
+
+      .cta-row {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 12px;
+        margin-bottom: 10px;
+      }
+
+      .btn-primary {
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+        border-radius: 10px;
+        padding: 12px 18px;
+        background: var(--text-primary);
+        color: #09090b;
+        font-size: 14px;
+        font-weight: 700;
+        letter-spacing: -0.01em;
+        box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+        transition: transform 130ms ease, background 130ms ease;
+      }
+
+      .btn-primary:hover {
+        color: #09090b;
+        background: #ffffff;
+        transform: translateY(-1px);
+      }
+
+      .btn-primary svg {
+        width: 16px;
+        height: 16px;
+      }
+
+      .release-meta {
+        margin: 0 0 22px;
+        min-height: 18px;
+        color: var(--text-muted);
+        font-family: var(--mono);
+        font-size: 11.5px;
       }
 
       .install-card {
-        border-radius: 16px;
-        border: 1px solid var(--border);
-        background: var(--card);
-        padding: 18px;
-        box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
+        border-radius: 14px;
+        border: 1px solid var(--border-default);
+        background: var(--surface-1);
+        box-shadow: 0 24px 60px rgba(0, 0, 0, 0.4);
+        overflow: hidden;
       }
 
-      .install-label {
+      .tabs {
         display: flex;
-        align-items: center;
-        justify-content: space-between;
-        margin-bottom: 10px;
-        font-size: 12px;
-        color: var(--muted);
+        gap: 2px;
+        padding: 8px 8px 0;
+        border-bottom: 1px solid var(--border-subtle);
+        overflow-x: auto;
+      }
+
+      .tab {
+        appearance: none;
+        border: 0;
+        border-radius: 7px 7px 0 0;
+        background: transparent;
+        color: var(--text-muted);
+        padding: 8px 11px;
+        font-family: var(--mono);
+        font-size: 11.5px;
+        cursor: pointer;
+        white-space: nowrap;
+        transition: color 130ms ease, background 130ms ease;
+      }
+
+      .tab:hover {
+        color: var(--text-secondary);
+      }
+
+      .tab[aria-selected="true"] {
+        color: var(--text-primary);
+        background: rgba(255, 255, 255, 0.045);
+      }
+
+      .tab:focus-visible,
+      .copy-btn:focus-visible,
+      .btn-primary:focus-visible,
+      .portable-link:focus-visible {
+        outline: 2px solid var(--accent-sky);
+        outline-offset: 2px;
+      }
+
+      .panel {
+        padding: 14px;
+      }
+
+      .panel[hidden] {
+        display: none;
       }
 
       .cmd-row {
         display: flex;
         align-items: center;
         gap: 10px;
-        border-radius: 10px;
-        border: 1px solid rgba(255, 255, 255, 0.07);
+        border-radius: 9px;
+        border: 1px solid var(--border-subtle);
         background: #0b0c10;
-        padding: 12px 14px;
+        padding: 11px 12px;
       }
 
-      code {
+      .cmd-text {
         flex: 1;
+        min-width: 0;
         overflow-x: auto;
-        white-space: nowrap;
-        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-        font-size: 13px;
+        white-space: pre;
         color: #e4e4e7;
+        font-family: var(--mono);
+        font-size: 12.5px;
+        line-height: 1.55;
+        scrollbar-width: thin;
       }
 
       .copy-btn {
@@ -118,16 +295,16 @@
         border: 1px solid rgba(74, 222, 128, 0.3);
         background: var(--accent-soft);
         color: #86efac;
-        border-radius: 8px;
-        padding: 7px 13px;
-        font-size: 12px;
-        font-weight: 600;
+        border-radius: 7px;
+        padding: 6px 11px;
+        font-size: 11.5px;
+        font-weight: 700;
         cursor: pointer;
-        transition: background 140ms ease, transform 100ms ease;
+        transition: background 130ms ease, transform 100ms ease;
       }
 
       .copy-btn:hover {
-        background: rgba(74, 222, 128, 0.24);
+        background: rgba(74, 222, 128, 0.22);
       }
 
       .copy-btn:active {
@@ -135,109 +312,559 @@
       }
 
       .hint {
-        margin: 12px 0 0;
+        margin: 10px 2px 0;
+        color: var(--text-muted);
         font-size: 12px;
-        color: var(--muted);
+        line-height: 1.55;
       }
 
-      .pills {
+      .hint code {
+        color: var(--text-secondary);
+        font-size: 11.5px;
+      }
+
+      .portable-row {
         display: flex;
         flex-wrap: wrap;
+        align-items: center;
+        gap: 12px;
+        border-radius: 9px;
+        border: 1px solid var(--border-subtle);
+        background: #0b0c10;
+        padding: 12px;
+      }
+
+      .portable-link {
+        display: inline-flex;
+        align-items: center;
         gap: 8px;
-        margin-top: 22px;
+        color: #86efac;
+        font-size: 13px;
+        font-weight: 600;
       }
 
-      .pill {
-        border-radius: 8px;
-        border: 1px solid var(--border);
-        background: rgba(255, 255, 255, 0.025);
-        padding: 6px 10px;
+      .terminal {
+        border-radius: 16px;
+        border: 1px solid var(--border-default);
+        background: linear-gradient(180deg, var(--surface-2), var(--surface-1));
+        box-shadow: 0 30px 80px rgba(0, 0, 0, 0.5);
+        overflow: hidden;
+        transform: perspective(1200px) rotateY(-2deg);
+      }
+
+      .terminal-bar {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        padding: 12px 14px;
+        border-bottom: 1px solid var(--border-subtle);
+        background: rgba(255, 255, 255, 0.02);
+      }
+
+      .terminal-bar span {
+        width: 9px;
+        height: 9px;
+        border-radius: 50%;
+        background: rgba(255, 255, 255, 0.14);
+      }
+
+      .terminal-title {
+        margin-left: 6px;
+        color: var(--text-muted);
+        font-family: var(--mono);
+        font-size: 10.5px;
+      }
+
+      .terminal-body {
+        padding: 20px 20px 22px;
+        font-family: var(--mono);
         font-size: 12px;
-        color: #c4c4cc;
+        line-height: 1.85;
+        color: #d4d4d8;
+        overflow-x: auto;
       }
 
-      .links {
+      .t-prompt {
+        color: var(--text-muted);
+      }
+
+      .t-cmd {
+        color: var(--text-primary);
+      }
+
+      .t-accent {
+        color: var(--accent);
+      }
+
+      .t-sky {
+        color: var(--accent-sky);
+      }
+
+      .t-gold {
+        color: var(--accent-gold);
+      }
+
+      .t-dim {
+        color: var(--text-muted);
+      }
+
+      .t-bar {
+        display: inline-block;
+        color: var(--accent);
+        letter-spacing: -0.05em;
+      }
+
+      .t-cursor {
+        display: inline-block;
+        width: 7px;
+        height: 14px;
+        margin-left: 2px;
+        vertical-align: -2px;
+        background: var(--accent);
+        animation: blink 1.2s steps(2, start) infinite;
+      }
+
+      @keyframes blink {
+        50% {
+          opacity: 0;
+        }
+      }
+
+      .features {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 14px;
+        padding: 12px 0 56px;
+      }
+
+      .feature {
+        border-radius: 13px;
+        border: 1px solid var(--border-subtle);
+        background: rgba(255, 255, 255, 0.018);
+        padding: 18px;
+      }
+
+      .feature-kicker {
+        color: var(--text-muted);
+        font-family: var(--mono);
+        font-size: 10px;
+        letter-spacing: 0.09em;
+        text-transform: uppercase;
+      }
+
+      .feature h2 {
+        margin: 8px 0 6px;
+        font-family: var(--display);
+        font-size: 16px;
+        letter-spacing: -0.015em;
+      }
+
+      .feature p {
+        margin: 0;
+        color: var(--text-secondary);
+        font-size: 12.5px;
+        line-height: 1.6;
+      }
+
+      .trust {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 10px 18px;
+        padding: 20px 0 8px;
+        border-top: 1px solid var(--border-subtle);
+        color: var(--text-muted);
+        font-size: 12px;
+      }
+
+      .trust strong {
+        color: var(--text-secondary);
+        font-weight: 600;
+      }
+
+      .footer {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 24px 0 40px;
+        color: var(--text-muted);
+        font-size: 11.5px;
+      }
+
+      .footer-links {
         display: flex;
         flex-wrap: wrap;
         gap: 16px;
-        margin-top: 24px;
-        font-size: 13px;
       }
 
-      a {
-        color: #d4d4d8;
-        text-decoration: none;
-        border-bottom: 1px solid rgba(255, 255, 255, 0.16);
-        padding-bottom: 1px;
+      @media (max-width: 900px) {
+        .hero {
+          grid-template-columns: 1fr;
+          gap: 34px;
+          padding-top: 34px;
+        }
+
+        .terminal {
+          transform: none;
+        }
+
+        .features {
+          grid-template-columns: 1fr 1fr;
+        }
       }
 
-      a:hover {
-        color: #fff;
-        border-bottom-color: #fff;
+      @media (max-width: 600px) {
+        .features {
+          grid-template-columns: 1fr;
+        }
+
+        .nav-links {
+          gap: 14px;
+        }
+
+        .hero {
+          padding-bottom: 48px;
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        html {
+          scroll-behavior: auto;
+        }
+
+        .t-cursor {
+          animation: none;
+        }
       }
     </style>
   </head>
   <body>
-    <main>
-      <div class="badge">
-        <span class="dot"></span>
-        Windows 10 / 11 · Auto-updating
-      </div>
+    <div class="wrap">
+      <header class="nav">
+        <a class="brand" href="/">
+          <span class="brand-mark">d</span>
+          diff
+        </a>
+        <nav class="nav-links" aria-label="Links">
+          <a href="#features">Features</a>
+          <a href="https://github.com/xKrysti4n/diff/releases/latest">Releases</a>
+          <a href="https://github.com/xKrysti4n/diff">GitHub</a>
+        </nav>
+      </header>
 
-      <h1>diff</h1>
-      <p class="subtitle">
-        Fast League of Legends companion with tier lists, optimal builds, live draft analysis,
-        augment recommendations, and a native DX12 in-game overlay.
-      </p>
+      <main>
+        <section class="hero">
+          <div>
+            <div class="badge"><span class="dot"></span> Windows 10 / 11 · Auto-updating</div>
+            <h1>diff</h1>
+            <p class="subtitle">
+              A fast native League of Legends companion — tier lists, optimal builds, live draft
+              analysis, ARAM Mayhem augment recommendations, and a Direct3D 11 in-game overlay.
+            </p>
 
-      <section class="install-card">
-        <div class="install-label">
-          <span>Install via PowerShell</span>
-          <span>No admin required</span>
+            <div class="cta-row">
+              <a
+                class="btn-primary"
+                id="download-setup"
+                href="https://github.com/xKrysti4n/diff/releases/latest/download/diff-companion-win-Setup.exe"
+              >
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+                  <path d="M12 3v12m0 0 4.5-4.5M12 15l-4.5-4.5M5 20h14" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+                Download for Windows
+              </a>
+            </div>
+            <p class="release-meta" id="release-meta">Loading latest release…</p>
+
+            <section class="install-card" aria-label="Install options">
+              <div class="tabs" role="tablist" aria-label="Install method">
+                <button class="tab" role="tab" id="tab-powershell" aria-controls="panel-powershell" aria-selected="true">PowerShell</button>
+                <button class="tab" role="tab" id="tab-winget" aria-controls="panel-winget" aria-selected="false">winget</button>
+                <button class="tab" role="tab" id="tab-scoop" aria-controls="panel-scoop" aria-selected="false">Scoop</button>
+                <button class="tab" role="tab" id="tab-portable" aria-controls="panel-portable" aria-selected="false">Portable</button>
+              </div>
+
+              <div class="panel" id="panel-powershell" role="tabpanel" aria-labelledby="tab-powershell">
+                <div class="cmd-row">
+                  <code class="cmd-text" id="cmd-powershell">irm https://getdiff.pages.dev/install | iex</code>
+                  <button class="copy-btn" type="button" data-copy-target="cmd-powershell">Copy</button>
+                </div>
+                <p class="hint">
+                  Open PowerShell, paste the command and press Enter. No admin required. Future
+                  updates install automatically with signed delta updates. Manage it later with
+                  <code>diff-app update</code>, <code>diff-app uninstall</code> or
+                  <code>diff-app version</code>.
+                </p>
+              </div>
+
+              <div class="panel" id="panel-winget" role="tabpanel" aria-labelledby="tab-winget" hidden>
+                <div class="cmd-row">
+                  <code class="cmd-text" id="cmd-winget">winget install --id xKrysti4n.diff -e</code>
+                  <button class="copy-btn" type="button" data-copy-target="cmd-winget">Copy</button>
+                </div>
+                <p class="hint">
+                  Managed by Windows Package Manager. Update later with
+                  <code>winget upgrade xKrysti4n.diff</code>.
+                </p>
+              </div>
+
+              <div class="panel" id="panel-scoop" role="tabpanel" aria-labelledby="tab-scoop" hidden>
+                <div class="cmd-row">
+                  <code class="cmd-text" id="cmd-scoop">scoop bucket add diff https://github.com/xKrysti4n/diff
+scoop install diff</code>
+                  <button class="copy-btn" type="button" data-copy-target="cmd-scoop">Copy</button>
+                </div>
+                <p class="hint">
+                  Portable install managed by Scoop. Update with <code>scoop update diff</code>.
+                </p>
+              </div>
+
+              <div class="panel" id="panel-portable" role="tabpanel" aria-labelledby="tab-portable" hidden>
+                <div class="portable-row">
+                  <a
+                    class="portable-link"
+                    id="download-portable"
+                    href="https://github.com/xKrysti4n/diff/releases/latest/download/diff-companion-win-Portable.zip"
+                  >
+                    Download portable .zip
+                  </a>
+                  <span class="hint" style="margin: 0">Extract anywhere and run <code>diff.exe</code>.</span>
+                </div>
+                <p class="hint">
+                  Self-updating portable bundle. No installer, no registry entries and no admin
+                  rights required.
+                </p>
+              </div>
+            </section>
+          </div>
+
+          <aside class="terminal" aria-label="Example installation preview">
+            <div class="terminal-bar">
+              <span></span><span></span><span></span>
+              <div class="terminal-title">powershell</div>
+            </div>
+            <div class="terminal-body" aria-hidden="true">
+              <div><span class="t-prompt">PS&gt;</span> <span class="t-cmd">irm https://getdiff.pages.dev/install | iex</span></div>
+              <div><span class="t-accent">  diff  //  League of Legends Companion</span></div>
+              <div><span class="t-dim">  -----------------------------------------</span></div>
+              <div><span class="t-sky">  [1/5]</span> Resolving release...</div>
+              <div><span class="t-accent">  OK</span> Found diff v0.4.0 (diff-companion-win-Setup.exe)</div>
+              <div><span class="t-sky">  [2/5]</span> Downloading diff-companion-win-Setup.exe...</div>
+              <div>
+                <span class="t-accent">  Downloading</span> [<span class="t-bar">##########</span>----------]
+                <span class="t-gold">52%</span> <span class="t-dim">15.6/29.9 MB</span>
+              </div>
+              <div><span class="t-sky">  [3/5]</span> Verifying Ed25519 signature and SHA-256 digest...</div>
+              <div><span class="t-accent">  OK</span> Verified Ed25519 + SHA-256</div>
+              <div><span class="t-sky">  [4/5]</span> Installing diff v0.4.0...</div>
+              <div><span class="t-accent">  OK</span> Installed to %LOCALAPPDATA%\diff-companion</div>
+              <div><span class="t-sky">  [5/5]</span> Finalizing...</div>
+              <div><span class="t-accent">  diff v0.4.0 installed.</span><span class="t-cursor"></span></div>
+            </div>
+          </aside>
+        </section>
+
+        <section class="features" id="features" aria-label="Features">
+          <article class="feature">
+            <div class="feature-kicker">Tier List</div>
+            <h2>Board &amp; Table</h2>
+            <p>Live meta rankings across ranked, ARAM, Mayhem and Arena with role filters, pins and instant search.</p>
+          </article>
+          <article class="feature">
+            <div class="feature-kicker">Champion Builds</div>
+            <h2>One-click LCU import</h2>
+            <p>Core items, skill order, matchups, runes and summoner spells imported straight into the League Client.</p>
+          </article>
+          <article class="feature">
+            <div class="feature-kicker">Draft</div>
+            <h2>Live draft analysis</h2>
+            <p>Win probability, damage balance, counter-picks and ARAM bench tracking updated as picks lock in.</p>
+          </article>
+          <article class="feature">
+            <div class="feature-kicker">Augments</div>
+            <h2>ARAM Mayhem &amp; Arena</h2>
+            <p>Compare your three detected augment choices with perceptual icon matching and 64M+ match statistics.</p>
+          </article>
+          <article class="feature">
+            <div class="feature-kicker">Overlay</div>
+            <h2>Direct3D 11 HUD</h2>
+            <p>Hold Tab for your build, pin with Ctrl+Shift+D and keep the overlay running when the desktop closes.</p>
+          </article>
+          <article class="feature">
+            <div class="feature-kicker">Updates</div>
+            <h2>Signed, silent updates</h2>
+            <p>Ed25519 + SHA-256 verification, per-user installs and background updates that never interrupt a match.</p>
+          </article>
+        </section>
+
+        <section class="trust" aria-label="Trust and requirements">
+          <span><strong>Ed25519 signed</strong> releases</span>
+          <span><strong>No admin</strong> required</span>
+          <span><strong>Auto-updates</strong> in the background</span>
+          <span><strong>Windows 10/11</strong> · x64</span>
+          <span><strong>MIT</strong> open source</span>
+        </section>
+      </main>
+
+      <footer class="footer">
+        <span>diff is an unofficial companion and is not endorsed by Riot Games.</span>
+        <div class="footer-links">
+          <a href="https://github.com/xKrysti4n/diff/releases/latest">Release notes</a>
+          <a href="/install">install.ps1</a>
+          <a href="https://github.com/xKrysti4n/diff/issues">Issues</a>
+          <a href="https://github.com/xKrysti4n/diff">GitHub</a>
         </div>
-        <div class="cmd-row">
-          <code id="install-cmd">irm https://getdiff.pages.dev/install | iex</code>
-          <button class="copy-btn" id="copy-btn" type="button">Copy</button>
-        </div>
-        <p class="hint">
-          Open PowerShell, paste the command, and press Enter. Future updates install automatically.
-        </p>
-      </section>
-
-      <div class="pills">
-        <span class="pill">Tier Lists</span>
-        <span class="pill">Auto-Import Runes &amp; Spells</span>
-        <span class="pill">Live Draft Analysis</span>
-        <span class="pill">ARAM Mayhem Augments</span>
-        <span class="pill">DX12 Transparent HUD</span>
-      </div>
-
-      <div class="links">
-        <a href="https://github.com/xKrysti4n/diff/releases/latest">Download .exe manually</a>
-        <a href="/install">View install.ps1</a>
-        <a href="https://github.com/xKrysti4n/diff">GitHub</a>
-      </div>
-    </main>
+      </footer>
+    </div>
 
     <script>
-      const cmdEl = document.getElementById("install-cmd");
-      const copyBtn = document.getElementById("copy-btn");
-      if (window.location.protocol.startsWith("http")) {
-        cmdEl.textContent = `irm ${window.location.origin}/install | iex`;
-      }
-      copyBtn.addEventListener("click", async () => {
-        try {
-          await navigator.clipboard.writeText(cmdEl.textContent);
-          copyBtn.textContent = "Copied!";
-          setTimeout(() => (copyBtn.textContent = "Copy"), 1800);
-        } catch {
-          const sel = window.getSelection();
-          const range = document.createRange();
-          range.selectNodeContents(cmdEl);
-          sel.removeAllRanges();
-          sel.addRange(range);
+      (() => {
+        const installOrigin = window.location.protocol.startsWith("http")
+          ? window.location.origin
+          : "https://getdiff.pages.dev";
+        const cmd = document.getElementById("cmd-powershell");
+        if (cmd) {
+          cmd.textContent = `irm ${installOrigin}/install | iex`;
         }
-      });
+
+        const winInstallCmd = document.getElementById("cmd-winget");
+        if (winInstallCmd) {
+          winInstallCmd.textContent = "winget install --id xKrysti4n.diff -e";
+        }
+
+        const tabs = Array.from(document.querySelectorAll('[role="tab"]'));
+        function selectTab(tab) {
+          for (const item of tabs) {
+            const selected = item === tab;
+            item.setAttribute("aria-selected", selected ? "true" : "false");
+            item.tabIndex = selected ? 0 : -1;
+            const panel = document.getElementById(item.getAttribute("aria-controls"));
+            if (panel) panel.hidden = !selected;
+          }
+        }
+        tabs.forEach((tab, index) => {
+          tab.tabIndex = index === 0 ? 0 : -1;
+          tab.addEventListener("click", () => selectTab(tab));
+          tab.addEventListener("keydown", (event) => {
+            if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
+            event.preventDefault();
+            const next = tabs[(index + (event.key === "ArrowRight" ? 1 : tabs.length - 1)) % tabs.length];
+            selectTab(next);
+            next.focus();
+          });
+        });
+
+        document.querySelectorAll("[data-copy-target]").forEach((button) => {
+          button.addEventListener("click", async () => {
+            const target = document.getElementById(button.getAttribute("data-copy-target"));
+            if (!target) return;
+            const text = target.textContent.trim();
+            let copied = false;
+            try {
+              await navigator.clipboard.writeText(text);
+              copied = true;
+            } catch {
+              try {
+                const range = document.createRange();
+                range.selectNodeContents(target);
+                const selection = window.getSelection();
+                selection.removeAllRanges();
+                selection.addRange(range);
+                copied = document.execCommand("copy");
+                selection.removeAllRanges();
+              } catch {
+                copied = false;
+              }
+            }
+            if (copied) {
+              const previous = button.textContent;
+              button.textContent = "Copied!";
+              window.setTimeout(() => {
+                button.textContent = previous;
+              }, 1600);
+            }
+          });
+        });
+
+        function formatBytes(bytes) {
+          if (!Number.isFinite(bytes) || bytes <= 0) return "";
+          if (bytes >= 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GB`;
+          if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+          if (bytes >= 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+          return `${bytes} B`;
+        }
+
+        function formatDate(value) {
+          if (!value) return "";
+          const date = new Date(value);
+          if (Number.isNaN(date.getTime())) return "";
+          return date.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+        }
+
+        function applyRelease(info) {
+          const meta = document.getElementById("release-meta");
+          const setupLink = document.getElementById("download-setup");
+          const portableLink = document.getElementById("download-portable");
+          if (info.version) {
+            const parts = [`v${info.version}`];
+            if (info.date) parts.push(info.date);
+            if (info.size) parts.push(info.size);
+            parts.push("Windows x64");
+            if (meta) meta.textContent = parts.join(" · ");
+          } else if (meta) {
+            meta.textContent = "Windows 10/11 · x64 · Direct download";
+          }
+          if (setupLink && info.setupUrl) setupLink.href = info.setupUrl;
+          if (portableLink && info.portableUrl) portableLink.href = info.portableUrl;
+        }
+
+        async function loadRelease() {
+          try {
+            const response = await fetch("/latest", { cache: "no-store" });
+            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+            const data = await response.json();
+            if (!data || !data.version) throw new Error("Invalid manifest");
+            applyRelease({
+              version: data.version,
+              date: formatDate(data.publishedAt),
+              size: data.setup ? formatBytes(data.setup.size) : "",
+              setupUrl: data.setup && data.setup.url,
+              portableUrl: data.portable && data.portable.url,
+            });
+            return;
+          } catch {
+            // Static preview or before the first Velopack release: fall back to GitHub API.
+          }
+          try {
+            const response = await fetch(
+              "https://api.github.com/repos/xKrysti4n/diff/releases/latest",
+              { headers: { Accept: "application/vnd.github+json" } },
+            );
+            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+            const release = await response.json();
+            const assets = Array.isArray(release.assets) ? release.assets : [];
+            const setup =
+              assets.find((asset) => /-setup\.exe$/i.test(asset.name || "")) ||
+              assets.find((asset) => /Setup\.exe$/i.test(asset.name || ""));
+            const portable = assets.find(
+              (asset) => /\.zip$/i.test(asset.name || "") && /windows|Portable/i.test(asset.name || ""),
+            );
+            const version = String(release.tag_name || "").replace(/^v/, "");
+            applyRelease({
+              version,
+              date: formatDate(release.published_at),
+              size: setup ? formatBytes(setup.size) : "",
+              setupUrl: setup ? setup.browser_download_url : release.html_url,
+              portableUrl: portable ? portable.browser_download_url : undefined,
+            });
+          } catch {
+            applyRelease({});
+          }
+        }
+
+        loadRelease();
+      })();
     </script>
   </body>
 </html>

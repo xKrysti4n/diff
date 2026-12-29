@@ -1706,11 +1706,1942 @@ pub fn build_valley_image(light: &Atmosphere, east: bool) -> Arc<RenderImage> {
     Arc::new(RenderImage::new(SmallVec::from_elem(Frame::new(img), 1)))
 }
 
-/// Cached panorama + optional widescreen side valleys refreshed only when local minute,
-/// widescreen visibility (>= 1400px), or window focus changes.
+// ── PATYNA TIME-AWARE PIXEL LANDSCAPE ENGINE ──
+// Ported from `docs/patyna-reference.html` with two independent clocks:
+// - Civil time (`hour` in `[0, 24)`) drives palette, sun/crescent, night intensity and tower windows.
+// - Elapsed motion time (`motion_secs`) drives clouds, birds, star twinkle, fireflies and water ripples.
+
+pub const PATYNA_DEFAULT_SEED: u32 = 4738;
+pub const PATYNA_FULL_W: usize = 800;
+pub const PATYNA_FULL_H: usize = 382;
+pub const PATYNA_ANIM_X: usize = 320;
+pub const PATYNA_ANIM_W: usize = 480;
+pub const PATYNA_ANIM_H: usize = 82;
+pub const PATYNA_HEADER_LOGICAL_W: usize = 448;
+pub const PATYNA_HEADER_LOGICAL_H: usize = 72;
+pub const PATYNA_VALLEY_LOGICAL_W: usize = 168;
+pub const PATYNA_VALLEY_LOGICAL_H: usize = 540;
+
+const PATYNA_SKY_H: usize = 220;
+const PATYNA_X_OFFSET: i32 = 352;
+const PATYNA_Y_OFFSET: i32 = 5;
+const PATYNA_WATERLINE_REF: i32 = 59;
+const PATYNA_WATERLINE: i32 = PATYNA_WATERLINE_REF - PATYNA_Y_OFFSET;
+const PATYNA_LAKE_ROWS: usize = 18;
+const PATYNA_LAKE_MID: f64 = 567.0;
+
+const PATYNA_UI_BASE: [u8; 3] = [0x0B, 0x19, 0x17];
+const PATYNA_UI_SURFACE: [u8; 3] = [0x15, 0x2F, 0x29];
+const PATYNA_UI_ACCENT: [u8; 3] = [0x66, 0xE5, 0xB2];
+
+const PATYNA_PALETTES: [[[u8; 3]; 14]; 7] = [
+    // 0: Night
+    [
+        [0x0A, 0x19, 0x1B],
+        [0x0C, 0x23, 0x2E],
+        [0x10, 0x2C, 0x40],
+        [0x14, 0x38, 0x51],
+        [0x15, 0x48, 0x64],
+        [0x1B, 0x60, 0x76],
+        [0x23, 0x7A, 0x88],
+        [0x38, 0x9A, 0x9D],
+        [0x71, 0xBF, 0xBA],
+        [0xE5, 0xFF, 0xEE],
+        [0x15, 0x42, 0x53],
+        [0x10, 0x32, 0x3B],
+        [0x0C, 0x26, 0x2A],
+        [0x08, 0x19, 0x17],
+    ],
+    // 1: Blue / Twilight
+    [
+        [0x0D, 0x23, 0x25],
+        [0x10, 0x31, 0x36],
+        [0x1C, 0x45, 0x53],
+        [0x26, 0x5E, 0x6D],
+        [0x48, 0x7B, 0x90],
+        [0x69, 0x96, 0xA2],
+        [0x7A, 0xB7, 0xB3],
+        [0xBF, 0xD9, 0xB4],
+        [0xFF, 0xBE, 0x92],
+        [0xFF, 0xFA, 0xD4],
+        [0x28, 0x56, 0x65],
+        [0x18, 0x3F, 0x4A],
+        [0x0E, 0x30, 0x36],
+        [0x0A, 0x24, 0x23],
+    ],
+    // 2: Dawn
+    [
+        [0x10, 0x33, 0x2D],
+        [0x1F, 0x53, 0x4A],
+        [0x48, 0x73, 0x6A],
+        [0x9E, 0x88, 0x6A],
+        [0xE5, 0x9B, 0x63],
+        [0xFF, 0xC2, 0x7B],
+        [0xFF, 0xD9, 0x92],
+        [0xFF, 0xE6, 0xAA],
+        [0xFF, 0xF3, 0xC4],
+        [0xFF, 0xFF, 0xF1],
+        [0x96, 0x71, 0x5D],
+        [0x47, 0x64, 0x5A],
+        [0x23, 0x43, 0x39],
+        [0x0D, 0x2B, 0x26],
+    ],
+    // 3: Morning
+    [
+        [0x0E, 0x2D, 0x27],
+        [0x18, 0x4D, 0x3C],
+        [0x21, 0x69, 0x56],
+        [0x34, 0x98, 0x77],
+        [0x71, 0xC7, 0x8E],
+        [0xB4, 0xE7, 0x98],
+        [0xEE, 0xED, 0xAB],
+        [0xF5, 0xF5, 0xBD],
+        [0xFD, 0xFC, 0xDC],
+        [0xFF, 0xFF, 0xEA],
+        [0x46, 0x8C, 0x69],
+        [0x28, 0x62, 0x49],
+        [0x16, 0x45, 0x35],
+        [0x0A, 0x24, 0x20],
+    ],
+    // 4: Day
+    [
+        [0x10, 0x2B, 0x28],
+        [0x16, 0x40, 0x3B],
+        [0x19, 0x60, 0x57],
+        [0x28, 0x87, 0x76],
+        [0x44, 0xB9, 0x8B],
+        [0x80, 0xE7, 0xAE],
+        [0xB8, 0xF2, 0xB1],
+        [0xE3, 0xF7, 0xA5],
+        [0xFB, 0xF8, 0xC6],
+        [0xFF, 0xFC, 0xE7],
+        [0x26, 0x78, 0x68],
+        [0x19, 0x56, 0x4E],
+        [0x12, 0x3E, 0x37],
+        [0x0A, 0x24, 0x23],
+    ],
+    // 5: Late afternoon
+    [
+        [0x10, 0x2B, 0x28],
+        [0x1D, 0x43, 0x3A],
+        [0x34, 0x60, 0x4C],
+        [0x76, 0x85, 0x52],
+        [0xC8, 0xA7, 0x53],
+        [0xEB, 0xC5, 0x64],
+        [0xF7, 0xDA, 0x7E],
+        [0xFF, 0xED, 0xAA],
+        [0xFF, 0xF6, 0xDA],
+        [0xFF, 0xFF, 0xEE],
+        [0x63, 0x75, 0x50],
+        [0x35, 0x54, 0x49],
+        [0x19, 0x3D, 0x32],
+        [0x0D, 0x26, 0x23],
+    ],
+    // 6: Sunset
+    [
+        [0x10, 0x27, 0x28],
+        [0x1B, 0x39, 0x36],
+        [0x4D, 0x56, 0x50],
+        [0xA4, 0x61, 0x47],
+        [0xE4, 0x76, 0x46],
+        [0xFF, 0xA5, 0x55],
+        [0xFF, 0xC5, 0x7A],
+        [0xFF, 0xDF, 0x94],
+        [0xFF, 0xEA, 0xB5],
+        [0xFF, 0xF5, 0xCC],
+        [0x94, 0x53, 0x3B],
+        [0x51, 0x3F, 0x33],
+        [0x22, 0x39, 0x34],
+        [0x0E, 0x27, 0x25],
+    ],
+];
+
+const PATYNA_CYCLE: &[(f64, usize, f64)] = &[
+    (0.0, 0, 1.0),
+    (4.75, 0, 1.0),
+    (5.6, 1, 0.35),
+    (6.5, 2, 0.05),
+    (8.0, 3, 0.0),
+    (10.5, 4, 0.0),
+    (15.8, 4, 0.0),
+    (17.7, 5, 0.0),
+    (19.0, 6, 0.0),
+    (19.65, 6, 0.08),
+    (20.35, 1, 0.38),
+    (21.5, 0, 1.0),
+    (24.0, 0, 1.0),
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PatynaEffects {
+    pub clouds: bool,
+    pub birds: bool,
+    pub windows: bool,
+    pub stars: bool,
+    pub fireflies: bool,
+    pub water: bool,
+}
+
+impl PatynaEffects {
+    pub const ALL: Self = Self {
+        clouds: true,
+        birds: true,
+        windows: true,
+        stars: true,
+        fireflies: true,
+        water: true,
+    };
+
+    pub const NONE: Self = Self {
+        clouds: false,
+        birds: false,
+        windows: false,
+        stars: false,
+        fireflies: false,
+        water: false,
+    };
+}
+
+impl Default for PatynaEffects {
+    fn default() -> Self {
+        Self::ALL
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct PatynaPalette {
+    pub sky: [[u8; 3]; 10],
+    pub mt: [[u8; 3]; 4],
+    pub night: f64,
+    pub sun: bool,
+    pub sx: i32,
+    pub sy: i32,
+    pub rx: f64,
+    pub halo_x: f64,
+    pub window_level: f64,
+    pub hour: f64,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct ValleyFirefly {
+    pub x: f32,
+    pub y: f32,
+    pub alpha: f32,
+}
+
+#[inline]
+fn smoothstep(x: f64) -> f64 {
+    let t = x.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+#[inline]
+fn mix_rgb(a: [u8; 3], b: [u8; 3], t: f64) -> [u8; 3] {
+    let t = t.clamp(0.0, 1.0);
+    [
+        (a[0] as f64 * (1.0 - t) + b[0] as f64 * t).round() as u8,
+        (a[1] as f64 * (1.0 - t) + b[1] as f64 * t).round() as u8,
+        (a[2] as f64 * (1.0 - t) + b[2] as f64 * t).round() as u8,
+    ]
+}
+
+#[inline]
+fn rgb_to_bgra(rgb: [u8; 3], a: u8) -> [u8; 4] {
+    [rgb[2], rgb[1], rgb[0], a]
+}
+
+#[inline]
+fn bayer_noise(x: i32, y: i32) -> f64 {
+    let bx = (x & 3) as usize;
+    let by = (y & 3) as usize;
+    (BAYER[bx + 4 * by] as f64 + 0.5) / 16.0
+}
+
+#[inline]
+fn blend_bgra_u8(dst: &mut [u8; 4], rgb: [u8; 3], alpha: f64) {
+    let a = (alpha.clamp(0.0, 1.0) * 255.0).round() as u32;
+    if a == 0 {
+        return;
+    }
+    if a >= 255 {
+        dst[0] = rgb[2];
+        dst[1] = rgb[1];
+        dst[2] = rgb[0];
+        dst[3] = 255;
+        return;
+    }
+    let inv = 255 - a;
+    dst[0] = ((rgb[2] as u32 * a + dst[0] as u32 * inv + 127) / 255) as u8;
+    dst[1] = ((rgb[1] as u32 * a + dst[1] as u32 * inv + 127) / 255) as u8;
+    dst[2] = ((rgb[0] as u32 * a + dst[2] as u32 * inv + 127) / 255) as u8;
+    dst[3] = 255;
+}
+
+/// Staggered tower window lighting schedule: rises 18:42..20:57, reverses 04:48..07:03.
+pub fn patyna_window_level(raw_hour: f64) -> f64 {
+    let h = ((raw_hour % 24.0) + 24.0) % 24.0;
+    smoothstep((h - 18.7) / 2.25).max(1.0 - smoothstep((h - 4.8) / 2.25))
+}
+
+/// Periodic bird flock progress in `[0, 1)` during seconds `3..15` of every `46 s` cycle.
+pub fn patyna_flight_progress(motion_secs: f64) -> Option<f64> {
+    let phase = motion_secs.rem_euclid(46.0);
+    if (3.0..15.0).contains(&phase) {
+        Some((phase - 3.0) / 12.0)
+    } else {
+        None
+    }
+}
+
+/// Computes the Patyna palette, celestial coordinates, night intensity and tower light level.
+pub fn patyna_palette(raw_hour: f64) -> PatynaPalette {
+    let hour = ((raw_hour % 24.0) + 24.0) % 24.0;
+    let idx = PATYNA_CYCLE
+        .iter()
+        .position(|s| s.0 > hour)
+        .unwrap_or(PATYNA_CYCLE.len() - 1)
+        .max(1);
+    let (h0, p0, n0) = PATYNA_CYCLE[idx - 1];
+    let (h1, p1, n1) = PATYNA_CYCLE[idx];
+    let u = (hour - h0) / (h1 - h0);
+    let f = u * u * (3.0 - 2.0 * u);
+
+    let ra = &PATYNA_PALETTES[p0];
+    let rb = &PATYNA_PALETTES[p1];
+    let mut sky = [[0u8; 3]; 10];
+    for i in 0..10 {
+        sky[i] = mix_rgb(ra[i], rb[i], f);
+    }
+    let mut mt = [[0u8; 3]; 4];
+    for i in 0..4 {
+        mt[i] = mix_rgb(ra[10 + i], rb[10 + i], f);
+    }
+
+    let night = n0 + (n1 - n0) * f;
+    let sun = (5.6..20.35).contains(&hour);
+    let progress = if sun {
+        (hour - 5.6) / 14.75
+    } else {
+        ((hour + 3.65) % 24.0) / 9.25
+    };
+    let rise = (progress * std::f64::consts::PI)
+        .sin()
+        .max(0.0)
+        .powf(if sun { 0.38 } else { 0.33 });
+    let sx = (512.0 + 109.0 * progress).round() as i32;
+    let sy = (76.0 - 53.0 * rise).round() as i32;
+    let halo_x = 566.0 + (sx as f64 - 566.0) * (rise * 1.6).clamp(0.0, 1.0);
+    let rx = if sun { 20.0 } else { 14.0 };
+
+    PatynaPalette {
+        sky,
+        mt,
+        night,
+        sun,
+        sx,
+        sy,
+        rx,
+        halo_x,
+        window_level: patyna_window_level(hour),
+        hour,
+    }
+}
+
+#[derive(Debug, Clone)]
+struct PatynaCloud {
+    x: f64,
+    y: i32,
+    w: usize,
+    idx: usize,
+    heights: Vec<i32>,
+    opacity: f64,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct PatynaStar {
+    x: i32,
+    y: i32,
+    brightness: f64,
+    idx: usize,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct PatynaWindow {
+    x: i32,
+    y: i32,
+    threshold: f64,
+}
+
+struct Lcg {
+    state: u32,
+}
+
+impl Lcg {
+    fn new(seed: u32) -> Self {
+        Self { state: seed }
+    }
+
+    #[inline]
+    fn next_f64(&mut self) -> f64 {
+        self.state = self
+            .state
+            .wrapping_mul(1_664_525)
+            .wrapping_add(1_013_904_223);
+        (self.state as f64) / 4_294_967_296.0
+    }
+}
+
+fn ridge_y(nodes: &[(f64, f64)], x: f64) -> f64 {
+    for i in 1..nodes.len() {
+        if nodes[i].0 >= x {
+            let (x0, y0) = nodes[i - 1];
+            let (x1, y1) = nodes[i];
+            return y0 + ((y1 - y0) * (x - x0)) / (x1 - x0);
+        }
+    }
+    90.0
+}
+
+struct PixelCanvas<'a> {
+    buf: &'a mut [[u8; 4]],
+    w: usize,
+    h: usize,
+    x_offset: i32,
+}
+
+struct TowerSpec {
+    x_ref: f64,
+    y: f64,
+    height: f64,
+    width: f64,
+    col: [u8; 3],
+    with_flag: bool,
+}
+
+impl<'a> PixelCanvas<'a> {
+    fn new(buf: &'a mut [[u8; 4]], w: usize, h: usize, x_offset: i32) -> Self {
+        Self {
+            buf,
+            w,
+            h,
+            x_offset,
+        }
+    }
+
+    fn fill_local(&mut self, x: f64, y: f64, rw: f64, rh: f64, rgb: [u8; 3], alpha: f64) {
+        let x0 = x.floor() as i32;
+        let y0 = y.floor() as i32;
+        let x1 = x0 + rw.ceil() as i32;
+        let y1 = y0 + rh.ceil() as i32;
+        let cx0 = x0.max(0) as usize;
+        let cy0 = y0.max(0) as usize;
+        let cx1 = x1.min(self.w as i32).max(0) as usize;
+        let cy1 = y1.min(self.h as i32).max(0) as usize;
+        if cx0 >= cx1 || cy0 >= cy1 {
+            return;
+        }
+        if alpha >= 0.999 {
+            let px = rgb_to_bgra(rgb, 255);
+            for yy in cy0..cy1 {
+                let row = yy * self.w;
+                for xx in cx0..cx1 {
+                    self.buf[row + xx] = px;
+                }
+            }
+        } else if alpha > 0.0 {
+            for yy in cy0..cy1 {
+                let row = yy * self.w;
+                for xx in cx0..cx1 {
+                    blend_bgra_u8(&mut self.buf[row + xx], rgb, alpha);
+                }
+            }
+        }
+    }
+
+    fn fill_ref(&mut self, x_ref: f64, y: f64, rw: f64, rh: f64, rgb: [u8; 3], alpha: f64) {
+        self.fill_local(x_ref - self.x_offset as f64, y, rw, rh, rgb, alpha);
+    }
+
+    fn draw_pine(&mut self, rng: &mut Lcg, x_ref: f64, y: f64, height: f64, rgb: [u8; 3]) {
+        self.fill_ref(x_ref, y - height, 1.0, height + 1.0, rgb, 1.0);
+        let h_int = height.ceil() as i32;
+        for j in 2..h_int {
+            let jf = j as f64;
+            if jf >= height {
+                break;
+            }
+            let half_w = (0.3 + rng.next_f64() * 0.7) * jf * 0.26;
+            self.fill_ref(
+                x_ref - half_w,
+                y - height + jf,
+                1.0 + 2.0 * half_w,
+                1.0,
+                rgb,
+                1.0,
+            );
+        }
+    }
+
+    fn draw_tower(
+        &mut self,
+        rng: &mut Lcg,
+        pal: &PatynaPalette,
+        windows: &mut Vec<PatynaWindow>,
+        spec: TowerSpec,
+    ) {
+        let top = spec.y - spec.height;
+        self.fill_ref(
+            spec.x_ref - spec.width / 2.0,
+            top,
+            spec.width,
+            spec.height,
+            spec.col,
+            1.0,
+        );
+        self.fill_ref(
+            spec.x_ref - spec.width / 2.0 - 1.0,
+            top,
+            spec.width + 2.0,
+            2.0,
+            spec.col,
+            1.0,
+        );
+        let wi = spec.width as i32;
+        let mut i = 0;
+        while i < wi {
+            self.fill_ref(
+                spec.x_ref - spec.width / 2.0 + i as f64,
+                top - 2.0,
+                2.0,
+                2.0,
+                spec.col,
+                1.0,
+            );
+            i += 3;
+        }
+        for j in 0..wi {
+            let roof = ((1.0 - ((j as f64 - spec.width / 2.0).abs() / spec.width) * 2.0)
+                * spec.width
+                * 1.1)
+                .floor();
+            if roof > 0.0 {
+                self.fill_ref(
+                    spec.x_ref - spec.width / 2.0 + j as f64,
+                    top - roof,
+                    1.0,
+                    roof,
+                    spec.col,
+                    1.0,
+                );
+            }
+        }
+        self.fill_ref(
+            spec.x_ref,
+            top - spec.width * 1.6,
+            1.0,
+            spec.width * 0.65,
+            spec.col,
+            1.0,
+        );
+        if spec.with_flag {
+            self.fill_ref(
+                spec.x_ref,
+                top - spec.width * 1.6,
+                1.0,
+                2.0,
+                pal.sky[8],
+                1.0,
+            );
+            self.fill_ref(
+                spec.x_ref + 1.0,
+                top - spec.width * 1.6,
+                4.0,
+                1.0,
+                PATYNA_UI_ACCENT,
+                1.0,
+            );
+        }
+        let mut a = 2;
+        while (a as f64) < spec.width - 1.0 {
+            let mut k = 4;
+            while (k as f64) < spec.height - 4.0 {
+                if rng.next_f64() > 0.54 {
+                    let threshold = rng.next_f64();
+                    let wx =
+                        (spec.x_ref - spec.width / 2.0 + a as f64).floor() as i32 - self.x_offset;
+                    let wy = (top + k as f64).floor() as i32;
+                    windows.push(PatynaWindow {
+                        x: wx,
+                        y: wy,
+                        threshold,
+                    });
+                    self.fill_local(wx as f64, wy as f64, 1.0, 2.0, pal.mt[2], 1.0);
+                }
+                k += 6;
+            }
+            a += 3;
+        }
+    }
+}
+
+/// Minute-cached unified `800x382` Patyna scene ported 1:1 from `docs/patyna-reference.html`.
+///
+/// The static `1600x764` backdrop (including left/right fortresses, bridges, pine forests and
+/// staggered civil-time tower lights) is built once per minute, while the `960x164` animated top
+/// strip (`x = 320..800, y = 0..82`) composites stars, clouds, birds, 18-row lake reflections,
+/// header tower lights and header fireflies in ~0.15 ms off the GPUI render thread.
+#[derive(Debug, Clone)]
+pub struct PatynaPreparedScene {
+    pub palette: PatynaPalette,
+    pub seed: u32,
+    sky_layer: Vec<[u8; 4]>,
+    rock_layer: Vec<[u8; 4]>,
+    stars: Vec<PatynaStar>,
+    clouds: Vec<PatynaCloud>,
+    windows: Vec<PatynaWindow>,
+}
+
+impl PatynaPreparedScene {
+    pub fn new(hour: f64, seed: u32) -> Self {
+        let pal = patyna_palette(hour);
+        let w = PATYNA_FULL_W;
+        let h = PATYNA_FULL_H;
+
+        let mut sky_layer = vec![rgb_to_bgra(PATYNA_UI_BASE, 255); w * PATYNA_SKY_H];
+        let mut rock_layer = vec![[0u8; 4]; w * h];
+
+        let deep = mix_rgb(PATYNA_UI_BASE, [0, 0, 0], 0.24);
+        let mid_cliff = mix_rgb(PATYNA_UI_SURFACE, pal.mt[2], 0.42);
+        let leftcol = [
+            PATYNA_UI_BASE,
+            PATYNA_UI_SURFACE,
+            mix_rgb(PATYNA_UI_SURFACE, pal.mt[0], 0.49),
+            mix_rgb(PATYNA_UI_SURFACE, pal.mt[0], 0.81),
+        ];
+
+        // 1. Unified 800x220 sky with anchored 4x4 Bayer dithering + striped sun / crescent moon
+        for y in 0..PATYNA_SKY_H {
+            let row = y * w;
+            let yf = y as f64;
+            for x in 0..w {
+                if y > 83 && x > 59 && x < 742 {
+                    continue;
+                }
+                let xf = x as f64;
+                let t = bayer_noise(x as i32, y as i32);
+                let d = ((xf - pal.halo_x) * 0.44).hypot(yf - pal.sy as f64);
+                let k = 7.6 - d * 0.068 + (xf * 0.029 + yf * 0.082).sin() * 0.15;
+                let side = (1.0 - xf / 110.0).max(0.0)
+                    * 2.45
+                    * ((yf + 15.0) / 65.0).clamp(0.0, 1.0)
+                    * ((210.0 - yf) / 110.0).clamp(0.0, 1.0);
+                let mut p = k
+                    .max(side)
+                    .max(3.8 - (xf - 799.0).abs() / 57.0 - (yf - 73.0).abs() / 40.0);
+                p -= ((415.0 - xf) / 84.0).clamp(0.0, 1.0)
+                    * ((xf - 92.0) / 40.0).clamp(0.0, 1.0)
+                    * 1.4;
+                let mut rgb = if x < 180 {
+                    leftcol[((p + t).floor() as i32).clamp(0, 3) as usize]
+                } else {
+                    pal.sky[((p + t).floor() as i32).clamp(0, 8) as usize]
+                };
+
+                let dist = ((x as i32 - pal.sx) as f64).hypot((y as i32 - pal.sy) as f64);
+                if dist <= pal.rx {
+                    if pal.sun {
+                        let dy = y as i32 - pal.sy;
+                        if dy != 7 && dy != 12 && dy != 16 {
+                            rgb = if dist > pal.rx - 0.8 {
+                                pal.sky[8]
+                            } else {
+                                pal.sky[9]
+                            };
+                        }
+                    } else if ((x as i32 - pal.sx - 6) as f64).hypot((y as i32 - pal.sy + 4) as f64)
+                        > 12.5
+                    {
+                        rgb = pal.sky[9];
+                    }
+                }
+                sky_layer[row + x] = rgb_to_bgra(rgb, 255);
+            }
+        }
+
+        // 2. Seeded stars (independent LCG matching reference `st = 101; st * 16807`)
+        let mut stars = Vec::new();
+        if pal.night > 0.0 {
+            let mut st: u32 = 101u32.wrapping_add(seed.wrapping_sub(PATYNA_DEFAULT_SEED));
+            let mut next_star = || {
+                st = st.wrapping_mul(16_807);
+                (st as f64) / 4_294_967_296.0
+            };
+            for i in 0..226usize {
+                let x_ref = (next_star() * 465.0 + 335.0).floor() as i32;
+                let y_ref = (2.0 + next_star() * 65.0).floor() as i32;
+                let brightness = next_star();
+                if ((x_ref - pal.sx) as f64).hypot((y_ref - pal.sy) as f64) < 21.0 {
+                    continue;
+                }
+                stars.push(PatynaStar {
+                    x: x_ref,
+                    y: y_ref,
+                    brightness,
+                    idx: i,
+                });
+            }
+        }
+
+        // 3. Seeded clouds (two drift depths)
+        let mut rng = Lcg::new(seed);
+        let mut clouds = Vec::with_capacity(57);
+        for i in 0..57usize {
+            let x = (rng.next_f64() * 810.0).floor();
+            let y = (4.0 + rng.next_f64() * 65.0).floor() as i32;
+            let cw = (8.0 + rng.next_f64() * 48.0).floor() as usize;
+            let opacity = 0.45 + rng.next_f64() * 0.39;
+            let mut heights = Vec::with_capacity(cw);
+            for j in 0..cw {
+                let ch = if rng.next_f64() > 0.085 {
+                    1 + (3.0
+                        * (j as f64 * 0.13).sin().abs()
+                        * ((j as f64 / cw as f64) * std::f64::consts::PI).sin())
+                    .floor() as i32
+                } else {
+                    0
+                };
+                heights.push(ch);
+            }
+            clouds.push(PatynaCloud {
+                x,
+                y,
+                w: cw,
+                idx: i,
+                heights,
+                opacity,
+            });
+        }
+
+        // 4. Layered mountains + sun-lit slope highlights + pines across all 800 columns
+        let mountains: [&[(f64, f64)]; 4] = [
+            &[
+                (0.0, 70.0),
+                (45.0, 86.0),
+                (235.0, 52.0),
+                (312.0, 35.0),
+                (350.0, 47.0),
+                (397.0, 22.0),
+                (407.0, 32.0),
+                (432.0, 13.0),
+                (464.0, 41.0),
+                (489.0, 27.0),
+                (504.0, 34.0),
+                (527.0, 25.0),
+                (545.0, 42.0),
+                (568.0, 58.0),
+                (597.0, 48.0),
+                (628.0, 26.0),
+                (651.0, 39.0),
+                (681.0, 21.0),
+                (726.0, 42.0),
+                (773.0, 58.0),
+                (800.0, 43.0),
+            ],
+            &[
+                (0.0, 74.0),
+                (50.0, 104.0),
+                (183.0, 44.0),
+                (277.0, 35.0),
+                (329.0, 60.0),
+                (389.0, 38.0),
+                (416.0, 51.0),
+                (456.0, 31.0),
+                (520.0, 59.0),
+                (556.0, 67.0),
+                (583.0, 61.0),
+                (613.0, 49.0),
+                (647.0, 54.0),
+                (699.0, 28.0),
+                (731.0, 45.0),
+                (750.0, 67.0),
+                (775.0, 49.0),
+                (800.0, 81.0),
+            ],
+            &[
+                (0.0, 83.0),
+                (40.0, 125.0),
+                (205.0, 85.0),
+                (313.0, 53.0),
+                (360.0, 32.0),
+                (433.0, 65.0),
+                (466.0, 42.0),
+                (515.0, 68.0),
+                (569.0, 82.0),
+                (606.0, 69.0),
+                (661.0, 39.0),
+                (718.0, 55.0),
+                (739.0, 68.0),
+                (757.0, 100.0),
+                (774.0, 87.0),
+                (799.0, 93.0),
+                (800.0, 91.0),
+            ],
+            &[
+                (0.0, 100.0),
+                (45.0, 150.0),
+                (198.0, 77.0),
+                (322.0, 56.0),
+                (374.0, 78.0),
+                (446.0, 62.0),
+                (555.0, 98.0),
+                (590.0, 86.0),
+                (637.0, 65.0),
+                (693.0, 49.0),
+                (750.0, 70.0),
+                (774.0, 137.0),
+                (800.0, 102.0),
+            ],
+        ];
+        let lit_cols = [pal.sky[5], pal.sky[3], pal.mt[1], pal.mt[2]];
+        let mut windows = Vec::new();
+        {
+            let mut rock_canvas = PixelCanvas::new(&mut rock_layer, w, h, 0);
+            for (m, nodes) in mountains.iter().enumerate() {
+                let col = pal.mt[m];
+                let lit = lit_cols[m];
+                let mut j = 0.0f64;
+                for x_ref in 0..w {
+                    j = 0.8 * j + (rng.next_f64() - 0.5) * 2.5;
+                    let base = ridge_y(nodes, x_ref as f64);
+                    let mh = (base
+                        + j
+                        + (x_ref as f64 * 0.54).sin()
+                        + 2.0 * (x_ref as f64 * 0.25 + m as f64).sin())
+                    .floor();
+                    let slope = base - ridge_y(nodes, (x_ref as i32 - 1) as f64);
+                    let grain = rng.next_f64();
+
+                    rock_canvas.fill_local(x_ref as f64, mh, 1.0, 220.0 - mh, col, 1.0);
+                    if ((x_ref as i32) < pal.sx && slope > 0.0)
+                        || ((x_ref as i32) > pal.sx && slope < 0.0)
+                    {
+                        let l = ((2.0 + (x_ref as f64 * 0.3).sin() * 2.0 + grain * 3.0)
+                            * slope.abs().min(1.2))
+                        .floor() as i32;
+                        for dy in 0..l {
+                            let yy = mh as i32 + dy;
+                            if bayer_noise(x_ref as i32, yy)
+                                > 0.1 + (dy as f64 / l.max(1) as f64) * 0.72
+                            {
+                                rock_canvas.fill_local(x_ref as f64, yy as f64, 1.0, 1.0, lit, 1.0);
+                            }
+                        }
+                    }
+                    if m >= 2 && rng.next_f64() > 0.47 {
+                        let th = 3.0
+                            + (rng.next_f64().powi(2) * if m == 3 { 15.0 } else { 9.0 }).floor();
+                        rock_canvas.draw_pine(&mut rng, x_ref as f64, mh + 1.0, th, col);
+                    }
+                }
+            }
+
+            // 5. Three crenellated fortresses (header, west margin, east margin)
+            let tower_heights = [16.0, 23.0, 33.0, 18.0, 14.0];
+            let tower_widths = [6.0, 8.0, 10.0, 6.0, 5.0];
+            for (fx, fy, fs) in [
+                (675.0, 58.0, 0.93),
+                (18.0, 107.0, 1.23),
+                (772.0, 134.0, 1.05),
+            ] {
+                for i in 0..5 {
+                    rock_canvas.draw_tower(
+                        &mut rng,
+                        &pal,
+                        &mut windows,
+                        TowerSpec {
+                            x_ref: fx + (i as f64 - 2.0) * 9.0 * fs,
+                            y: fy,
+                            height: (tower_heights[i] * fs).floor(),
+                            width: (tower_widths[i] * fs).floor(),
+                            col: pal.mt[3],
+                            with_flag: true,
+                        },
+                    );
+                }
+            }
+
+            // 6. Side forest cliffs and 3 pine layers for `x <= 57 || x >= 743`
+            for x in 0..w {
+                if x > 57 && x < 743 {
+                    continue;
+                }
+                let q = if x < 58 { x as f64 } else { (w - x) as f64 };
+                let mut top = 110.0
+                    + q * 0.45
+                    + (q * 0.29).sin() * 7.0
+                    + if x > 710 { 17.0 } else { 0.0 }
+                    + (rng.next_f64() * 6.0).floor();
+                if q < 6.0 {
+                    top -= 20.0;
+                }
+                let top_i = (top.floor() as usize).min(h - 1);
+                let span = (h - top_i).max(1) as f64;
+                for y in top_i..h {
+                    let frac = (y - top_i) as f64 / span;
+                    let rgb = if frac < 0.4 {
+                        mix_rgb(PATYNA_UI_BASE, mid_cliff, frac / 0.4)
+                    } else {
+                        mix_rgb(mid_cliff, deep, (frac - 0.4) / 0.6)
+                    };
+                    rock_canvas.buf[y * w + x] = rgb_to_bgra(rgb, 255);
+                }
+                if rng.next_f64() > 0.48 {
+                    let ph = 9.0 + rng.next_f64() * 24.0;
+                    rock_canvas.draw_pine(&mut rng, x as f64, top + 4.0, ph, PATYNA_UI_BASE);
+                }
+                if rng.next_f64() > 0.64 {
+                    let bar_h = rng.next_f64() * 54.0;
+                    rock_canvas.fill_local(x as f64, top + 7.0, 1.0, bar_h, PATYNA_UI_SURFACE, 1.0);
+                }
+                if rng.next_f64() > 0.63 {
+                    let py = 213.0 + (q * 0.08).sin() * 33.0 + q * 0.6;
+                    let ph = 34.0 + rng.next_f64() * 46.0;
+                    rock_canvas.draw_pine(&mut rng, x as f64, py, ph, pal.mt[3]);
+                }
+                if rng.next_f64() > 0.64 {
+                    let py = 293.0 + q * 0.87;
+                    let ph = 60.0 + rng.next_f64() * 63.0;
+                    rock_canvas.draw_pine(&mut rng, x as f64, py, ph, deep);
+                }
+            }
+
+            // 7. Left & right hanging bridges + watchtowers
+            for edge in [false, true] {
+                let (xx, yy) = if edge { (789.0, 202.0) } else { (11.0, 192.0) };
+                for a in -12..55i32 {
+                    let bx = xx + if edge { -a as f64 } else { a as f64 };
+                    let by = yy
+                        + (13.0 * (((a + 11) as f64 / 60.0) * std::f64::consts::PI).sin()).floor();
+                    rock_canvas.fill_local(bx, by, 1.0, 3.0, PATYNA_UI_BASE, 1.0);
+                    if a % 6 == 0 {
+                        rock_canvas.fill_local(bx, by - 4.0, 1.0, 7.0, PATYNA_UI_BASE, 1.0);
+                    }
+                    rock_canvas.fill_local(bx, by - 5.0, 1.0, 1.0, pal.mt[3], 1.0);
+                }
+                rock_canvas.draw_tower(
+                    &mut rng,
+                    &pal,
+                    &mut windows,
+                    TowerSpec {
+                        x_ref: xx,
+                        y: yy + 45.0,
+                        height: 60.0,
+                        width: 10.0,
+                        col: PATYNA_UI_BASE,
+                        with_flag: true,
+                    },
+                );
+                for q in 0..7 {
+                    let pillar_h = 52.0 + rng.next_f64() * 24.0;
+                    rock_canvas.fill_local(
+                        xx + q as f64 - 4.0,
+                        yy,
+                        1.0,
+                        pillar_h,
+                        PATYNA_UI_BASE,
+                        1.0,
+                    );
+                }
+            }
+
+            // 8. Side forest ambient flecks
+            for _ in 0..250 {
+                let fx = (rng.next_f64() * 800.0).floor() as usize;
+                let fy = (rng.next_f64() * 340.0).floor() as usize;
+                if (fx > 56 && fx < 744) || fy < 130 {
+                    continue;
+                }
+                rock_canvas.fill_local(fx as f64, fy as f64, 1.0, 1.0, pal.mt[2], 1.0);
+            }
+        }
+
+        // 9. Exact left & bottom Bayer 4x4 fade into `#0B1917`
+        let base_px = rgb_to_bgra(PATYNA_UI_BASE, 255);
+        for y in 0..h {
+            let row = y * w;
+            let yf = y as f64;
+            for x in 0..w {
+                if x > 58 && x < 742 && y > 82 {
+                    continue;
+                }
+                let xf = x as f64;
+                let n = bayer_noise(x as i32, y as i32);
+                let d = if x < 172 {
+                    ((xf - 20.0) / 44.0).clamp(0.0, 1.0)
+                } else {
+                    ((435.0 - xf) / 134.0).clamp(0.0, 1.0) + 0.048 * (yf * 0.08 + xf * 0.01).sin()
+                };
+                if (x < 435 && n < d - 0.008) || (y >= 105 && n < (yf - 143.0) / 235.0) {
+                    rock_layer[row + x] = base_px;
+                }
+            }
+        }
+
+        Self {
+            palette: pal,
+            seed,
+            sky_layer,
+            rock_layer,
+            stars,
+            clouds,
+            windows,
+        }
+    }
+
+    /// Returns `(y_local, left_local_inclusive, right_local_exclusive)` for lake row `j in 0..18`
+    /// in the `448x72` header coordinate space.
+    pub fn lake_row_bounds(&self, row_j: usize) -> (usize, usize, usize) {
+        let j = row_j.min(PATYNA_LAKE_ROWS - 1);
+        let y = (PATYNA_WATERLINE as usize) + j;
+        let half = 66.0 - (j as f64) * 2.46 + ((j as f64) * 3.35).sin() * 4.0;
+        let left_ref = (PATYNA_LAKE_MID - half).floor() as i32;
+        let span = (half * 2.0).floor() as i32;
+        let left = (left_ref - PATYNA_X_OFFSET).clamp(0, PATYNA_HEADER_LOGICAL_W as i32) as usize;
+        let right =
+            (left_ref + span - PATYNA_X_OFFSET).clamp(0, PATYNA_HEADER_LOGICAL_W as i32) as usize;
+        (y, left, right)
+    }
+
+    /// Number of header fortress windows currently lit at this civil hour.
+    pub fn lit_header_window_count(&self) -> usize {
+        self.windows
+            .iter()
+            .filter(|win| {
+                win.x >= PATYNA_X_OFFSET
+                    && win.y >= PATYNA_Y_OFFSET
+                    && win.y < PATYNA_Y_OFFSET + PATYNA_HEADER_LOGICAL_H as i32
+                    && smoothstep((self.palette.window_level - 0.79 * win.threshold) / 0.21) > 0.0
+            })
+            .count()
+    }
+
+    /// Total seeded windows in the header fortress.
+    pub fn total_header_window_count(&self) -> usize {
+        self.windows
+            .iter()
+            .filter(|win| {
+                win.x >= PATYNA_X_OFFSET
+                    && win.y >= PATYNA_Y_OFFSET
+                    && win.y < PATYNA_Y_OFFSET + PATYNA_HEADER_LOGICAL_H as i32
+            })
+            .count()
+    }
+
+    /// Number of windows currently lit across all 5 fortresses & watchtowers.
+    pub fn lit_all_window_count(&self) -> usize {
+        self.windows
+            .iter()
+            .filter(|win| {
+                smoothstep((self.palette.window_level - 0.79 * win.threshold) / 0.21) > 0.0
+            })
+            .count()
+    }
+
+    /// Shared animated composer for any rectangular sub-window `(x_off, y_off, w, h)` of the
+    /// unified `800x382` canvas (used by both the `480x82` live strip and the `448x72` header API).
+    fn compose_region(
+        &self,
+        x_off: usize,
+        y_off: usize,
+        w: usize,
+        h: usize,
+        motion_secs: f64,
+        effects: PatynaEffects,
+    ) -> Vec<[u8; 4]> {
+        let pal = &self.palette;
+        let t = motion_secs;
+        let base_px = rgb_to_bgra(PATYNA_UI_BASE, 255);
+        let mut frame = vec![base_px; w * h];
+
+        // 0. Base sky slice
+        for ly in 0..h {
+            let gy = y_off + ly;
+            if gy >= PATYNA_SKY_H {
+                break;
+            }
+            let src_start = gy * PATYNA_FULL_W + x_off;
+            let dst_start = ly * w;
+            frame[dst_start..dst_start + w]
+                .copy_from_slice(&self.sky_layer[src_start..src_start + w]);
+        }
+
+        let x_off_i = x_off as i32;
+        let y_off_i = y_off as i32;
+
+        // 1. Twinkling stars (behind mountains, masked from moon)
+        if effects.stars && pal.night > 0.0 {
+            let mut canvas = PixelCanvas::new(&mut frame, w, h, x_off_i);
+            for st in &self.stars {
+                let lx = st.x - x_off_i;
+                let ly = st.y - y_off_i;
+                if lx < 0 || lx >= w as i32 || ly < 0 || ly >= h as i32 {
+                    continue;
+                }
+                let a = pal.night
+                    * (0.32 + st.brightness * 0.68)
+                    * (0.72
+                        + 0.24
+                            * (t * (0.72 + (st.idx % 11) as f64 * 0.097) + st.idx as f64 * 2.7)
+                                .sin());
+                if a <= 0.0 {
+                    continue;
+                }
+                let idx = ly as usize * w + lx as usize;
+                blend_bgra_u8(&mut canvas.buf[idx], [0xED, 0xFF, 0xEE], a);
+                if st.brightness > 0.951 {
+                    let cross_a = a * 0.65;
+                    canvas.fill_local(
+                        (lx - 1) as f64,
+                        ly as f64,
+                        3.0,
+                        1.0,
+                        [0xB1, 0xF7, 0xE3],
+                        cross_a,
+                    );
+                    canvas.fill_local(
+                        lx as f64,
+                        (ly - 2) as f64,
+                        1.0,
+                        5.0,
+                        [0xB1, 0xF7, 0xE3],
+                        cross_a,
+                    );
+                }
+            }
+        }
+
+        // 2. Two-depth drifting clouds (pass behind ridges)
+        if effects.clouds {
+            let mut canvas = PixelCanvas::new(&mut frame, w, h, x_off_i);
+            for cl in &self.clouds {
+                let speed = if cl.idx % 2 == 1 { 0.76 } else { 1.55 };
+                let cx = ((cl.x + 65.0 + t * speed).rem_euclid(880.0)) - 65.0;
+                if cx + (cl.w as f64) < 325.0_f64.max(x_off as f64) {
+                    continue;
+                }
+                let alpha = cl.opacity
+                    * (1.0 - 0.64 * pal.night)
+                    * ((((cx + cl.w as f64 * 0.5 - pal.sx as f64).abs() - pal.rx) / 25.0)
+                        .clamp(0.0, 1.0));
+                if alpha <= 0.002 {
+                    continue;
+                }
+                let warmth =
+                    0.31 + 0.47 * (1.0 - ((cx - pal.sx as f64).abs() / 180.0).clamp(0.0, 1.0));
+                let col = mix_rgb(pal.sky[2], pal.sky[8], warmth);
+                let cy_local = cl.y - y_off_i;
+                for (j, &ch) in cl.heights.iter().enumerate() {
+                    if ch > 0 {
+                        canvas.fill_ref(
+                            cx + j as f64,
+                            (cy_local - ch) as f64,
+                            1.0,
+                            ch as f64,
+                            col,
+                            alpha,
+                        );
+                    }
+                }
+                canvas.fill_ref(
+                    cx - 5.0,
+                    (cy_local + 2) as f64,
+                    cl.w as f64 * 0.56,
+                    1.0,
+                    col,
+                    alpha,
+                );
+            }
+        }
+
+        // 3. Periodic daylight bird flock (seconds 3..15 of 46 s cycle, night < 0.15)
+        if effects.birds
+            && pal.sun
+            && pal.night < 0.15
+            && let Some(f) = patyna_flight_progress(t)
+        {
+            let alpha =
+                smoothstep(f * 8.0) * smoothstep((1.0 - f) * 8.0) * (1.0 - pal.night / 0.15);
+            if alpha > 0.002 {
+                const FLOCK: [(usize, f64, f64, i32); 4] = [
+                    (0, 0.0, 0.0, 4),
+                    (1, -10.0, 5.0, 3),
+                    (2, -19.0, 2.0, 3),
+                    (3, -29.0, 7.0, 2),
+                ];
+                let mut canvas = PixelCanvas::new(&mut frame, w, h, x_off_i);
+                for &(i, dx, dy, size) in &FLOCK {
+                    let bx = 430.0 + f * 272.0 + dx;
+                    let by = (19.0 + dy + 4.0 * (f * std::f64::consts::TAU + i as f64 * 0.5).sin()
+                        - 6.0 * (f * std::f64::consts::PI).sin())
+                        - y_off as f64;
+                    let wing = (9.0 * t + i as f64 * 1.6).sin();
+                    canvas.fill_ref(bx, by, 2.0, 1.0, pal.mt[3], alpha);
+                    for j in 1..=size {
+                        let level = by - (j as f64) * (0.21 + wing * 0.54);
+                        canvas.fill_ref(bx - j as f64, level, 1.0, 1.0, pal.mt[3], alpha);
+                        canvas.fill_ref(bx + j as f64 + 1.0, level, 1.0, 1.0, pal.mt[3], alpha);
+                    }
+                }
+            }
+        }
+
+        // Composite opaque terrain / pines / fortresses / Bayer fades over sky, stars, clouds, birds
+        for ly in 0..h {
+            let gy = y_off + ly;
+            if gy >= PATYNA_FULL_H {
+                break;
+            }
+            let src_row = gy * PATYNA_FULL_W + x_off;
+            let dst_row = ly * w;
+            for lx in 0..w {
+                let src = self.rock_layer[src_row + lx];
+                if src[3] != 0 {
+                    frame[dst_row + lx] = src;
+                }
+            }
+        }
+
+        // 4. Tapering 18-row lake (`y_ref = 59..77`) with mirrored ridge, ripples & sun/moon gleam
+        let base_water = mix_rgb(pal.mt[1], pal.sky[5], 0.47);
+        let gleam = mix_rgb(pal.sky[8], pal.sky[9], 0.5);
+        let horizon_fade = smoothstep((70.0 - pal.sy as f64) / 32.0);
+        for j in 0..PATYNA_LAKE_ROWS {
+            let y_ref = PATYNA_WATERLINE_REF + j as i32;
+            let ly_i = y_ref - y_off_i;
+            if ly_i < 0 || ly_i >= h as i32 {
+                continue;
+            }
+            let ly = ly_i as usize;
+            let half = 66.0 - (j as f64) * 2.46 + ((j as f64) * 3.35).sin() * 4.0;
+            let left_ref_i = (PATYNA_LAKE_MID - half).floor() as i32;
+            let span = (half * 2.0).floor() as i32;
+            let left = (left_ref_i - x_off_i).clamp(0, w as i32) as usize;
+            let right = (left_ref_i + span - x_off_i).clamp(0, w as i32) as usize;
+            if left >= right {
+                continue;
+            }
+
+            let mirror_y = (58usize).saturating_sub(j);
+            let offset = if effects.water {
+                (t * 1.4 + j as f64 * 2.8).sin() * 2.4
+            } else {
+                0.0
+            };
+            let offset_px = offset.floor() as i32;
+            let row_base = ly * w;
+            let mirror_row = mirror_y * PATYNA_FULL_W;
+            let base_bgra = rgb_to_bgra(base_water, 255);
+            for lx in left..right {
+                frame[row_base + lx] = base_bgra;
+                let gx = (lx as i32 + x_off_i) + offset_px;
+                if gx >= 0 && (gx as usize) < PATYNA_FULL_W {
+                    let m_px = self.rock_layer[mirror_row + gx as usize];
+                    if m_px[3] != 0 {
+                        blend_bgra_u8(&mut frame[row_base + lx], [m_px[2], m_px[1], m_px[0]], 0.53);
+                    }
+                }
+            }
+
+            if !effects.water {
+                continue;
+            }
+
+            let left_ref = (left as i32 + x_off_i) as f64;
+            let right_ref = (right as i32 + x_off_i) as f64;
+            let axis = pal.sx as f64 + (t * 1.8 + j as f64 * 4.7).sin() * (1.7 + j as f64 * 0.17);
+            for k in 0..6 {
+                let kf = k as f64;
+                let gx = axis
+                    + (kf - 2.5) * (2.0 + j as f64 * 0.24)
+                    + 5.0 * (t * 0.84 + j as f64 * 3.0 + kf * 7.0).sin();
+                let gw = 2.0 + 5.0 * (0.5 + 0.5 * (j as f64 * 2.2 + kf * 5.0 + t * 1.41).cos());
+                if gx <= left_ref || gx + gw >= right_ref {
+                    continue;
+                }
+                let ga = (0.16 + 0.6 * (1.0 - (kf - 2.5).abs() / 3.0))
+                    * (0.55 + 0.45 * (t * 1.9 + j as f64 * 2.0 + kf).sin())
+                    * (1.0 - j as f64 / 24.0)
+                    * horizon_fade;
+                if ga > 0.002 {
+                    let sx0 = (gx.floor() as i32 - x_off_i).max(left as i32) as usize;
+                    let sx1 = ((gx.floor() as i32 + gw.ceil() as i32) - x_off_i).min(right as i32)
+                        as usize;
+                    for xx in sx0..sx1 {
+                        blend_bgra_u8(&mut frame[row_base + xx], gleam, ga);
+                    }
+                }
+            }
+            let shim_x = PATYNA_LAKE_MID + ((j as f64) * 21.0).sin() * half * 0.72 + offset;
+            let sx0 = (shim_x.floor() as i32 - x_off_i).max(left as i32) as usize;
+            let sx1 = ((shim_x.floor() as i32 + 5) - x_off_i).min(right as i32) as usize;
+            for xx in sx0..sx1 {
+                blend_bgra_u8(&mut frame[row_base + xx], pal.sky[7], 0.21);
+            }
+        }
+
+        // 5. Staggered tower window lights inside this region
+        if effects.windows && pal.window_level > 0.0 {
+            let mut canvas = PixelCanvas::new(&mut frame, w, h, x_off_i);
+            for win in &self.windows {
+                let lx = win.x - x_off_i;
+                let ly = win.y - y_off_i;
+                if lx < -2 || lx > w as i32 + 1 || ly < -2 || ly > h as i32 + 1 {
+                    continue;
+                }
+                let a = smoothstep((pal.window_level - 0.79 * win.threshold) / 0.21);
+                if a <= 0.0 {
+                    continue;
+                }
+                canvas.fill_local(
+                    (lx - 1) as f64,
+                    (ly - 1) as f64,
+                    3.0,
+                    4.0,
+                    [0xFF, 0xB4, 0x51],
+                    0.11 * a,
+                );
+                let core_rgb = if win.threshold > 0.55 {
+                    [0xFF, 0xCD, 0x87]
+                } else {
+                    [0xFF, 0xAF, 0x55]
+                };
+                canvas.fill_local(lx as f64, ly as f64, 1.0, 2.0, core_rgb, 0.96 * a);
+            }
+        }
+
+        // 6. Forest fireflies in header treeline (`i = 0..20`, open water kept clear)
+        if effects.fireflies && pal.night > 0.08 {
+            let night_gain = smoothstep((pal.night - 0.08) / 0.65);
+            let mut canvas = PixelCanvas::new(&mut frame, w, h, x_off_i);
+            for i in 0..20usize {
+                let bx = 415.0 + ((i * 79) % 323) as f64;
+                let by = 47.0 + ((i * 23) % 24) as f64;
+                let px = bx
+                    + 4.0 * (0.61 * t + 1.23 * i as f64).sin()
+                    + 2.0 * (t * 0.82 + i as f64 * 4.0).cos();
+                let py = by
+                    + 3.1 * (t * 0.83 + i as f64 * 3.0).cos()
+                    + 1.2 * (t * 1.05 + i as f64).sin();
+                if px > 493.0 && px < 640.0 {
+                    continue;
+                }
+                let pulse = smoothstep(
+                    ((t * (0.54 + (i % 7) as f64 * 0.115) + i as f64 * 7.7).sin() + 0.28) / 1.28,
+                );
+                let a = night_gain * pulse;
+                if a <= 0.002 {
+                    continue;
+                }
+                let py_local = py - y_off as f64;
+                canvas.fill_ref(
+                    px - 2.0,
+                    py_local - 2.0,
+                    5.0,
+                    5.0,
+                    [0xA7, 0xFF, 0x71],
+                    0.07 * a,
+                );
+                canvas.fill_ref(
+                    px - 1.0,
+                    py_local - 1.0,
+                    3.0,
+                    3.0,
+                    [0x9B, 0xFF, 0x83],
+                    0.23 * a,
+                );
+                canvas.fill_ref(px, py_local, 1.0, 1.0, [0xED, 0xFF, 0xAD], 0.96 * a);
+            }
+        }
+
+        frame
+    }
+
+    /// Renders the minute-cached full `800x382` Patyna landscape (sky, mountains, all 3 fortresses,
+    /// both hanging bridges, side pine woods, Bayer fades and civil-time tower lights on all 5
+    /// towers) upscaled 2x nearest-neighbor to `1600x764` BGRA with a smooth bottom 12% alpha fade.
+    pub fn render_full_backdrop_bgra(&self, effects: PatynaEffects) -> RgbaImage {
+        let w = PATYNA_FULL_W;
+        let h = PATYNA_FULL_H;
+        let pal = &self.palette;
+        let base_px = rgb_to_bgra(PATYNA_UI_BASE, 255);
+        let mut frame = vec![base_px; w * h];
+
+        frame[..w * PATYNA_SKY_H].copy_from_slice(&self.sky_layer);
+        for (dst, &src) in frame.iter_mut().zip(self.rock_layer.iter()) {
+            if src[3] != 0 {
+                *dst = src;
+            }
+        }
+
+        if effects.windows && pal.window_level > 0.0 {
+            let mut canvas = PixelCanvas::new(&mut frame, w, h, 0);
+            for win in &self.windows {
+                let a = smoothstep((pal.window_level - 0.79 * win.threshold) / 0.21);
+                if a <= 0.0 {
+                    continue;
+                }
+                canvas.fill_local(
+                    (win.x - 1) as f64,
+                    (win.y - 1) as f64,
+                    3.0,
+                    4.0,
+                    [0xFF, 0xB4, 0x51],
+                    0.11 * a,
+                );
+                let core_rgb = if win.threshold > 0.55 {
+                    [0xFF, 0xCD, 0x87]
+                } else {
+                    [0xFF, 0xAF, 0x55]
+                };
+                canvas.fill_local(win.x as f64, win.y as f64, 1.0, 2.0, core_rgb, 0.96 * a);
+            }
+        }
+
+        let mut out = RgbaImage::new((w * 2) as u32, (h * 2) as u32);
+        let raw = out.as_mut();
+        let stride = w * 2 * 4;
+        let fade_start = (h as f64 * 0.88).floor() as usize;
+        let fade_span = (h - fade_start).max(1) as f64;
+        for y in 0..h {
+            let src_row = y * w;
+            let dst_row0 = (y * 2) * stride;
+            let dst_row1 = dst_row0 + stride;
+            let row_alpha = if y >= fade_start {
+                ((1.0 - (y - fade_start) as f64 / fade_span).clamp(0.0, 1.0) * 255.0).round() as u8
+            } else {
+                255
+            };
+            for x in 0..w {
+                let mut px = frame[src_row + x];
+                px[3] = row_alpha;
+                let dx = x * 8;
+                raw[dst_row0 + dx..dst_row0 + dx + 4].copy_from_slice(&px);
+                raw[dst_row0 + dx + 4..dst_row0 + dx + 8].copy_from_slice(&px);
+                raw[dst_row1 + dx..dst_row1 + dx + 4].copy_from_slice(&px);
+                raw[dst_row1 + dx + 4..dst_row1 + dx + 8].copy_from_slice(&px);
+            }
+        }
+        out
+    }
+
+    pub fn build_full_backdrop_image(&self, effects: PatynaEffects) -> Arc<RenderImage> {
+        let img = self.render_full_backdrop_bgra(effects);
+        Arc::new(RenderImage::new(SmallVec::from_elem(Frame::new(img), 1)))
+    }
+
+    /// Composites the live animated top strip (`x = 320..800, y = 0..82`) into a `960x164` BGRA
+    /// image that overlays `render_full_backdrop_bgra` seamlessly with zero edge discontinuity.
+    pub fn compose_anim_strip_into_bgra(
+        &self,
+        motion_secs: f64,
+        effects: PatynaEffects,
+        out: &mut RgbaImage,
+    ) {
+        let w = PATYNA_ANIM_W;
+        let h = PATYNA_ANIM_H;
+        debug_assert_eq!(out.dimensions(), ((w * 2) as u32, (h * 2) as u32));
+
+        let frame = self.compose_region(PATYNA_ANIM_X, 0, w, h, motion_secs, effects);
+        let raw = out.as_mut();
+        let stride = w * 2 * 4;
+        for y in 0..h {
+            let src_row = y * w;
+            let dst_row0 = (y * 2) * stride;
+            let dst_row1 = dst_row0 + stride;
+            for x in 0..w {
+                let px = frame[src_row + x];
+                let dx = x * 8;
+                raw[dst_row0 + dx..dst_row0 + dx + 4].copy_from_slice(&px);
+                raw[dst_row0 + dx + 4..dst_row0 + dx + 8].copy_from_slice(&px);
+                raw[dst_row1 + dx..dst_row1 + dx + 4].copy_from_slice(&px);
+                raw[dst_row1 + dx + 4..dst_row1 + dx + 8].copy_from_slice(&px);
+            }
+        }
+    }
+
+    pub fn compose_anim_strip_bgra(&self, motion_secs: f64, effects: PatynaEffects) -> RgbaImage {
+        let mut out = RgbaImage::new((PATYNA_ANIM_W * 2) as u32, (PATYNA_ANIM_H * 2) as u32);
+        self.compose_anim_strip_into_bgra(motion_secs, effects, &mut out);
+        out
+    }
+
+    pub fn build_anim_strip_image(
+        &self,
+        motion_secs: f64,
+        effects: PatynaEffects,
+    ) -> Arc<RenderImage> {
+        let img = self.compose_anim_strip_bgra(motion_secs, effects);
+        Arc::new(RenderImage::new(SmallVec::from_elem(Frame::new(img), 1)))
+    }
+
+    /// Computes live night firefly positions (`i = 20..32`) in unified `800x382` canvas coordinates
+    /// for both left (`x = 9..45`) and right (`x = 756..791`) side forests.
+    pub fn side_fireflies(&self, motion_secs: f64, effects: PatynaEffects) -> Vec<ValleyFirefly> {
+        if !effects.fireflies || self.palette.night <= 0.08 {
+            return Vec::new();
+        }
+        let night_gain = smoothstep((self.palette.night - 0.08) / 0.65);
+        let t = motion_secs;
+        let mut out = Vec::with_capacity(12);
+        for i in 20..32usize {
+            let bx = if i % 2 == 1 {
+                756.0 + ((i * 17) % 35) as f64
+            } else {
+                9.0 + ((i * 13) % 36) as f64
+            };
+            let by = 110.0 + ((i * 47) % 140) as f64;
+            let px = bx
+                + 4.0 * (0.61 * t + 1.23 * i as f64).sin()
+                + 2.0 * (t * 0.82 + i as f64 * 4.0).cos();
+            let py =
+                by + 3.1 * (t * 0.83 + i as f64 * 3.0).cos() + 1.2 * (t * 1.05 + i as f64).sin();
+            let pulse = smoothstep(
+                ((t * (0.54 + (i % 7) as f64 * 0.115) + i as f64 * 7.7).sin() + 0.28) / 1.28,
+            );
+            let alpha = (night_gain * pulse) as f32;
+            if alpha > 0.004 {
+                out.push(ValleyFirefly {
+                    x: px as f32,
+                    y: py as f32,
+                    alpha,
+                });
+            }
+        }
+        out
+    }
+
+    /// Composites the animated header into a caller-provided 896x144 BGRA `RgbaImage`.
+    pub fn compose_header_into_bgra(
+        &self,
+        motion_secs: f64,
+        effects: PatynaEffects,
+        out: &mut RgbaImage,
+    ) {
+        let w = PATYNA_HEADER_LOGICAL_W;
+        let h = PATYNA_HEADER_LOGICAL_H;
+        debug_assert_eq!(out.dimensions(), ((w * 2) as u32, (h * 2) as u32));
+
+        let frame = self.compose_region(
+            PATYNA_X_OFFSET as usize,
+            PATYNA_Y_OFFSET as usize,
+            w,
+            h,
+            motion_secs,
+            effects,
+        );
+
+        let raw = out.as_mut();
+        let stride = w * 2 * 4;
+        for y in 0..h {
+            let src_row = y * w;
+            let dst_row0 = (y * 2) * stride;
+            let dst_row1 = dst_row0 + stride;
+            for x in 0..w {
+                let mut px = frame[src_row + x];
+                if x < 24 {
+                    px[3] = ((x as f64 / 24.0) * 255.0).round() as u8;
+                }
+                let dx = x * 8;
+                raw[dst_row0 + dx..dst_row0 + dx + 4].copy_from_slice(&px);
+                raw[dst_row0 + dx + 4..dst_row0 + dx + 8].copy_from_slice(&px);
+                raw[dst_row1 + dx..dst_row1 + dx + 4].copy_from_slice(&px);
+                raw[dst_row1 + dx + 4..dst_row1 + dx + 8].copy_from_slice(&px);
+            }
+        }
+    }
+
+    pub fn compose_header_bgra(&self, motion_secs: f64, effects: PatynaEffects) -> RgbaImage {
+        let mut out = RgbaImage::new(
+            (PATYNA_HEADER_LOGICAL_W * 2) as u32,
+            (PATYNA_HEADER_LOGICAL_H * 2) as u32,
+        );
+        self.compose_header_into_bgra(motion_secs, effects, &mut out);
+        out
+    }
+
+    pub fn build_header_image(&self, motion_secs: f64, effects: PatynaEffects) -> Arc<RenderImage> {
+        let img = self.compose_header_bgra(motion_secs, effects);
+        Arc::new(RenderImage::new(SmallVec::from_elem(Frame::new(img), 1)))
+    }
+
+    /// Computes live night firefly positions in logical `168x540` valley coordinates.
+    pub fn valley_fireflies(
+        &self,
+        east: bool,
+        motion_secs: f64,
+        effects: PatynaEffects,
+    ) -> Vec<ValleyFirefly> {
+        if !effects.fireflies || self.palette.night <= 0.08 {
+            return Vec::new();
+        }
+        let night_gain = smoothstep((self.palette.night - 0.08) / 0.65);
+        let t = motion_secs;
+        let mut out = Vec::with_capacity(8);
+        for i in 20..36usize {
+            if (i % 2 == 1) != east {
+                continue;
+            }
+            let bx = if east {
+                64.0 + ((i * 29) % 92) as f64
+            } else {
+                12.0 + ((i * 23) % 92) as f64
+            };
+            let by = 155.0 + ((i * 61) % 220) as f64;
+            let px = bx
+                + 4.5 * (0.61 * t + 1.23 * i as f64).sin()
+                + 2.2 * (t * 0.82 + i as f64 * 4.0).cos();
+            let py =
+                by + 3.5 * (t * 0.83 + i as f64 * 3.0).cos() + 1.4 * (t * 1.05 + i as f64).sin();
+            let pulse = smoothstep(
+                ((t * (0.54 + (i % 7) as f64 * 0.115) + i as f64 * 7.7).sin() + 0.28) / 1.28,
+            );
+            let alpha = (night_gain * pulse) as f32;
+            if alpha > 0.004 {
+                out.push(ValleyFirefly {
+                    x: px as f32,
+                    y: py as f32,
+                    alpha,
+                });
+            }
+        }
+        out
+    }
+
+    /// Renders a Patyna side valley (168x540 logical upscaled 2x nearest-neighbor to 336x1080 BGRA)
+    /// featuring sky, layered mountains, crenellated fortress, hanging bridge, deep pine woods,
+    /// civil-time staggered tower lights, and optional animated stars/fireflies.
+    pub fn render_valley_bgra(
+        &self,
+        east: bool,
+        motion_secs: f64,
+        effects: PatynaEffects,
+    ) -> RgbaImage {
+        let w = PATYNA_VALLEY_LOGICAL_W;
+        let h = PATYNA_VALLEY_LOGICAL_H;
+        let pal = &self.palette;
+        let deep = mix_rgb(PATYNA_UI_BASE, [0, 0, 0], 0.24);
+        let mid_cliff = mix_rgb(PATYNA_UI_SURFACE, pal.mt[2], 0.42);
+        let leftcol = [
+            PATYNA_UI_BASE,
+            PATYNA_UI_SURFACE,
+            mix_rgb(PATYNA_UI_SURFACE, pal.mt[0], 0.49),
+            mix_rgb(PATYNA_UI_SURFACE, pal.mt[0], 0.81),
+        ];
+
+        let mut frame = vec![rgb_to_bgra(PATYNA_UI_BASE, 255); w * h];
+        let mut rock = vec![[0u8; 4]; w * h];
+
+        // 1. Valley sky with anchored 4x4 Bayer dithering
+        for y in 0..240usize {
+            let row = y * w;
+            for x in 0..w {
+                let outer_dist = if east { (w - 1 - x) as f64 } else { x as f64 };
+                let t = bayer_noise(x as i32, y as i32);
+                let p = if east {
+                    (4.2 - outer_dist / 42.0 - (y as f64 - 84.0).abs() / 68.0).max(0.0)
+                } else {
+                    (1.0 - outer_dist / 135.0).max(0.0)
+                        * 2.75
+                        * ((y as f64 + 18.0) / 70.0).clamp(0.0, 1.0)
+                        * ((240.0 - y as f64) / 130.0).clamp(0.0, 1.0)
+                };
+                let rgb = if east {
+                    pal.sky[((p + t).floor() as i32).clamp(0, 8) as usize]
+                } else {
+                    leftcol[((p + t).floor() as i32).clamp(0, 3) as usize]
+                };
+                frame[row + x] = rgb_to_bgra(rgb, 255);
+            }
+        }
+
+        // 2. Valley stars (behind ridges)
+        if effects.stars && pal.night > 0.0 {
+            let mut st: u32 = (if east { 317u32 } else { 193u32 })
+                .wrapping_add(self.seed.wrapping_sub(PATYNA_DEFAULT_SEED));
+            for i in 0..48usize {
+                st = st.wrapping_mul(16_807);
+                let sx = ((st as f64 / 4_294_967_296.0) * w as f64).floor() as i32;
+                st = st.wrapping_mul(16_807);
+                let sy = (4.0f64 + (st as f64 / 4_294_967_296.0) * 124.0).floor() as i32;
+                st = st.wrapping_mul(16_807);
+                let b = st as f64 / 4_294_967_296.0;
+                let a = pal.night
+                    * (0.30 + b * 0.65)
+                    * (0.72
+                        + 0.24
+                            * (motion_secs * (0.72 + (i % 11) as f64 * 0.097) + i as f64 * 2.7)
+                                .sin());
+                if sx >= 0 && (sx as usize) < w && sy >= 0 && (sy as usize) < h {
+                    blend_bgra_u8(
+                        &mut frame[sy as usize * w + sx as usize],
+                        [0xED, 0xFF, 0xEE],
+                        a,
+                    );
+                }
+            }
+        }
+
+        // 3. Layered ridges
+        let mut rng = Lcg::new(self.seed ^ if east { 0x9E37_79B9 } else { 0x517C_C1B7 });
+        let ridges_west: [&[(f64, f64)]; 4] = [
+            &[(0.0, 74.0), (54.0, 96.0), (118.0, 72.0), (168.0, 88.0)],
+            &[(0.0, 84.0), (48.0, 114.0), (112.0, 92.0), (168.0, 112.0)],
+            &[(0.0, 96.0), (58.0, 134.0), (124.0, 114.0), (168.0, 138.0)],
+            &[(0.0, 116.0), (62.0, 162.0), (132.0, 140.0), (168.0, 166.0)],
+        ];
+        let ridges_east: [&[(f64, f64)]; 4] = [
+            &[(0.0, 86.0), (56.0, 68.0), (114.0, 90.0), (168.0, 62.0)],
+            &[(0.0, 110.0), (60.0, 88.0), (122.0, 118.0), (168.0, 96.0)],
+            &[(0.0, 134.0), (56.0, 112.0), (116.0, 144.0), (168.0, 116.0)],
+            &[(0.0, 162.0), (62.0, 136.0), (120.0, 174.0), (168.0, 132.0)],
+        ];
+        let ridges = if east { &ridges_east } else { &ridges_west };
+        let mut valley_windows = Vec::new();
+        {
+            let mut rock_canvas = PixelCanvas::new(&mut rock, w, h, 0);
+            for (m, nodes) in ridges.iter().enumerate() {
+                let col = pal.mt[m];
+                let mut j = 0.0f64;
+                for x in 0..w {
+                    j = 0.8 * j + (rng.next_f64() - 0.5) * 2.4;
+                    let base = ridge_y(nodes, x as f64);
+                    let mh = (base
+                        + j
+                        + (x as f64 * 0.54).sin()
+                        + 2.0 * (x as f64 * 0.25 + m as f64).sin())
+                    .floor();
+                    rock_canvas.fill_local(x as f64, mh, 1.0, 260.0 - mh, col, 1.0);
+                    if m >= 2 && rng.next_f64() > 0.45 {
+                        let th = 4.0
+                            + (rng.next_f64().powi(2) * if m == 3 { 18.0 } else { 10.0 }).floor();
+                        rock_canvas.draw_pine(&mut rng, x as f64, mh + 1.0, th, col);
+                    }
+                }
+            }
+
+            // 4. Side fortress with seeded amber windows
+            let (fx, fy, fs) = if east {
+                (112.0, 178.0, 1.45)
+            } else {
+                (54.0, 152.0, 1.55)
+            };
+            let ths = [16.0, 23.0, 33.0, 18.0, 14.0];
+            let tws = [6.0, 8.0, 10.0, 6.0, 5.0];
+            for i in 0..5 {
+                rock_canvas.draw_tower(
+                    &mut rng,
+                    pal,
+                    &mut valley_windows,
+                    TowerSpec {
+                        x_ref: fx + (i as f64 - 2.0) * 11.0 * fs,
+                        y: fy,
+                        height: (ths[i] * fs).floor(),
+                        width: (tws[i] * fs).floor(),
+                        col: pal.mt[3],
+                        with_flag: true,
+                    },
+                );
+            }
+
+            // 5. Forest cliffs and layered deep pines down the valley
+            for x in 0..w {
+                let q = if east { (w - 1 - x) as f64 } else { x as f64 };
+                let mut top = 166.0
+                    + q * 0.52
+                    + (q * 0.16).sin() * 9.0
+                    + if east { 18.0 } else { 0.0 }
+                    + (rng.next_f64() * 8.0).floor();
+                if q < 14.0 {
+                    top -= 22.0;
+                }
+                let top_i = (top.floor() as usize).min(h - 1);
+                let span = (h - top_i).max(1) as f64;
+                for y in top_i..h {
+                    let frac = (y - top_i) as f64 / span;
+                    let rgb = if frac < 0.4 {
+                        mix_rgb(PATYNA_UI_BASE, mid_cliff, frac / 0.4)
+                    } else {
+                        mix_rgb(mid_cliff, deep, (frac - 0.4) / 0.6)
+                    };
+                    rock_canvas.buf[y * w + x] = rgb_to_bgra(rgb, 255);
+                }
+                if rng.next_f64() > 0.48 {
+                    let ph = 12.0 + rng.next_f64() * 32.0;
+                    rock_canvas.draw_pine(&mut rng, x as f64, top + 5.0, ph, PATYNA_UI_BASE);
+                }
+                if rng.next_f64() > 0.64 {
+                    let bar_h = rng.next_f64() * 68.0;
+                    rock_canvas.fill_local(x as f64, top + 9.0, 1.0, bar_h, PATYNA_UI_SURFACE, 1.0);
+                }
+                if rng.next_f64() > 0.62 {
+                    let py = 285.0 + (q * 0.06).sin() * 38.0 + q * 0.68;
+                    let ph = 42.0 + rng.next_f64() * 58.0;
+                    rock_canvas.draw_pine(&mut rng, x as f64, py, ph, pal.mt[3]);
+                }
+                if rng.next_f64() > 0.63 {
+                    let py = 408.0 + q * 0.85;
+                    let ph = 72.0 + rng.next_f64() * 78.0;
+                    rock_canvas.draw_pine(&mut rng, x as f64, py, ph, deep);
+                }
+            }
+
+            // 6. Hanging bridge & watchtower
+            let (bx, by) = if east { (138.0, 276.0) } else { (30.0, 264.0) };
+            for a in -22..118i32 {
+                let x = bx + if east { -a as f64 } else { a as f64 };
+                let y =
+                    by + (17.0 * (((a + 22) as f64 / 132.0) * std::f64::consts::PI).sin()).floor();
+                rock_canvas.fill_local(x, y, 1.0, 3.0, PATYNA_UI_BASE, 1.0);
+                if a % 8 == 0 {
+                    rock_canvas.fill_local(x, y - 5.0, 1.0, 9.0, PATYNA_UI_BASE, 1.0);
+                }
+                rock_canvas.fill_local(x, y - 6.0, 1.0, 1.0, pal.mt[3], 1.0);
+            }
+            rock_canvas.draw_tower(
+                &mut rng,
+                pal,
+                &mut valley_windows,
+                TowerSpec {
+                    x_ref: bx,
+                    y: by + 62.0,
+                    height: 82.0,
+                    width: 13.0,
+                    col: PATYNA_UI_BASE,
+                    with_flag: true,
+                },
+            );
+            for q in 0..9 {
+                let pillar_h = 64.0 + rng.next_f64() * 32.0;
+                rock_canvas.fill_local(bx + q as f64 - 4.0, by, 1.0, pillar_h, PATYNA_UI_BASE, 1.0);
+            }
+        }
+
+        // 7. Forest ambient flecks
+        for _ in 0..160 {
+            let sx = (rng.next_f64() * w as f64).floor() as usize;
+            let sy = (175.0 + rng.next_f64() * 300.0).floor() as usize;
+            if sx < w && sy < h {
+                rock[sy * w + sx] = rgb_to_bgra(pal.mt[2], 255);
+            }
+        }
+
+        // Composite rock over sky/stars
+        for (dst, &src) in frame.iter_mut().zip(rock.iter()) {
+            if src[3] != 0 {
+                *dst = src;
+            }
+        }
+
+        // 8. Bottom and inner-edge Bayer dither into `#0B1917`
+        let base_px = rgb_to_bgra(PATYNA_UI_BASE, 255);
+        for y in 0..h {
+            let row = y * w;
+            for x in 0..w {
+                let inner_dist = if east { x as f64 } else { (w - 1 - x) as f64 };
+                let n = bayer_noise(x as i32, y as i32);
+                let inner_d = ((44.0 - inner_dist) / 44.0).clamp(0.0, 1.0);
+                let bot_d = if y >= 320 {
+                    ((y as f64 - 340.0) / 200.0).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                if n < inner_d.max(bot_d) {
+                    frame[row + x] = base_px;
+                }
+            }
+        }
+
+        // 9. Valley tower lights
+        let mut frame_canvas = PixelCanvas::new(&mut frame, w, h, 0);
+        if effects.windows && pal.window_level > 0.0 {
+            for win in &valley_windows {
+                let a = smoothstep((pal.window_level - 0.79 * win.threshold) / 0.21);
+                if a <= 0.0 {
+                    continue;
+                }
+                frame_canvas.fill_local(
+                    (win.x - 1) as f64,
+                    (win.y - 1) as f64,
+                    3.0,
+                    4.0,
+                    [0xFF, 0xB4, 0x51],
+                    0.11 * a,
+                );
+                let core_rgb = if win.threshold > 0.55 {
+                    [0xFF, 0xCD, 0x87]
+                } else {
+                    [0xFF, 0xAF, 0x55]
+                };
+                frame_canvas.fill_local(win.x as f64, win.y as f64, 1.0, 2.0, core_rgb, 0.96 * a);
+            }
+        }
+
+        // 10. Valley night fireflies (included for deterministic full-frame tests)
+        for ff in self.valley_fireflies(east, motion_secs, effects) {
+            let a = ff.alpha as f64;
+            let px = ff.x as f64;
+            let py = ff.y as f64;
+            frame_canvas.fill_local(px - 2.0, py - 2.0, 5.0, 5.0, [0xA7, 0xFF, 0x71], 0.07 * a);
+            frame_canvas.fill_local(px - 1.0, py - 1.0, 3.0, 3.0, [0x9B, 0xFF, 0x83], 0.23 * a);
+            frame_canvas.fill_local(px, py, 1.0, 1.0, [0xED, 0xFF, 0xAD], 0.96 * a);
+        }
+
+        // Upscale 2x nearest-neighbor into 336x1080 BGRA with smooth inner edge alpha fade
+        let mut out = RgbaImage::new((w * 2) as u32, (h * 2) as u32);
+        let raw = out.as_mut();
+        let stride = w * 2 * 4;
+        for y in 0..h {
+            let src_row = y * w;
+            let dst_row0 = (y * 2) * stride;
+            let dst_row1 = dst_row0 + stride;
+            for x in 0..w {
+                let mut px = frame[src_row + x];
+                let inner_frac = if east {
+                    x as f64 / w as f64
+                } else {
+                    (w - 1 - x) as f64 / w as f64
+                };
+                let fade = (inner_frac / 0.24).clamp(0.0, 1.0);
+                px[3] = (fade * 255.0).round() as u8;
+                let dx = x * 8;
+                raw[dst_row0 + dx..dst_row0 + dx + 4].copy_from_slice(&px);
+                raw[dst_row0 + dx + 4..dst_row0 + dx + 8].copy_from_slice(&px);
+                raw[dst_row1 + dx..dst_row1 + dx + 4].copy_from_slice(&px);
+                raw[dst_row1 + dx + 4..dst_row1 + dx + 8].copy_from_slice(&px);
+            }
+        }
+        out
+    }
+
+    pub fn build_valley_image(
+        &self,
+        east: bool,
+        motion_secs: f64,
+        effects: PatynaEffects,
+    ) -> Arc<RenderImage> {
+        let img = self.render_valley_bgra(east, motion_secs, effects);
+        Arc::new(RenderImage::new(SmallVec::from_elem(Frame::new(img), 1)))
+    }
+}
+
+/// Cached Patyna panorama + optional widescreen side valleys refreshed when local minute
+/// or widescreen visibility (>= 1400px) changes. Static side valleys omit dynamic fireflies so
+/// the GPUI view can render live fireflies over them without re-uploading 336x1080 textures.
 pub struct SceneCache {
     pub hour_key: i32,
     pub light: Atmosphere,
+    pub prepared: Arc<PatynaPreparedScene>,
+    pub effects: PatynaEffects,
     pub rift: Arc<RenderImage>,
     pub west: Option<Arc<RenderImage>>,
     pub east: Option<Arc<RenderImage>>,
@@ -1718,40 +3649,84 @@ pub struct SceneCache {
 
 impl SceneCache {
     pub fn new(hour: f64, with_valleys: bool) -> Self {
+        Self::new_with_motion(hour, 0.0, with_valleys)
+    }
+
+    pub fn new_with_motion(hour: f64, motion_secs: f64, with_valleys: bool) -> Self {
         let light = atmosphere(hour);
-        let rift = build_rift_image(&light);
+        let prepared = Arc::new(PatynaPreparedScene::new(hour, PATYNA_DEFAULT_SEED));
+        let effects = PatynaEffects::ALL;
+        let static_valley_effects = PatynaEffects {
+            fireflies: false,
+            ..effects
+        };
+        let rift = prepared.build_header_image(motion_secs, effects);
         let (west, east) = if with_valleys {
             (
-                Some(build_valley_image(&light, false)),
-                Some(build_valley_image(&light, true)),
+                Some(prepared.build_valley_image(false, motion_secs, static_valley_effects)),
+                Some(prepared.build_valley_image(true, motion_secs, static_valley_effects)),
             )
         } else {
             (None, None)
         };
         Self {
-            hour_key: (hour * 60.0).round() as i32,
+            hour_key: Self::minute_key(hour),
             light,
+            prepared,
+            effects,
             rift,
             west,
             east,
         }
     }
 
-    /// Updates cached images only if the minute changed or valleys were newly revealed.
+    #[inline]
+    fn minute_key(hour: f64) -> i32 {
+        let norm = ((hour % 24.0) + 24.0) % 24.0;
+        (norm * 60.0).floor() as i32
+    }
+
+    /// Updates cached images only if the minute changed or valleys were toggled across 1400px.
+    /// Crossing 1400px toggles valleys without rebuilding the 896x144 header.
     /// Returns old `RenderImage`s that should be dropped from GPU texture memory via `window.drop_image`.
     pub fn sync(&mut self, hour: f64, with_valleys: bool) -> (bool, Vec<Arc<RenderImage>>) {
-        let key = (hour * 60.0).round() as i32;
+        self.sync_with_motion(hour, 0.0, with_valleys)
+    }
+
+    pub fn sync_with_motion(
+        &mut self,
+        hour: f64,
+        motion_secs: f64,
+        with_valleys: bool,
+    ) -> (bool, Vec<Arc<RenderImage>>) {
+        let key = Self::minute_key(hour);
         let mut stale = Vec::new();
         let mut changed = false;
+        let static_valley_effects = PatynaEffects {
+            fireflies: false,
+            ..self.effects
+        };
 
         if key != self.hour_key {
             let light = atmosphere(hour);
-            stale.push(std::mem::replace(&mut self.rift, build_rift_image(&light)));
+            let prepared = Arc::new(PatynaPreparedScene::new(hour, PATYNA_DEFAULT_SEED));
+            stale.push(std::mem::replace(
+                &mut self.rift,
+                prepared.build_header_image(motion_secs, self.effects),
+            ));
             if with_valleys {
-                if let Some(old) = self.west.replace(build_valley_image(&light, false)) {
+                if let Some(old) = self.west.replace(prepared.build_valley_image(
+                    false,
+                    motion_secs,
+                    static_valley_effects,
+                )) {
                     stale.push(old);
                 }
-                if let Some(old) = self.east.replace(build_valley_image(&light, true)) {
+                if let Some(old) = self.east.replace(prepared.build_valley_image(
+                    true,
+                    motion_secs,
+                    static_valley_effects,
+                )) {
                     stale.push(old);
                 }
             } else {
@@ -1763,11 +3738,28 @@ impl SceneCache {
                 }
             }
             self.light = light;
+            self.prepared = prepared;
             self.hour_key = key;
             changed = true;
         } else if with_valleys && self.west.is_none() {
-            self.west = Some(build_valley_image(&self.light, false));
-            self.east = Some(build_valley_image(&self.light, true));
+            self.west = Some(self.prepared.build_valley_image(
+                false,
+                motion_secs,
+                static_valley_effects,
+            ));
+            self.east = Some(self.prepared.build_valley_image(
+                true,
+                motion_secs,
+                static_valley_effects,
+            ));
+            changed = true;
+        } else if !with_valleys && (self.west.is_some() || self.east.is_some()) {
+            if let Some(old) = self.west.take() {
+                stale.push(old);
+            }
+            if let Some(old) = self.east.take() {
+                stale.push(old);
+            }
             changed = true;
         }
 

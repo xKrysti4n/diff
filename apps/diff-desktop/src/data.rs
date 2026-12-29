@@ -706,6 +706,8 @@ pub struct VirtualTableRow {
     pub tier: Tier,
     pub is_first_in_tier: bool,
     pub is_last_in_tier: bool,
+    pub rows_from_tier_end: usize,
+    pub tier_row_count: usize,
     pub item: RankedEntry,
 }
 
@@ -894,6 +896,7 @@ pub struct TierListModel {
     pub mode: GameMode,
     pub rank: RankTier,
     pub role: Option<Role>,
+    pub tier: Option<Tier>,
     pub view_style: ViewStyle,
     pub search: String,
     pub sort_field: Option<SortField>,
@@ -916,6 +919,7 @@ impl Default for TierListModel {
             mode: GameMode::RankedSolo,
             rank: RankTier::EmeraldPlus,
             role: None,
+            tier: None,
             view_style: ViewStyle::Board,
             search: String::new(),
             sort_field: None,
@@ -991,6 +995,7 @@ impl TierListModel {
         }
         self.mode = mode;
         self.role = None;
+        self.tier = None;
         self.search.clear();
         self.sort_field = None;
         self.sort_dir = SortDir::Desc;
@@ -1009,6 +1014,22 @@ impl TierListModel {
 
     pub fn select_role(&mut self, role: Option<Role>, catalog: &CatalogIndex) {
         self.role = role;
+        self.recompute_view(catalog);
+    }
+
+    pub fn select_tier(&mut self, tier: Option<Tier>, catalog: &CatalogIndex) {
+        if self.tier != tier {
+            self.tier = tier;
+            self.recompute_view(catalog);
+        }
+    }
+
+    pub fn toggle_tier(&mut self, tier: Tier, catalog: &CatalogIndex) {
+        self.tier = if self.tier == Some(tier) {
+            None
+        } else {
+            Some(tier)
+        };
         self.recompute_view(catalog);
     }
 
@@ -1041,6 +1062,7 @@ impl TierListModel {
 
     pub fn reset_filters(&mut self, catalog: &CatalogIndex) {
         self.role = None;
+        self.tier = None;
         self.search.clear();
         self.sort_field = None;
         self.sort_dir = SortDir::Desc;
@@ -1110,12 +1132,16 @@ impl TierListModel {
         let needle = normalize_query(self.search.trim());
         let is_ranked = self.is_ranked();
         let role_filter = self.role;
+        let tier_filter = self.tier;
 
         let mut filtered: Vec<RankedEntry> = self
             .base_ranked
             .iter()
             .filter(|r| {
                 if is_ranked && role_filter.is_some() && r.entry.role != role_filter {
+                    return false;
+                }
+                if tier_filter.is_some() && Some(r.entry.tier) != tier_filter {
                     return false;
                 }
                 if !needle.is_empty() {
@@ -1170,6 +1196,8 @@ impl TierListModel {
                     tier: pack.tier,
                     is_first_in_tier: idx == 0,
                     is_last_in_tier: idx + 1 == len,
+                    rows_from_tier_end: len.saturating_sub(1 + idx),
+                    tier_row_count: len,
                     item: item.clone(),
                 });
             }

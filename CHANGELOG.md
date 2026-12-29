@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.4.0
+
+### Added
+
+- Patyna time-aware pixel landscape in `diff-graphics` (`PatynaPreparedScene`, `PatynaEffects`, `patyna_palette`) with independent civil-time and elapsed-motion clocks, anchored 4×4 Bayer dithering, and six individually testable layers: two-depth drifting clouds, periodic daylight bird flock, staggered dusk/dawn tower window lights, twinkling night stars, forest fireflies, and 18-row rippled lake reflections.
+- Patyna presentation tokens in `diff-ui` (`#0B1917` base, `#152F29` surface, `#66E5B2` accent, `#A2BEB6` secondary text, `#EFF7E9` primary text) isolated to the Tier List view and chrome without altering other views, service, IPC, or in-game HUD.
+- Isolated `PatynaHeaderView` and `PatynaValleyOverlay` GPUI entities in `diff-desktop` running at ~15 FPS off the render path without invalidating the Tier List, automatically pausing when hidden, minimized, off the Tier List tab, or when Windows reduced motion (`SPI_GETCLIENTAREAANIMATION` / `DIFF_REDUCED_MOTION=1`) is enabled.
+- Velopack release pipeline (`scripts/package.ps1` and release workflow) producing a one-click `diff-companion-win-Setup.exe`, self-updating portable archive, Zstandard delta updates, branded installer splash and a `releases.win.json` update feed signed with the existing Ed25519 release key. Legacy Inno Setup and portable assets remain published for transition.
+- Signed Velopack `UpdateSource` in `diff-desktop` that verifies `releases.<channel>.json` against the pinned Ed25519 key before parsing, with Velopack SHA-256 package verification and delta fallback; legacy Inno installs are migrated by `install.ps1`.
+- Update application is deferred while the game phase is `ChampSelect` or `InGame` and applied automatically after the match, with an in-app toast when the downloaded update is ready.
+- Redesigned PowerShell bootstrap (`install.ps1` / `site/install.ps1`) with streaming download progress, speed/ETA, ANSI fallback, pre-download signature envelope verification, `-Check`/`-Update`/`-Uninstall`/`-Purge`/`-Quiet`/`-NoColor`, and a per-user `diff-app`/`diff.cmd` command shim (`diff-app`, `diff-app update`, `diff-app uninstall`, `diff-app version`).
+- `latest.json` release manifest generator and `/latest` Cloudflare Pages function; redesigned site download page with a primary download button, PowerShell/winget/Scoop/portable tabs, release metadata, favicon, Open Graph image and security headers.
+- Winget manifest generator and optional `wingetcreate` publishing flow, Scoop bucket manifest (`bucket/diff.json`), and optional Azure Artifact Signing / `signtool` parameters wired through `vpk pack`.
+- Windows version resource metadata (`FileVersion`, `ProductVersion`, `ProductName`, `FileDescription`, `CompanyName`) embedded in `diff-desktop`.
+
+### Changed
+
+- Updated the Tier List masthead, filter bar, Board matrix, and Table view (including clickable Tier rail filtering, clickable role icon filtering, and 13-segment Patyna win-rate bars) to the Patyna visual system while preserving existing navigation, search, sorting, pins, tooltips, and keyboard shortcuts.
+- `diff-desktop` initializes Velopack startup hooks before application startup; non-Velopack/legacy installs continue using the existing signed GitHub updater path. Release CI now installs .NET 8 SDK + pinned `vpk 1.2.161`, validates Winget manifests and `latest.json`, and tests installer helpers.
+
 ## 0.3.0
 
 ### Added

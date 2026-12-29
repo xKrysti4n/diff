@@ -32,6 +32,64 @@ pub const TIER_B: u32 = 0xa1a1aa;
 pub const TIER_C: u32 = 0xd9895b;
 pub const TIER_D: u32 = 0xe06c75;
 
+// ── PATYNA TIER LIST DESIGN TOKENS (docs/patyna.md + patyna-live / patyna-table) ──
+
+pub const PATYNA_BASE: u32 = 0x0B1917;
+pub const PATYNA_COAL: u32 = 0x091412;
+pub const PATYNA_RAISED: u32 = 0x0F221F;
+pub const PATYNA_SURFACE: u32 = 0x152F29;
+pub const PATYNA_HOVER: u32 = 0x2A453E;
+pub const PATYNA_ACCENT: u32 = 0x66E5B2;
+pub const PATYNA_TEXT_PRIMARY: u32 = 0xEFF7E9;
+pub const PATYNA_TEXT_SECONDARY: u32 = 0xA2BEB6;
+pub const PATYNA_TEXT_NUM: u32 = 0xC7D9CE;
+pub const PATYNA_TEXT_MUTED: u32 = 0x739289;
+pub const PATYNA_TIER_S_PLUS: u32 = 0xFFCB83;
+pub const PATYNA_WR_WEAK: u32 = 0xFFB387;
+
+#[inline]
+pub fn patyna_border() -> Hsla {
+    c_alpha(PATYNA_TEXT_SECONDARY, 0.184)
+}
+
+#[inline]
+pub fn patyna_border_seam() -> Hsla {
+    c_alpha(PATYNA_TEXT_SECONDARY, 0.11)
+}
+
+#[inline]
+pub fn patyna_frame() -> Hsla {
+    c_alpha(PATYNA_TEXT_SECONDARY, 0.25)
+}
+
+#[inline]
+pub fn patyna_selected() -> Hsla {
+    c_alpha(PATYNA_ACCENT, 0.085)
+}
+
+#[inline]
+pub fn patyna_tier_hex(tier: Tier) -> u32 {
+    match tier {
+        Tier::SPlus => PATYNA_TIER_S_PLUS,
+        Tier::S => 0xB8A6FF,
+        Tier::A => PATYNA_ACCENT,
+        Tier::B => PATYNA_TEXT_SECONDARY,
+        Tier::C => 0xE6A972,
+        Tier::D => PATYNA_WR_WEAK,
+    }
+}
+
+#[inline]
+pub fn patyna_wr_tone(wr: f32) -> Hsla {
+    if wr >= 51.5 {
+        c(PATYNA_ACCENT)
+    } else if wr < 49.5 {
+        c(PATYNA_WR_WEAK)
+    } else {
+        c(PATYNA_TEXT_NUM)
+    }
+}
+
 #[inline]
 pub fn c(hex: u32) -> Hsla {
     rgb(hex).into()
