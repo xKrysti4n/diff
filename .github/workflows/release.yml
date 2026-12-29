@@ -23,6 +23,8 @@ jobs:
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.101.0"
 
       - name: Rust cache
         uses: swatinem/rust-cache@v2
@@ -52,7 +54,9 @@ jobs:
       - name: Build Windows Setup Installer (Inno Setup)
         shell: pwsh
         run: |
-          iscc "/DAppVersion=${{ steps.meta.outputs.version }}" installer/diff.iss
+          $iscc = (Get-Command iscc -ErrorAction SilentlyContinue).Source
+          if (-not $iscc) { $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" }
+          & $iscc "/DAppVersion=${{ steps.meta.outputs.version }}" installer/diff.iss
 
       - name: Package portable ZIP bundle
         shell: pwsh
