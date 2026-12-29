@@ -1,6 +1,8 @@
 pub mod data;
 pub mod models;
 pub mod shell;
+pub mod tray;
+pub mod updater;
 pub mod views;
 
 // Re-export extracted shared crates at their Stage 1 paths so existing tests & callers

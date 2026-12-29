@@ -31,11 +31,13 @@ use crate::models::{
     FeedbackDraft, MatchupSort, NavHistory, PaletteItem, PaletteMode, SettingsSection,
     build_palette_items, create_empty_draft, create_sample_draft,
 };
+use crate::tray::{TrayCommand, TrayHandle};
 
 pub struct DiffDesktopShell {
     pub(crate) backend: Arc<dyn DesktopBackend>,
     pub(crate) rt: tokio::runtime::Handle,
     pub(crate) image_cache: Arc<SharedImageCache>,
+    pub(crate) tray: TrayHandle,
     pub(crate) catalog: CatalogIndex,
     pub(crate) config: UserConfig,
     pub(crate) cache_status: Option<CacheStatus>,
@@ -343,10 +345,36 @@ impl DiffDesktopShell {
             }
         }));
 
+        let raw_hwnd = raw_window_handle::HasWindowHandle::window_handle(window)
+            .ok()
+            .and_then(|h| match h.as_raw() {
+                raw_window_handle::RawWindowHandle::Win32(w) => Some(w.hwnd.get()),
+                _ => None,
+            })
+            .unwrap_or(0);
+
+        let (tray, tray_rx) = if raw_hwnd != 0 {
+            let (handle, rx) = crate::tray::spawn_tray(raw_hwnd, true);
+            let tray_for_close = handle.clone();
+            window.on_window_should_close(cx, move |_window, _cx| {
+                if tray_for_close.minimize_to_tray_enabled() && !tray_for_close.is_close_allowed() {
+                    tray_for_close.hide_window();
+                    false
+                } else {
+                    tray_for_close.destroy();
+                    true
+                }
+            });
+            (handle, Some(rx))
+        } else {
+            (TrayHandle::disabled(), None)
+        };
+
         let mut app = Self {
             backend,
             rt,
             image_cache,
+            tray,
             catalog: CatalogIndex {
                 patch: "—".into(),
                 ..Default::default()
@@ -454,6 +482,9 @@ impl DiffDesktopShell {
         };
 
         app.spawn_image_cache_listener(cx);
+        if let Some(rx) = tray_rx {
+            app.spawn_tray_listener(rx, cx);
+        }
         app.schedule_minute_scene_refresh(window, cx);
         app.bootstrap_data(window, cx);
 
@@ -749,6 +780,7 @@ impl DiffDesktopShell {
                                 view.settings_webhook_input.update(cx, |st, cx| {
                                     st.set_value(hook_val, window, cx);
                                 });
+                                view.tray.set_minimize_to_tray(c.minimize_to_tray);
                                 view.config = c;
                             }
                             if let Some(s) = snap {
@@ -772,6 +804,8 @@ impl DiffDesktopShell {
                             if let Some(rx) = events_rx {
                                 view.spawn_event_listener(rx, cx);
                             }
+
+                            view.check_for_updates_on_startup(cx);
 
                             // Optional env-driven mock scenario (used for deterministic verification)
                             if let Ok(sc_raw) = std::env::var("DIFF_MOCK_SCENARIO") {
@@ -1241,6 +1275,7 @@ impl DiffDesktopShell {
     }
 
     pub fn update_user_config(&mut self, next: UserConfig, cx: &mut Context<Self>) {
+        self.tray.set_minimize_to_tray(next.minimize_to_tray);
         self.config = next.clone();
         cx.notify();
         let backend = Arc::clone(&self.backend);
@@ -1251,6 +1286,7 @@ impl DiffDesktopShell {
                 .await;
             if let Ok(Ok(saved)) = res {
                 let _ = this.update(cx, |view, cx| {
+                    view.tray.set_minimize_to_tray(saved.minimize_to_tray);
                     view.config = saved;
                     cx.notify();
                 });
@@ -1494,6 +1530,100 @@ impl DiffDesktopShell {
         .detach();
     }
 
+    fn spawn_tray_listener(
+        &self,
+        mut rx: tokio::sync::mpsc::UnboundedReceiver<TrayCommand>,
+        cx: &mut Context<Self>,
+    ) {
+        let rt = self.rt.clone();
+        cx.spawn(async move |this, cx| {
+            loop {
+                let next_cmd = rt
+                    .spawn(async move {
+                        let cmd = rx.recv().await;
+                        (cmd, rx)
+                    })
+                    .await;
+                let Ok((Some(cmd), next_rx)) = next_cmd else {
+                    break;
+                };
+                rx = next_rx;
+                let alive = this.update(cx, |view, cx| match cmd {
+                    TrayCommand::ShowWindow => {
+                        cx.notify();
+                    }
+                    TrayCommand::CheckForUpdates => {
+                        view.navigate(AppTab::Settings, None, None, cx);
+                        view.check_for_updates(cx);
+                    }
+                    TrayCommand::Quit => {
+                        view.quit_app(cx);
+                    }
+                });
+                if alive.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    pub fn quit_app(&mut self, cx: &mut Context<Self>) {
+        self.tray.set_allow_close(true);
+        self.tray.destroy();
+        self.backend.shutdown_overlay_sync();
+        cx.quit();
+    }
+
+    pub fn check_for_updates_on_startup(&mut self, cx: &mut Context<Self>) {
+        if cfg!(test)
+            || std::env::var("DIFF_NO_AUTO_UPDATE")
+                .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+                .unwrap_or(false)
+        {
+            return;
+        }
+        let backend = Arc::clone(&self.backend);
+        let rt = self.rt.clone();
+        cx.spawn(async move |this, cx| {
+            let res = rt
+                .spawn(async move { backend.check_for_updates().await })
+                .await
+                .unwrap_or_else(|e| UpdateStatus::Error(e.to_string()));
+            let _ = this.update(cx, |view, cx| {
+                match &res {
+                    UpdateStatus::Available {
+                        version,
+                        download_url,
+                        ..
+                    } => {
+                        let can_self_update = download_url.is_some();
+                        let version = version.clone();
+                        view.update_state.status = res;
+                        if view.config.auto_update && can_self_update {
+                            view.show_toast(
+                                format!("Updating diff to v{version}…"),
+                                cx,
+                            );
+                            view.download_and_install_update(cx);
+                        } else {
+                            view.show_toast(
+                                format!("Update v{version} available"),
+                                cx,
+                            );
+                        }
+                    }
+                    UpdateStatus::UpToDate => {
+                        view.update_state.status = UpdateStatus::UpToDate;
+                    }
+                    _ => {}
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     pub fn check_for_updates(&mut self, cx: &mut Context<Self>) {
         self.update_state.status = UpdateStatus::Checking;
         cx.notify();
@@ -1508,7 +1638,7 @@ impl DiffDesktopShell {
                 let toast_msg = match &res {
                     UpdateStatus::UpToDate => Some("You're on the latest version".to_string()),
                     UpdateStatus::Available { version, .. } => {
-                        Some(format!("Update v{version} available on GitHub Releases"))
+                        Some(format!("Update v{version} available — click Install & Restart"))
                     }
                     UpdateStatus::Error(e) => Some(e.clone()),
                     _ => None,
@@ -1518,6 +1648,112 @@ impl DiffDesktopShell {
                     view.show_toast(m, cx);
                 }
                 cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn download_and_install_update(&mut self, cx: &mut Context<Self>) {
+        let UpdateStatus::Available {
+            version,
+            download_url,
+            asset_name,
+            is_installer,
+            ..
+        } = self.update_state.status.clone()
+        else {
+            return;
+        };
+
+        let Some(url) = download_url else {
+            self.show_toast("No Windows release asset found for this version.", cx);
+            return;
+        };
+        let asset = asset_name.unwrap_or_else(|| {
+            if is_installer {
+                format!("diff-{version}-setup.exe")
+            } else {
+                format!("diff-{version}-windows-x86_64-portable.zip")
+            }
+        });
+
+        self.update_state.status = UpdateStatus::Downloading {
+            version: version.clone(),
+            progress: 0,
+        };
+        cx.notify();
+
+        let (prog_tx, mut prog_rx) = tokio::sync::mpsc::unbounded_channel::<u8>();
+        let rt = self.rt.clone();
+        let rt_prog = self.rt.clone();
+        let ver_for_prog = version.clone();
+
+        cx.spawn(async move |this, cx| {
+            loop {
+                let next = rt_prog
+                    .spawn(async move {
+                        let p = prog_rx.recv().await;
+                        (p, prog_rx)
+                    })
+                    .await;
+                let Ok((Some(pct), next_rx)) = next else {
+                    break;
+                };
+                prog_rx = next_rx;
+                let alive = this.update(cx, |view, cx| {
+                    if matches!(view.update_state.status, UpdateStatus::Downloading { .. }) {
+                        view.update_state.status = UpdateStatus::Downloading {
+                            version: ver_for_prog.clone(),
+                            progress: pct,
+                        };
+                        cx.notify();
+                    }
+                });
+                if alive.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+
+        cx.spawn(async move |this, cx| {
+            let dl_res = rt
+                .spawn(async move {
+                    crate::updater::download_update(&url, &asset, move |pct| {
+                        let _ = prog_tx.send(pct);
+                    })
+                    .await
+                })
+                .await
+                .unwrap_or_else(|e| Err(format!("Download task failed: {e}")));
+
+            let _ = this.update(cx, |view, cx| match dl_res {
+                Ok(path) => {
+                    view.update_state.status = UpdateStatus::Installing {
+                        version: version.clone(),
+                    };
+                    view.show_toast(format!("Installing v{version} and restarting…"), cx);
+                    cx.notify();
+
+                    view.backend.shutdown_overlay_sync();
+                    match crate::updater::launch_self_update(&path, is_installer) {
+                        Ok(()) => {
+                            view.tray.set_allow_close(true);
+                            view.tray.destroy();
+                            cx.quit();
+                        }
+                        Err(err) => {
+                            view.update_state.status = UpdateStatus::Error(err.clone());
+                            view.show_toast(err, cx);
+                            cx.notify();
+                        }
+                    }
+                }
+                Err(err) => {
+                    view.update_state.status = UpdateStatus::Error(err.clone());
+                    view.show_toast(err, cx);
+                    cx.notify();
+                }
             });
         })
         .detach();

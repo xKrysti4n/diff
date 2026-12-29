@@ -1,0 +1,439 @@
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+
+use tokio::sync::mpsc;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrayCommand {
+    ShowWindow,
+    CheckForUpdates,
+    Quit,
+}
+
+#[derive(Clone)]
+pub struct TrayHandle {
+    main_hwnd: Arc<AtomicIsize>,
+    tray_hwnd: Arc<AtomicIsize>,
+    minimize_to_tray: Arc<AtomicBool>,
+    allow_close: Arc<AtomicBool>,
+}
+
+impl TrayHandle {
+    pub fn disabled() -> Self {
+        Self {
+            main_hwnd: Arc::new(AtomicIsize::new(0)),
+            tray_hwnd: Arc::new(AtomicIsize::new(0)),
+            minimize_to_tray: Arc::new(AtomicBool::new(false)),
+            allow_close: Arc::new(AtomicBool::new(true)),
+        }
+    }
+
+    pub fn set_minimize_to_tray(&self, enabled: bool) {
+        self.minimize_to_tray.store(enabled, Ordering::Relaxed);
+    }
+
+    pub fn minimize_to_tray_enabled(&self) -> bool {
+        self.minimize_to_tray.load(Ordering::Relaxed)
+    }
+
+    pub fn set_allow_close(&self, allow: bool) {
+        self.allow_close.store(allow, Ordering::Relaxed);
+    }
+
+    pub fn is_close_allowed(&self) -> bool {
+        self.allow_close.load(Ordering::Relaxed)
+    }
+
+    pub fn hide_window(&self) {
+        #[cfg(windows)]
+        {
+            let raw = self.main_hwnd.load(Ordering::Relaxed);
+            if raw != 0 {
+                imp::hide_hwnd(raw);
+            }
+        }
+    }
+
+    pub fn show_window(&self) {
+        #[cfg(windows)]
+        {
+            let raw = self.main_hwnd.load(Ordering::Relaxed);
+            if raw != 0 {
+                imp::show_hwnd(raw);
+            }
+        }
+    }
+
+    pub fn destroy(&self) {
+        #[cfg(windows)]
+        {
+            let raw = self.tray_hwnd.swap(0, Ordering::Relaxed);
+            if raw != 0 {
+                imp::post_destroy(raw);
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+pub fn spawn_tray(
+    main_hwnd: isize,
+    minimize_to_tray_initial: bool,
+) -> (TrayHandle, mpsc::UnboundedReceiver<TrayCommand>) {
+    let (tx, rx) = mpsc::unbounded_channel();
+    let handle = TrayHandle {
+        main_hwnd: Arc::new(AtomicIsize::new(main_hwnd)),
+        tray_hwnd: Arc::new(AtomicIsize::new(0)),
+        minimize_to_tray: Arc::new(AtomicBool::new(minimize_to_tray_initial)),
+        allow_close: Arc::new(AtomicBool::new(false)),
+    };
+    imp::spawn_tray_thread(handle.clone(), tx);
+    (handle, rx)
+}
+
+#[cfg(not(windows))]
+pub fn spawn_tray(
+    _main_hwnd: isize,
+    _minimize_to_tray_initial: bool,
+) -> (TrayHandle, mpsc::UnboundedReceiver<TrayCommand>) {
+    let (_tx, rx) = mpsc::unbounded_channel();
+    (TrayHandle::disabled(), rx)
+}
+
+#[cfg(windows)]
+mod imp {
+    use std::ffi::c_void;
+    use std::sync::{Mutex, OnceLock};
+    use std::sync::atomic::Ordering;
+
+    use tokio::sync::mpsc;
+    use tracing::{info, warn};
+    use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows::Win32::System::Threading::GetCurrentProcessId;
+    use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
+    use windows::Win32::UI::Shell::{
+        NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW, Shell_NotifyIconW,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        AppendMenuW, CreateIconFromResourceEx, CreatePopupMenu, CreateWindowExW, DefWindowProcW,
+        DestroyIcon, DestroyMenu, DestroyWindow, DispatchMessageW, EVENT_SYSTEM_MINIMIZESTART,
+        GetCursorPos, GetMessageW, HICON, IDI_APPLICATION, LR_DEFAULTCOLOR, MF_SEPARATOR,
+        MF_STRING, MSG, PostMessageW, PostQuitMessage, RegisterClassW, SW_HIDE, SW_RESTORE,
+        SW_SHOW, SetForegroundWindow, ShowWindow, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RIGHTBUTTON,
+        TrackPopupMenu, TranslateMessage, WINDOW_EX_STYLE, WINDOW_STYLE, WINEVENT_OUTOFCONTEXT,
+        WM_APP, WM_CLOSE, WM_COMMAND, WM_CONTEXTMENU, WM_DESTROY, WM_LBUTTONDBLCLK, WM_LBUTTONUP,
+        WM_RBUTTONUP, WNDCLASSW, LoadIconW,
+    };
+    use windows::core::PCWSTR;
+
+    use super::{TrayCommand, TrayHandle};
+
+    const WM_TRAYICON: u32 = WM_APP + 1;
+    const WM_TRAY_DESTROY: u32 = WM_APP + 2;
+    const TRAY_ICON_ID: u32 = 1;
+
+    const CMD_OPEN: usize = 1001;
+    const CMD_CHECK_UPDATES: usize = 1002;
+    const CMD_QUIT: usize = 1003;
+
+    const APP_ICON_ICO: &[u8] = include_bytes!("../../diff-app/src-tauri/icons/icon.ico");
+
+    struct TrayThreadState {
+        handle: TrayHandle,
+        tx: mpsc::UnboundedSender<TrayCommand>,
+    }
+
+    static TRAY_STATE: OnceLock<Mutex<Option<TrayThreadState>>> = OnceLock::new();
+
+    fn tray_state_slot() -> &'static Mutex<Option<TrayThreadState>> {
+        TRAY_STATE.get_or_init(|| Mutex::new(None))
+    }
+
+    pub fn hide_hwnd(raw: isize) {
+        unsafe {
+            let hwnd = HWND(raw as *mut c_void);
+            let _ = ShowWindow(hwnd, SW_HIDE);
+        }
+    }
+
+    pub fn show_hwnd(raw: isize) {
+        unsafe {
+            let hwnd = HWND(raw as *mut c_void);
+            let _ = ShowWindow(hwnd, SW_SHOW);
+            let _ = ShowWindow(hwnd, SW_RESTORE);
+            let _ = SetForegroundWindow(hwnd);
+        }
+    }
+
+    pub fn post_destroy(tray_raw: isize) {
+        unsafe {
+            let hwnd = HWND(tray_raw as *mut c_void);
+            let _ = PostMessageW(Some(hwnd), WM_TRAY_DESTROY, WPARAM(0), LPARAM(0));
+        }
+    }
+
+    /// Parses an embedded `.ico` file and creates a 32x32 Win32 `HICON` from the best image entry.
+    unsafe fn load_embedded_icon() -> Option<HICON> {
+        let data = APP_ICON_ICO;
+        if data.len() < 6 {
+            return None;
+        }
+        let count = u16::from_le_bytes([data[4], data[5]]) as usize;
+        if count == 0 || data.len() < 6 + count * 16 {
+            return None;
+        }
+
+        // Pick the entry closest to 32px (preferring >= 16px).
+        let mut best_idx = 0usize;
+        let mut best_score = i32::MAX;
+        for i in 0..count {
+            let entry = 6 + i * 16;
+            let w = if data[entry] == 0 { 256 } else { data[entry] as i32 };
+            let score = (w - 32).abs();
+            if score < best_score {
+                best_score = score;
+                best_idx = i;
+            }
+        }
+
+        let entry = 6 + best_idx * 16;
+        let bytes_in_res =
+            u32::from_le_bytes([data[entry + 8], data[entry + 9], data[entry + 10], data[entry + 11]])
+                as usize;
+        let image_offset = u32::from_le_bytes([
+            data[entry + 12],
+            data[entry + 13],
+            data[entry + 14],
+            data[entry + 15],
+        ]) as usize;
+
+        if image_offset + bytes_in_res > data.len() {
+            return None;
+        }
+
+        let slice = &data[image_offset..image_offset + bytes_in_res];
+        unsafe { CreateIconFromResourceEx(slice, true, 0x0003_0000, 32, 32, LR_DEFAULTCOLOR).ok() }
+    }
+
+    unsafe extern "system" fn minimize_event_proc(
+        _hook: HWINEVENTHOOK,
+        event: u32,
+        hwnd: HWND,
+        _id_object: i32,
+        _id_child: i32,
+        _event_thread: u32,
+        _event_time: u32,
+    ) {
+        if event != EVENT_SYSTEM_MINIMIZESTART {
+            return;
+        }
+        if let Ok(guard) = tray_state_slot().lock() {
+            if let Some(ref st) = *guard {
+                let main_raw = st.handle.main_hwnd.load(Ordering::Relaxed);
+                if main_raw != 0
+                    && hwnd.0 as isize == main_raw
+                    && st.handle.minimize_to_tray_enabled()
+                {
+                    hide_hwnd(main_raw);
+                }
+            }
+        }
+    }
+
+    fn show_context_menu(tray_hwnd: HWND) {
+        unsafe {
+            let Ok(menu) = CreatePopupMenu() else {
+                return;
+            };
+            let open_w: Vec<u16> = "Open diff\0".encode_utf16().collect();
+            let update_w: Vec<u16> = "Check for updates\0".encode_utf16().collect();
+            let quit_w: Vec<u16> = "Quit diff\0".encode_utf16().collect();
+
+            let _ = AppendMenuW(menu, MF_STRING, CMD_OPEN, PCWSTR(open_w.as_ptr()));
+            let _ = AppendMenuW(
+                menu,
+                MF_STRING,
+                CMD_CHECK_UPDATES,
+                PCWSTR(update_w.as_ptr()),
+            );
+            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+            let _ = AppendMenuW(menu, MF_STRING, CMD_QUIT, PCWSTR(quit_w.as_ptr()));
+
+            let mut pt = POINT::default();
+            let _ = GetCursorPos(&mut pt);
+            let _ = SetForegroundWindow(tray_hwnd);
+            let _ = TrackPopupMenu(
+                menu,
+                TPM_LEFTALIGN | TPM_BOTTOMALIGN | TPM_RIGHTBUTTON,
+                pt.x,
+                pt.y,
+                Some(0),
+                tray_hwnd,
+                None,
+            );
+            let _ = DestroyMenu(menu);
+        }
+    }
+
+    unsafe extern "system" fn tray_wnd_proc(
+        hwnd: HWND,
+        msg: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        match msg {
+            WM_TRAYICON => {
+                let mouse_msg = (lparam.0 & 0xFFFF) as u32;
+                match mouse_msg {
+                    WM_LBUTTONUP | WM_LBUTTONDBLCLK => {
+                        if let Ok(guard) = tray_state_slot().lock() {
+                            if let Some(ref st) = *guard {
+                                st.handle.show_window();
+                                let _ = st.tx.send(TrayCommand::ShowWindow);
+                            }
+                        }
+                    }
+                    WM_RBUTTONUP | WM_CONTEXTMENU => {
+                        show_context_menu(hwnd);
+                    }
+                    _ => {}
+                }
+                LRESULT(0)
+            }
+            WM_COMMAND => {
+                let cmd = wparam.0 & 0xFFFF;
+                if let Ok(guard) = tray_state_slot().lock() {
+                    if let Some(ref st) = *guard {
+                        match cmd {
+                            CMD_OPEN => {
+                                st.handle.show_window();
+                                let _ = st.tx.send(TrayCommand::ShowWindow);
+                            }
+                            CMD_CHECK_UPDATES => {
+                                st.handle.show_window();
+                                let _ = st.tx.send(TrayCommand::CheckForUpdates);
+                            }
+                            CMD_QUIT => {
+                                st.handle.set_allow_close(true);
+                                let _ = st.tx.send(TrayCommand::Quit);
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                LRESULT(0)
+            }
+            WM_TRAY_DESTROY | WM_CLOSE => {
+                let _ = unsafe { DestroyWindow(hwnd) };
+                LRESULT(0)
+            }
+            WM_DESTROY => {
+                unsafe { PostQuitMessage(0) };
+                LRESULT(0)
+            }
+            _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
+        }
+    }
+
+    pub fn spawn_tray_thread(handle: TrayHandle, tx: mpsc::UnboundedSender<TrayCommand>) {
+        {
+            let mut slot = tray_state_slot().lock().unwrap();
+            *slot = Some(TrayThreadState {
+                handle: handle.clone(),
+                tx,
+            });
+        }
+
+        std::thread::Builder::new()
+            .name("diff-tray".into())
+            .spawn(move || unsafe {
+                let hinstance = GetModuleHandleW(None).unwrap_or_default();
+                let class_name: Vec<u16> = "DiffDesktopTrayClass\0".encode_utf16().collect();
+
+                let wc = WNDCLASSW {
+                    lpfnWndProc: Some(tray_wnd_proc),
+                    hInstance: hinstance.into(),
+                    lpszClassName: PCWSTR(class_name.as_ptr()),
+                    ..Default::default()
+                };
+                RegisterClassW(&wc);
+
+                let Ok(tray_hwnd) = CreateWindowExW(
+                    WINDOW_EX_STYLE(0),
+                    PCWSTR(class_name.as_ptr()),
+                    PCWSTR(class_name.as_ptr()),
+                    WINDOW_STYLE(0),
+                    0,
+                    0,
+                    0,
+                    0,
+                    None,
+                    None,
+                    Some(hinstance.into()),
+                    None,
+                ) else {
+                    warn!("Failed to create hidden tray window");
+                    return;
+                };
+
+                handle
+                    .tray_hwnd
+                    .store(tray_hwnd.0 as isize, Ordering::Relaxed);
+
+                let custom_icon = load_embedded_icon();
+                let icon = custom_icon
+                    .or_else(|| LoadIconW(None, IDI_APPLICATION).ok())
+                    .unwrap_or_default();
+
+                let mut nid = NOTIFYICONDATAW {
+                    cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+                    hWnd: tray_hwnd,
+                    uID: TRAY_ICON_ID,
+                    uFlags: NIF_ICON | NIF_MESSAGE | NIF_TIP,
+                    uCallbackMessage: WM_TRAYICON,
+                    hIcon: icon,
+                    ..Default::default()
+                };
+                let tip: Vec<u16> = "diff — League Companion".encode_utf16().collect();
+                let copy_len = tip.len().min(nid.szTip.len() - 1);
+                nid.szTip[..copy_len].copy_from_slice(&tip[..copy_len]);
+
+                if Shell_NotifyIconW(NIM_ADD, &nid).as_bool() {
+                    info!("System tray icon registered");
+                } else {
+                    warn!("Shell_NotifyIconW(NIM_ADD) failed");
+                }
+
+                let pid = GetCurrentProcessId();
+                let hook = SetWinEventHook(
+                    EVENT_SYSTEM_MINIMIZESTART,
+                    EVENT_SYSTEM_MINIMIZESTART,
+                    None,
+                    Some(minimize_event_proc),
+                    pid,
+                    0,
+                    WINEVENT_OUTOFCONTEXT,
+                );
+
+                let mut msg = MSG::default();
+                while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+                    let _ = TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+
+                if !hook.is_invalid() {
+                    let _ = UnhookWinEvent(hook);
+                }
+                let _ = Shell_NotifyIconW(NIM_DELETE, &nid);
+                if let Some(h) = custom_icon {
+                    let _ = DestroyIcon(h);
+                }
+                handle.tray_hwnd.store(0, Ordering::Relaxed);
+                if let Ok(mut slot) = tray_state_slot().lock() {
+                    *slot = None;
+                }
+            })
+            .ok();
+    }
+}

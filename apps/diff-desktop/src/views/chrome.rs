@@ -47,7 +47,9 @@ impl DiffDesktopShell {
         ];
 
         let update_badge: Option<String> = match &self.update_state.status {
-            UpdateStatus::Available { version, .. } => Some(format!("v{version}")),
+            UpdateStatus::Available { version, .. } => Some(format!("Update v{version}")),
+            UpdateStatus::Downloading { progress, .. } => Some(format!("Updating {progress}%")),
+            UpdateStatus::Installing { .. } => Some("Installing…".into()),
             _ => None,
         };
 

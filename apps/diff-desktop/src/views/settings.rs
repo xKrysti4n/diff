@@ -159,6 +159,8 @@ impl DiffDesktopShell {
     fn render_settings_general(&self, cx: &mut Context<Self>) -> AnyElement {
         let auto_runes = self.config.auto_import_runes;
         let auto_spells = self.config.auto_import_spells;
+        let minimize_to_tray = self.config.minimize_to_tray;
+        let auto_update = self.config.auto_update;
         let default_mode = self.config.preferred_mode;
 
         let queue_pills = ds_sets_container().children(
@@ -185,17 +187,32 @@ impl DiffDesktopShell {
         );
 
         let update_text: String = match &self.update_state.status {
-            UpdateStatus::Idle => "Updates download automatically in the background.".into(),
+            UpdateStatus::Idle => "Checks GitHub Releases automatically on startup.".into(),
             UpdateStatus::Checking => "Checking GitHub Releases for updates…".into(),
             UpdateStatus::UpToDate => "You are running the latest version.".into(),
             UpdateStatus::Available { version, .. } => {
-                format!("Update v{version} downloaded and ready to install.")
+                format!("Update v{version} is available and ready to install.")
+            }
+            UpdateStatus::Downloading { version, progress } => {
+                format!("Downloading update v{version} ({progress}%)…")
+            }
+            UpdateStatus::Installing { version } => {
+                format!("Installing v{version} and restarting…")
             }
             UpdateStatus::Error(err) => err.clone(),
         };
-        let checking = matches!(
+        let update_busy = matches!(
             self.update_state.status,
-            UpdateStatus::Checking | UpdateStatus::Available { .. }
+            UpdateStatus::Checking
+                | UpdateStatus::Downloading { .. }
+                | UpdateStatus::Installing { .. }
+        );
+        let can_install_now = matches!(
+            &self.update_state.status,
+            UpdateStatus::Available {
+                download_url: Some(_),
+                ..
+            }
         );
 
         div()
@@ -283,6 +300,44 @@ impl DiffDesktopShell {
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         let mut next = this.config.clone();
                                         next.auto_import_spells = !next.auto_import_spells;
+                                        this.update_user_config(next, cx);
+                                    })),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .py(px(14.0))
+                            .border_t_1()
+                            .border_color(white_a(0.055))
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(16.0))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .child(
+                                        div()
+                                            .text_size(px(13.0))
+                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                            .text_color(c(TEXT_PRIMARY))
+                                            .child("Minimize to system tray"),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(12.0))
+                                            .line_height(px(17.0))
+                                            .text_color(c(TEXT_LOW))
+                                            .child("Keep diff running in the tray when minimized or closed."),
+                                    ),
+                            )
+                            .child(
+                                toggle_switch(minimize_to_tray)
+                                    .id("toggle-minimize-to-tray")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        let mut next = this.config.clone();
+                                        next.minimize_to_tray = !next.minimize_to_tray;
                                         this.update_user_config(next, cx);
                                     })),
                             ),
@@ -426,12 +481,14 @@ impl DiffDesktopShell {
                             .child(
                                 mini_button_base()
                                     .id("settings-check-updates")
-                                    .when(checking, |el| el.opacity(0.6))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        if !matches!(
-                                            this.update_state.status,
-                                            UpdateStatus::Checking
-                                        ) {
+                                    .when(update_busy, |el| el.opacity(0.6))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        if update_busy {
+                                            return;
+                                        }
+                                        if can_install_now {
+                                            this.download_and_install_update(cx);
+                                        } else {
                                             this.check_for_updates(cx);
                                         }
                                     }))
@@ -442,10 +499,56 @@ impl DiffDesktopShell {
                                             .text_color(c(TEXT_PRIMARY)),
                                     )
                                     .child(match &self.update_state.status {
-                                        UpdateStatus::Checking => "Checking…",
-                                        UpdateStatus::Available { .. } => "Downloading…",
-                                        _ => "Check for updates",
+                                        UpdateStatus::Checking => "Checking…".to_string(),
+                                        UpdateStatus::Available {
+                                            download_url: Some(_),
+                                            ..
+                                        } => "Install & Restart".to_string(),
+                                        UpdateStatus::Downloading { progress, .. } => {
+                                            format!("Downloading… {progress}%")
+                                        }
+                                        UpdateStatus::Installing { .. } => "Installing…".to_string(),
+                                        _ => "Check for updates".to_string(),
                                     }),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .mt(px(14.0))
+                            .pt(px(14.0))
+                            .border_t_1()
+                            .border_color(white_a(0.055))
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(16.0))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .child(
+                                        div()
+                                            .text_size(px(13.0))
+                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                            .text_color(c(TEXT_PRIMARY))
+                                            .child("Auto-update on startup"),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(12.0))
+                                            .line_height(px(17.0))
+                                            .text_color(c(TEXT_LOW))
+                                            .child("Automatically download and install new releases when diff launches."),
+                                    ),
+                            )
+                            .child(
+                                toggle_switch(auto_update)
+                                    .id("toggle-auto-update")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        let mut next = this.config.clone();
+                                        next.auto_update = !next.auto_update;
+                                        this.update_user_config(next, cx);
+                                    })),
                             ),
                     ),
             )

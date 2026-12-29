@@ -23,14 +23,27 @@ use tokio::sync::{Mutex, RwLock, broadcast};
 use tracing::info;
 
 const DEFAULT_FEEDBACK_ENDPOINT: &str = "https://getdiff.pages.dev/get";
-const GITHUB_LATEST_RELEASE_API: &str = "https://api.github.com/repos/xKrysti4n/diff/releases/latest";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UpdateStatus {
     Idle,
     Checking,
     UpToDate,
-    Available { version: String, notes: Option<String>, url: Option<String> },
+    Available {
+        version: String,
+        notes: Option<String>,
+        url: Option<String>,
+        download_url: Option<String>,
+        asset_name: Option<String>,
+        is_installer: bool,
+    },
+    Downloading {
+        version: String,
+        progress: u8,
+    },
+    Installing {
+        version: String,
+    },
     Error(String),
 }
 
@@ -613,45 +626,17 @@ impl DesktopBackend for LocalCoreDataService {
     }
 
     async fn check_for_updates(&self) -> UpdateStatus {
-        let client = match reqwest::Client::builder()
-            .timeout(std::time::Duration::from_secs(8))
-            .user_agent("diff-desktop/0.1")
-            .build()
-        {
-            Ok(c) => c,
-            Err(e) => return UpdateStatus::Error(e.to_string()),
-        };
-
-        let resp = match client.get(GITHUB_LATEST_RELEASE_API).send().await {
-            Ok(r) => r,
-            Err(e) => return UpdateStatus::Error(format!("Update check failed: {e}")),
-        };
-        if !resp.status().is_success() {
-            return UpdateStatus::UpToDate;
-        }
-        let body: serde_json::Value = match resp.json().await {
-            Ok(v) => v,
-            Err(_) => return UpdateStatus::UpToDate,
-        };
-        let tag = body
-            .get("tag_name")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .trim_start_matches('v');
-        let current = env!("CARGO_PKG_VERSION");
-        if tag.is_empty() || tag == current {
-            UpdateStatus::UpToDate
-        } else {
-            let notes = body.get("body").and_then(|v| v.as_str()).map(str::to_string);
-            let url = body
-                .get("html_url")
-                .and_then(|v| v.as_str())
-                .map(str::to_string);
-            UpdateStatus::Available {
-                version: tag.to_string(),
-                notes,
-                url,
-            }
+        match crate::updater::check_latest_release().await {
+            Ok(Some(info)) => UpdateStatus::Available {
+                version: info.version,
+                notes: info.notes,
+                url: info.html_url,
+                download_url: info.download_url,
+                asset_name: info.asset_name,
+                is_installer: info.is_installer,
+            },
+            Ok(None) => UpdateStatus::UpToDate,
+            Err(err) => UpdateStatus::Error(err),
         }
     }
 
