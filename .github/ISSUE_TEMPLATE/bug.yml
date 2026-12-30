@@ -9,7 +9,7 @@ body:
     id: environment
     attributes:
       label: diff version and Windows version
-      placeholder: v0.5.1, Windows 11, portable
+      placeholder: v0.5.2, Windows 11, portable
     validations:
       required: true
   - type: dropdown

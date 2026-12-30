@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.5.2
+
 ### Added
 - `diff-server --sync-opgg` exports Ranked Solo/Duo and ARAM rankings and builds from OP.GG, with a separate single-champion sample mode.
 - `diff-server --sync-tencent` stores Tencent 101 Summoner's Rift rankings and champion builds/runes/spells/skills/matchups in SQLite (`tencent_rankings`, `tencent_champion_payloads`, `tencent_meta`) and exports the aggregated `meta-dataset.json`; `--export` and the HTTP server prefer the stored Tencent snapshot when present.
@@ -14,6 +16,7 @@
   - Live **In-Game** Draft view powered by the Live Client Data API (`allPlayers` 5v5 rosters, game clock, level, KDA/CS telemetry, and owned item tracking with next-buy gold prompt).
 
 ### Changed
+- Redesigned the landing page with a live WebGL Patyna hero, playable draft preview, refreshed screenshots and GitHub README.
 - Desktop now connects to the hosted meta server at `https://getdiff.pages.dev` by default and reads its published Cloudflare R2 tier list and champion builds, with transparent fallback to local data when offline; the server URL remains overridable in Settings.
 - Enabled live League Client detection by default (`UserConfig::default().mock_mode = false`), added immediate LCU state re-sync when turning off Mock Mode, and added a quick **LCU detected · Go Live** switch in the Draft masthead.
 
