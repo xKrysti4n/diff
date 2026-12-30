@@ -192,6 +192,55 @@ impl DiffDesktopShell {
                 }
             });
 
+        let live_game = self.snapshot.live_game.as_ref();
+        let owned_items: std::collections::HashSet<diff_types::ItemId> = live_game
+            .map(|lg| lg.current_items.iter().copied().collect())
+            .unwrap_or_default();
+        let local_live_player =
+            live_game.and_then(|lg| lg.players.iter().find(|p| p.is_local_player));
+        let live_telemetry = live_game.map(|lg| {
+            let secs = lg.game_time_secs.max(0.0) as u32;
+            let clock = format!("{}:{:02}", secs / 60, secs % 60);
+            let kda = local_live_player.map(|p| {
+                format!(
+                    "{}/{}/{} · {} CS",
+                    p.kills, p.deaths, p.assists, p.creep_score
+                )
+            });
+            div()
+                .flex()
+                .items_center()
+                .flex_wrap()
+                .gap(px(8.0))
+                .font_family(FONT_MONO)
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_size(px(11.0))
+                .child(
+                    div()
+                        .px(px(8.0))
+                        .py(px(3.0))
+                        .rounded(px(5.0))
+                        .bg(c_alpha(PATYNA_COAL, 0.85))
+                        .border_1()
+                        .border_color(c_alpha(PATYNA_ACCENT, 0.45))
+                        .text_color(c(PATYNA_ACCENT))
+                        .child(format!("{clock} · Lv {}", lg.level)),
+                )
+                .when_some(kda, |el, kda_str| {
+                    el.child(
+                        div()
+                            .px(px(8.0))
+                            .py(px(3.0))
+                            .rounded(px(5.0))
+                            .bg(c_alpha(PATYNA_COAL, 0.85))
+                            .border_1()
+                            .border_color(patyna_border())
+                            .text_color(c(PATYNA_TEXT_PRIMARY))
+                            .child(kda_str),
+                    )
+                })
+        });
+
         // Hero matchup banner
         let hero = div()
             .relative()
@@ -223,7 +272,7 @@ impl DiffDesktopShell {
             .child(
                 div()
                     .relative()
-                    .max_w(px(620.0))
+                    .max_w(px(640.0))
                     .flex()
                     .flex_col()
                     .gap(px(6.0))
@@ -237,12 +286,20 @@ impl DiffDesktopShell {
                     )
                     .child(
                         div()
-                            .font_family(FONT_DISPLAY)
-                            .font_weight(gpui::FontWeight::BOLD)
-                            .text_size(px(28.0))
-                            .line_height(px(30.0))
-                            .text_color(c(PATYNA_TEXT_PRIMARY))
-                            .child(champ_name),
+                            .flex()
+                            .items_center()
+                            .flex_wrap()
+                            .gap(px(12.0))
+                            .child(
+                                div()
+                                    .font_family(FONT_DISPLAY)
+                                    .font_weight(gpui::FontWeight::BOLD)
+                                    .text_size(px(28.0))
+                                    .line_height(px(30.0))
+                                    .text_color(c(PATYNA_TEXT_PRIMARY))
+                                    .child(champ_name),
+                            )
+                            .when_some(live_telemetry, |el, tele| el.child(tele)),
                     )
                     .child(
                         div()
@@ -388,6 +445,18 @@ impl DiffDesktopShell {
                 })
                 .into_any_element();
 
+            let next_buy_text = if live_game.is_some() {
+                items
+                    .iter()
+                    .find(|id| !owned_items.contains(id))
+                    .and_then(|id| self.catalog.items.get(id))
+                    .map(|info| {
+                        format!("Next: {} · {}g", info.name, crate::data::fmt_int(info.gold))
+                    })
+            } else {
+                None
+            };
+
             let b_card = div()
                 .flex_1()
                 .min_w_0()
@@ -427,6 +496,7 @@ impl DiffDesktopShell {
                         .gap(px(8.0))
                         .children(items.iter().enumerate().map(|(i, &id)| {
                             let info = self.catalog.items.get(&id);
+                            let owned = owned_items.contains(&id);
                             div()
                                 .flex()
                                 .items_center()
@@ -439,21 +509,59 @@ impl DiffDesktopShell {
                                             .child("›"),
                                     )
                                 })
-                                .child(game_icon(
-                                    &self.image_cache,
-                                    &self.rt,
-                                    info.map(|x| x.icon_url.as_str()),
-                                    &info
-                                        .map(|x| x.name.clone())
-                                        .unwrap_or_else(|| format!("#{}", id.0)),
-                                    34.0,
-                                    5.0,
-                                    white_a(0.14),
-                                    true,
-                                    true,
-                                ))
+                                .child(
+                                    div()
+                                        .relative()
+                                        .child(game_icon(
+                                            &self.image_cache,
+                                            &self.rt,
+                                            info.map(|x| x.icon_url.as_str()),
+                                            &info
+                                                .map(|x| x.name.clone())
+                                                .unwrap_or_else(|| format!("#{}", id.0)),
+                                            34.0,
+                                            5.0,
+                                            if owned {
+                                                c(PATYNA_ACCENT)
+                                            } else {
+                                                white_a(0.14)
+                                            },
+                                            true,
+                                            true,
+                                        ))
+                                        .when(owned, |el| {
+                                            el.child(
+                                                div()
+                                                    .absolute()
+                                                    .right(px(-3.0))
+                                                    .top(px(-3.0))
+                                                    .w(px(14.0))
+                                                    .h(px(14.0))
+                                                    .rounded_full()
+                                                    .bg(c(PATYNA_ACCENT))
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .font_family(FONT_MONO)
+                                                    .font_weight(gpui::FontWeight::BOLD)
+                                                    .text_size(px(8.5))
+                                                    .text_color(c(PATYNA_COAL))
+                                                    .child("✓"),
+                                            )
+                                        }),
+                                )
                         })),
                 )
+                .when_some(next_buy_text, |el, next_txt| {
+                    el.child(
+                        div()
+                            .font_family(FONT_MONO)
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_size(px(11.5))
+                            .text_color(c(PATYNA_GOLD_TEXT))
+                            .child(next_txt),
+                    )
+                })
                 .child(
                     div()
                         .font_family(FONT_SANS)
@@ -797,7 +905,7 @@ impl DiffDesktopShell {
                             } else if synced {
                                 "✓ Synced to client"
                             } else {
-                                "Sync runes & spells"
+                                "Sync runes, spells & items"
                             }),
                     )
                     .into_any_element()
@@ -815,21 +923,57 @@ impl DiffDesktopShell {
                     })
                     .filter(|s| !s.is_empty())
                     .unwrap_or_else(|| "Q → W → E".to_string());
+                let syncing = self.draft_sheet_syncing;
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(8.0))
-                    .font_family(FONT_SANS)
-                    .text_size(px(12.5))
-                    .text_color(c(PATYNA_TEXT_SECONDARY))
-                    .child("Skill priority")
+                    .gap(px(12.0))
                     .child(
                         div()
-                            .font_family(FONT_MONO)
-                            .font_weight(gpui::FontWeight::BOLD)
-                            .text_color(c(PATYNA_ACCENT))
-                            .child(skill_text),
+                            .flex()
+                            .items_center()
+                            .gap(px(8.0))
+                            .font_family(FONT_SANS)
+                            .text_size(px(12.5))
+                            .text_color(c(PATYNA_TEXT_SECONDARY))
+                            .child("Skill priority")
+                            .child(
+                                div()
+                                    .font_family(FONT_MONO)
+                                    .font_weight(gpui::FontWeight::BOLD)
+                                    .text_color(c(PATYNA_ACCENT))
+                                    .child(skill_text),
+                            ),
                     )
+                    .when(self.draft_build.is_some(), |el| {
+                        el.child(
+                            div()
+                                .id("df-ingame-sync-items")
+                                .h(px(30.0))
+                                .px(px(11.0))
+                                .rounded(px(6.0))
+                                .bg(c(PATYNA_SURFACE))
+                                .border_1()
+                                .border_color(patyna_border())
+                                .cursor_pointer()
+                                .flex()
+                                .items_center()
+                                .font_family(FONT_SANS)
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_size(px(11.5))
+                                .text_color(c(PATYNA_TEXT_PRIMARY))
+                                .when(syncing, |e| e.opacity(0.6))
+                                .hover(|s| s.bg(c(PATYNA_HOVER)))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.sync_draft_setup(cx);
+                                }))
+                                .child(if syncing {
+                                    "Syncing…"
+                                } else {
+                                    "Sync item set"
+                                }),
+                        )
+                    })
                     .into_any_element()
             }
         };
@@ -887,15 +1031,93 @@ impl DiffDesktopShell {
             None
         };
 
-        let next_label = match state.effective_phase {
-            DraftPhaseTab::Ban => "Ban & continue →",
-            DraftPhaseTab::Pick => "Prepare build →",
-            DraftPhaseTab::Build => "Start game →",
-            DraftPhaseTab::InGame => "Edit setup ←",
-        };
         let phase_now = state.effective_phase;
-        let sel_ban_id = state.selected_candidate.as_ref().map(|c| c.champion_id);
+        let sel_cand_id = state.selected_candidate.as_ref().map(|c| c.champion_id);
+        let sel_cand_name = sel_cand_id
+            .and_then(|cid| self.catalog.champions.get(&cid))
+            .map(|c| c.name.clone())
+            .unwrap_or_else(|| "Champion".to_string());
         let sel_pick_id = state.local_champ_id;
+
+        let live_ban_turn = is_live
+            && self.snapshot.phase == AppPhase::ChampSelect
+            && phase_now == DraftPhaseTab::Ban
+            && self.draft.local_action_in_progress
+            && self.draft.local_action_type.as_deref() == Some("ban")
+            && self.draft.local_action_id.is_some()
+            && sel_cand_id.is_some();
+
+        let live_pick_turn = is_live
+            && self.snapshot.phase == AppPhase::ChampSelect
+            && phase_now == DraftPhaseTab::Pick
+            && self.draft.local_action_in_progress
+            && self.draft.local_action_type.as_deref() == Some("pick")
+            && self.draft.local_action_id.is_some()
+            && sel_cand_id.is_some();
+
+        let live_action_id = self.draft.local_action_id;
+        let action_pending = self.draft_action_pending;
+
+        let hover_btn: Option<AnyElement> = if (live_ban_turn || live_pick_turn)
+            && let (Some(aid), Some(cid)) = (live_action_id, sel_cand_id)
+        {
+            let lbl = if live_ban_turn {
+                format!("Hover ban {sel_cand_name}")
+            } else {
+                format!("Hover {sel_cand_name}")
+            };
+            Some(
+                div()
+                    .id("df-action-hover")
+                    .h(px(34.0))
+                    .px(px(13.0))
+                    .rounded(px(6.0))
+                    .bg(c(PATYNA_SURFACE))
+                    .border_1()
+                    .border_color(patyna_border())
+                    .cursor_pointer()
+                    .flex()
+                    .items_center()
+                    .font_family(FONT_SANS)
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_size(px(12.5))
+                    .text_color(c(PATYNA_TEXT_PRIMARY))
+                    .when(action_pending, |el| el.opacity(0.6))
+                    .hover(|s| s.bg(c(PATYNA_HOVER)))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.execute_draft_lcu_action(aid, cid, false, cx);
+                    }))
+                    .child(lbl)
+                    .into_any_element(),
+            )
+        } else {
+            None
+        };
+
+        let next_label = if live_ban_turn {
+            format!("Ban {sel_cand_name}")
+        } else if live_pick_turn {
+            format!("Lock in {sel_cand_name}")
+        } else {
+            match phase_now {
+                DraftPhaseTab::Ban => {
+                    if is_live {
+                        "View picks →".to_string()
+                    } else {
+                        "Ban & continue →".to_string()
+                    }
+                }
+                DraftPhaseTab::Pick => "Prepare build →".to_string(),
+                DraftPhaseTab::Build => {
+                    if is_live {
+                        "Lane plan →".to_string()
+                    } else {
+                        "In-game preview →".to_string()
+                    }
+                }
+                DraftPhaseTab::InGame => "Edit setup ←".to_string(),
+            }
+        };
 
         div()
             .min_h(px(58.0))
@@ -911,6 +1133,7 @@ impl DiffDesktopShell {
             .child(left_content)
             .child(div().flex_1())
             .when_some(bans_strip, |el, b| el.child(b))
+            .when_some(hover_btn, |el, h| el.child(h))
             .child(
                 div()
                     .id("df-action-next")
@@ -925,12 +1148,21 @@ impl DiffDesktopShell {
                     .font_weight(gpui::FontWeight::BOLD)
                     .text_size(px(12.5))
                     .text_color(c(PATYNA_COAL))
+                    .when(action_pending && (live_ban_turn || live_pick_turn), |el| {
+                        el.opacity(0.6)
+                    })
                     .hover(|s| s.opacity(0.90))
                     .on_click(cx.listener(move |this, _, _, cx| {
+                        if (live_ban_turn || live_pick_turn)
+                            && let (Some(aid), Some(cid)) = (live_action_id, sel_cand_id)
+                        {
+                            this.execute_draft_lcu_action(aid, cid, true, cx);
+                            return;
+                        }
                         match phase_now {
                             DraftPhaseTab::Ban => {
                                 if !is_live
-                                    && let Some(bid) = sel_ban_id
+                                    && let Some(bid) = sel_cand_id
                                     && !this.draft.ally_bans.contains(&bid)
                                 {
                                     if this.draft.ally_bans.len() < 5 {
@@ -951,6 +1183,7 @@ impl DiffDesktopShell {
                                 {
                                     slot.champion_id = Some(sel_pick_id);
                                     slot.completed = true;
+                                    slot.is_hovering = false;
                                     this.reanalyze_draft(cx);
                                 }
                                 this.draft_phase_tab = DraftPhaseTab::Build;

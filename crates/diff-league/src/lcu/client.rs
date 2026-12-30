@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use diff_types::{ItemSetSetup, RunePageSetup, SummonerSpellId};
+use diff_types::{ChampionId, ItemSetSetup, RunePageSetup, SummonerSpellId};
 use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderValue};
 use serde_json::{Value, json};
 use tracing::info;
@@ -11,7 +11,8 @@ use crate::lcu::item_sets::{
 };
 use crate::lcu::lockfile::LockfileInfo;
 use crate::lcu::models::{
-    LcuChampSelectSession, LcuCreateRunePage, LcuGameflowSession, LcuMySelectionPatch, LcuRunePage,
+    LcuActionPatch, LcuChampSelectSession, LcuCreateRunePage, LcuGameflowSession,
+    LcuMySelectionPatch, LcuRunePage,
 };
 
 #[derive(Clone)]
@@ -239,5 +240,66 @@ impl LcuClient {
             "Imported \"{}\" item set into League Client",
             setup.title
         ))
+    }
+
+    pub async fn champ_select_action(
+        &self,
+        action_id: i64,
+        champion_id: ChampionId,
+        complete: bool,
+    ) -> Result<String, LeagueError> {
+        let payload = LcuActionPatch {
+            champion_id: champion_id.0,
+            completed: complete,
+        };
+        let resp = self
+            .http
+            .patch(self.url(&format!("/lol-champ-select/v1/session/actions/{action_id}")))
+            .json(&payload)
+            .send()
+            .await?;
+
+        if !resp.status().is_success() {
+            return Err(LeagueError::Api {
+                status: resp.status().as_u16(),
+                body: resp.text().await.unwrap_or_default(),
+            });
+        }
+
+        info!(
+            action_id,
+            champion_id = champion_id.0,
+            complete,
+            "Executed Champ Select action via LCU API"
+        );
+        Ok(if complete {
+            "Confirmed selection in Champ Select".into()
+        } else {
+            "Hovered selection in Champ Select".into()
+        })
+    }
+
+    pub async fn bench_swap(&self, champion_id: ChampionId) -> Result<String, LeagueError> {
+        let resp = self
+            .http
+            .post(self.url(&format!(
+                "/lol-champ-select/v1/session/bench/swap/{}",
+                champion_id.0
+            )))
+            .send()
+            .await?;
+
+        if !resp.status().is_success() {
+            return Err(LeagueError::Api {
+                status: resp.status().as_u16(),
+                body: resp.text().await.unwrap_or_default(),
+            });
+        }
+
+        info!(
+            champion_id = champion_id.0,
+            "Swapped bench champion via LCU API"
+        );
+        Ok("Swapped with bench champion".into())
     }
 }

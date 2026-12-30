@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### Added
+- End-to-end live League Client & Live Client Data integration for the **Draft** view:
+  - Live LCU phase tracking (`Planning`, `Banning`, `Picking`, `Finalization`) with automatic Draft tab progression, countdown timer, active-turn indicators, and hover vs lock-in differentiation.
+  - Explicit live Champ Select actions directly from Draft (**Hover / Ban**, **Hover / Lock in** on your turn, and **ARAM / ARAM Mayhem bench swap**) routed through `diff-service` UI IPC (`ChampSelectAction`, `BenchSwap`).
+  - One-click **Sync runes, spells & items** in Draft Setup that writes customized runes (`diff •` page), ordered summoner spells, and custom 6-slot item sets to the League Client.
+  - Live **In-Game** Draft view powered by the Live Client Data API (`allPlayers` 5v5 rosters, game clock, level, KDA/CS telemetry, and owned item tracking with next-buy gold prompt).
+
+### Changed
+- Enabled live League Client detection by default (`UserConfig::default().mock_mode = false`), added immediate LCU state re-sync when turning off Mock Mode, and added a quick **LCU detected · Go Live** switch in the Draft masthead.
+
+### Fixed
+- Aligned real LCU 5v5 team slots by assigned role (and inferred enemy champion role when Riot hides enemy positions) instead of raw pick-order indices.
+- Merged completed `ban` actions from LCU `session.actions` alongside `session.bans` so Ranked bans appear immediately during Ban phase, ignored `Delete` Champ Select events on lobby exit, and cleared stale draft state on dodge or match end.
+- Preserved user candidate browsing and ally-role inspection across frequent LCU WebSocket ticks with deduplicated, sequence-guarded draft analysis, tier list, and build requests.
+
 ## 0.5.1
 
 ### Changed

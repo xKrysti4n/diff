@@ -594,27 +594,81 @@ impl AppCore {
     pub async fn import_custom_setup(
         &self,
         champion_id: ChampionId,
-        runes: RunePageSetup,
+        mut runes: RunePageSetup,
         spells: Option<[SummonerSpellId; 2]>,
+        mode: Option<GameMode>,
+        role: Option<Role>,
+        core_items: Option<Vec<ItemId>>,
     ) -> Result<String, CoreError> {
+        if !runes.name.starts_with("diff •") {
+            runes.name = format!("diff • {}", runes.name);
+        }
         let rune_msg = self.league_client.import_runes(champion_id, &runes).await?;
-        self.bus.publish(AppEvent::RunesImported {
-            champion_id,
-            success: true,
-            message: rune_msg.clone(),
-        });
+        let mut parts = vec![rune_msg];
 
-        if let Some(pair) = spells {
-            match self
+        if let Some(pair) = spells
+            && self
                 .league_client
                 .import_summoner_spells(champion_id, pair)
                 .await
+                .is_ok()
+        {
+            parts.push("Spells synced".into());
+        }
+
+        if let Some(build_mode) = mode
+            && let Ok(build) = self.get_champion_build(champion_id, build_mode, role).await
+        {
+            let (champion_name, valid_items) = {
+                let catalog = self.catalog.read().await;
+                let name = catalog
+                    .champions
+                    .iter()
+                    .find(|c| c.id == champion_id)
+                    .map(|c| c.name.clone())
+                    .unwrap_or_else(|| format!("Champion {}", champion_id.0));
+                let valid: HashSet<u32> = catalog.items.iter().map(|item| item.id.0).collect();
+                (name, valid)
+            };
+            let filtered_items: Vec<ItemId> = core_items
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|id| valid_items.contains(&id.0))
+                .take(6)
+                .collect();
+            let setup = item_set_setup_for_build(&build, &champion_name, &filtered_items);
+            if self
+                .league_client
+                .import_item_set(champion_id, &setup)
+                .await
+                .is_ok()
             {
-                Ok(_) => return Ok(format!("{rune_msg} + Spells synced")),
-                Err(_) => return Ok(rune_msg),
+                parts.push("Item set synced".into());
             }
         }
-        Ok(rune_msg)
+
+        let message = parts.join(" + ");
+        self.bus.publish(AppEvent::RunesImported {
+            champion_id,
+            success: true,
+            message: message.clone(),
+        });
+        Ok(message)
+    }
+
+    pub async fn champ_select_action(
+        &self,
+        action_id: i64,
+        champion_id: ChampionId,
+        complete: bool,
+    ) -> Result<String, CoreError> {
+        self.league_client
+            .champ_select_action(action_id, champion_id, complete)
+            .await
+    }
+
+    pub async fn bench_swap(&self, champion_id: ChampionId) -> Result<String, CoreError> {
+        self.league_client.bench_swap(champion_id).await
     }
 
     pub async fn build_overlay_payload(&self, detected_augments: &[AugmentId]) -> OverlayPayload {

@@ -356,6 +356,7 @@ impl DiffDesktopShell {
             .hover(|s| s.text_color(c(PATYNA_ACCENT)))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.champ_swap_spells_df = !this.champ_swap_spells_df;
+                this.draft_sheet_synced = false;
                 cx.notify();
             }))
             .child(
@@ -523,6 +524,7 @@ impl DiffDesktopShell {
                         this.champ_selected_spell_idx = idx;
                         this.champ_synced_runes = false;
                         this.champ_imported_build = false;
+                        this.draft_sheet_synced = false;
                         cx.notify();
                     }))
                     .child(spell_badge(ordered[0], "D"))
@@ -959,6 +961,7 @@ impl DiffDesktopShell {
                         this.champ_custom_perks = None;
                         this.champ_synced_runes = false;
                         this.champ_imported_build = false;
+                        this.draft_sheet_synced = false;
                         cx.notify();
                     }))
             })

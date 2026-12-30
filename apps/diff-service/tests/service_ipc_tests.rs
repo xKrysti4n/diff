@@ -527,3 +527,74 @@ async fn spawn_event_bridge_is_idempotent() {
         "second spawn_event_bridge call must be a no-op"
     );
 }
+
+#[tokio::test]
+async fn draft_end_to_end_ipc_actions_and_full_setup_sync() {
+    let (state, _, _) = make_test_service();
+
+    // Hover & lock-in champ select action
+    let hover = state
+        .handle_request(UiRequest::ChampSelectAction {
+            action_id: 5,
+            champion_id: ChampionId(103),
+            complete: false,
+        })
+        .await
+        .expect("hover action");
+    assert!(matches!(hover, UiResponse::Message(m) if m.contains("Hovered")));
+
+    let lock = state
+        .handle_request(UiRequest::ChampSelectAction {
+            action_id: 5,
+            champion_id: ChampionId(103),
+            complete: true,
+        })
+        .await
+        .expect("lock action");
+    assert!(matches!(lock, UiResponse::Message(m) if m.contains("Confirmed")));
+
+    // ARAM bench swap
+    let swap = state
+        .handle_request(UiRequest::BenchSwap {
+            champion_id: ChampionId(222),
+        })
+        .await
+        .expect("bench swap");
+    assert!(matches!(swap, UiResponse::Message(m) if m.contains("Swapped")));
+
+    // Full custom draft setup sync (runes + spells + custom item set)
+    let build = match state
+        .handle_request(UiRequest::GetChampionBuild {
+            champion_id: ChampionId(103),
+            mode: GameMode::RankedSolo,
+            role: Some(Role::Mid),
+        })
+        .await
+        .expect("build")
+    {
+        UiResponse::ChampionBuild(b) => *b,
+        other => panic!("unexpected build response: {other:?}"),
+    };
+    let synced = state
+        .handle_request(UiRequest::ImportCustomSetup {
+            champion_id: ChampionId(103),
+            runes: build.runes.clone(),
+            spells: Some(build.summoner_spells),
+            mode: Some(GameMode::RankedSolo),
+            role: Some(Role::Mid),
+            core_items: Some(build.items.core.clone()),
+        })
+        .await
+        .expect("full custom setup sync");
+    match synced {
+        UiResponse::Message(msg) => {
+            assert!(msg.contains("Imported"), "expected rune sync: {msg}");
+            assert!(msg.contains("Spells synced"), "expected spell sync: {msg}");
+            assert!(
+                msg.contains("Item set synced"),
+                "expected item set sync: {msg}"
+            );
+        }
+        other => panic!("unexpected sync response: {other:?}"),
+    }
+}

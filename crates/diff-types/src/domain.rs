@@ -111,7 +111,7 @@ impl Default for UserConfig {
         Self {
             schema_version: 1,
             preferred_mode: GameMode::RankedSolo,
-            mock_mode: true,
+            mock_mode: false,
             auto_import_runes: true,
             auto_import_spells: false,
             auto_import_build: true,

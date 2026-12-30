@@ -229,6 +229,13 @@ impl DiffDesktopShell {
                                 }
                             }
 
+                            // Hydrate active live session immediately even if on another tab
+                            if let Some(live_draft) = view.snapshot.draft.clone() {
+                                view.sync_live_draft(live_draft, cx);
+                            } else if let Some(live_game) = view.snapshot.live_game.clone() {
+                                view.sync_live_ingame(&live_game, cx);
+                            }
+
                             // Hydrate current non-tierlist tab if launched directly into it
                             let cur = view.nav.current();
                             match cur.tab {
@@ -583,26 +590,47 @@ impl DiffDesktopShell {
                 }
             }
             AppEvent::PhaseChanged { phase } => {
+                let prev_phase = self.snapshot.phase;
                 self.snapshot.phase = phase;
                 if let Some(ref mut lcu) = self.lcu_status {
                     lcu.phase = phase;
                 }
-                if phase == AppPhase::Disconnected {
+                if phase != AppPhase::ChampSelect {
                     self.snapshot.draft = None;
+                }
+                if phase != AppPhase::InGame {
                     self.snapshot.live_game = None;
+                }
+                if matches!(phase, AppPhase::Disconnected | AppPhase::Lobby) {
                     self.augments.clear_detected_on_disconnect();
+                    if matches!(prev_phase, AppPhase::ChampSelect | AppPhase::InGame) {
+                        self.clear_live_draft_session(cx);
+                    }
                 }
             }
             AppEvent::DraftUpdated(draft) => {
+                let entering_champ_select =
+                    self.snapshot.phase != AppPhase::ChampSelect && !self.draft_live_session_active;
                 self.snapshot.phase = AppPhase::ChampSelect;
                 self.snapshot.draft = Some(draft.clone());
                 self.snapshot.live_game = None;
                 self.sync_live_draft(draft, cx);
+                // Smoothly bring the player into Draft on a new Champ Select pop unless they
+                // are busy in Settings or an open modal/palette.
+                if entering_champ_select
+                    && self.nav.current().tab != AppTab::Settings
+                    && self.nav.current().tab != AppTab::Draft
+                    && self.active_dialog.is_none()
+                    && self.palette_mode.is_none()
+                {
+                    self.navigate(AppTab::Draft, None, None, cx);
+                }
             }
             AppEvent::LiveGameTick(live) => {
                 self.snapshot.phase = AppPhase::InGame;
                 self.snapshot.draft = None;
-                self.snapshot.live_game = Some(live);
+                self.snapshot.live_game = Some(live.clone());
+                self.sync_live_ingame(&live, cx);
             }
             AppEvent::AugmentOptionsDetected { options } => {
                 self.augments.detected_options = options;

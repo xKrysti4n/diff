@@ -5,8 +5,9 @@ use std::collections::HashSet;
 
 use diff_types::{
     AugmentId, AugmentRarity, AugmentRecommendation, AugmentVerdict, ChampionBuild, ChampionId,
-    DamageProfile, DraftSlot, DraftState, FeedbackCategory, GameMode, ItemId, ItemSetStat,
-    ItemStack, MatchupEntry, Role, RuneId, RuneInfo, SkillKey, Tier, TierListEntry,
+    DamageProfile, DraftSessionPhase, DraftSlot, DraftState, FeedbackCategory, GameMode, ItemId,
+    ItemSetStat, ItemStack, LiveGameState, MatchupEntry, Role, RuneId, RuneInfo, SkillKey, Tier,
+    TierListEntry,
 };
 
 use crate::data::{CatalogIndex, ROLES_FIVE, normalize_query};
@@ -359,6 +360,8 @@ pub fn create_empty_draft(mode: GameMode) -> DraftState {
                 assigned_role: Some(r),
                 is_local_player: r == Role::Mid,
                 completed: false,
+                is_acting: false,
+                is_hovering: false,
             })
             .collect(),
         enemies: ROLES_FIVE
@@ -370,6 +373,8 @@ pub fn create_empty_draft(mode: GameMode) -> DraftState {
                 assigned_role: Some(r),
                 is_local_player: false,
                 completed: false,
+                is_acting: false,
+                is_hovering: false,
             })
             .collect(),
         ally_bans: Vec::new(),
@@ -383,6 +388,11 @@ pub fn create_empty_draft(mode: GameMode) -> DraftState {
             true_pct: 5.0,
         }),
         recommendations: Vec::new(),
+        session_phase: DraftSessionPhase::Unknown,
+        local_action_id: None,
+        local_action_type: None,
+        local_action_in_progress: false,
+        phase_time_left_ms: None,
     }
 }
 
@@ -440,6 +450,8 @@ pub fn create_sample_draft(catalog: &CatalogIndex) -> DraftState {
                 assigned_role: Some(Role::Top),
                 is_local_player: false,
                 completed: ally_top.is_some(),
+                is_acting: false,
+                is_hovering: false,
             },
             DraftSlot {
                 cell_id: 1,
@@ -447,6 +459,8 @@ pub fn create_sample_draft(catalog: &CatalogIndex) -> DraftState {
                 assigned_role: Some(Role::Jungle),
                 is_local_player: false,
                 completed: ally_jgl.is_some(),
+                is_acting: false,
+                is_hovering: false,
             },
             DraftSlot {
                 cell_id: 2,
@@ -454,6 +468,8 @@ pub fn create_sample_draft(catalog: &CatalogIndex) -> DraftState {
                 assigned_role: Some(Role::Mid),
                 is_local_player: true,
                 completed: false,
+                is_acting: true,
+                is_hovering: false,
             },
             DraftSlot {
                 cell_id: 3,
@@ -461,6 +477,8 @@ pub fn create_sample_draft(catalog: &CatalogIndex) -> DraftState {
                 assigned_role: Some(Role::Adc),
                 is_local_player: false,
                 completed: ally_adc.is_some(),
+                is_acting: false,
+                is_hovering: false,
             },
             DraftSlot {
                 cell_id: 4,
@@ -468,6 +486,8 @@ pub fn create_sample_draft(catalog: &CatalogIndex) -> DraftState {
                 assigned_role: Some(Role::Support),
                 is_local_player: false,
                 completed: false,
+                is_acting: false,
+                is_hovering: false,
             },
         ],
         enemies: vec![
@@ -477,6 +497,8 @@ pub fn create_sample_draft(catalog: &CatalogIndex) -> DraftState {
                 assigned_role: Some(Role::Top),
                 is_local_player: false,
                 completed: enemy_top.is_some(),
+                is_acting: false,
+                is_hovering: false,
             },
             DraftSlot {
                 cell_id: 6,
@@ -484,6 +506,8 @@ pub fn create_sample_draft(catalog: &CatalogIndex) -> DraftState {
                 assigned_role: Some(Role::Jungle),
                 is_local_player: false,
                 completed: enemy_jgl.is_some(),
+                is_acting: false,
+                is_hovering: false,
             },
             DraftSlot {
                 cell_id: 7,
@@ -491,6 +515,8 @@ pub fn create_sample_draft(catalog: &CatalogIndex) -> DraftState {
                 assigned_role: Some(Role::Mid),
                 is_local_player: false,
                 completed: enemy_mid.is_some(),
+                is_acting: false,
+                is_hovering: false,
             },
             DraftSlot {
                 cell_id: 8,
@@ -498,6 +524,8 @@ pub fn create_sample_draft(catalog: &CatalogIndex) -> DraftState {
                 assigned_role: Some(Role::Adc),
                 is_local_player: false,
                 completed: enemy_adc.is_some(),
+                is_acting: false,
+                is_hovering: false,
             },
             DraftSlot {
                 cell_id: 9,
@@ -505,6 +533,8 @@ pub fn create_sample_draft(catalog: &CatalogIndex) -> DraftState {
                 assigned_role: Some(Role::Support),
                 is_local_player: false,
                 completed: enemy_sup.is_some(),
+                is_acting: false,
+                is_hovering: false,
             },
         ],
         ally_bans,
@@ -518,6 +548,195 @@ pub fn create_sample_draft(catalog: &CatalogIndex) -> DraftState {
             true_pct: 6.0,
         }),
         recommendations: Vec::new(),
+        session_phase: DraftSessionPhase::Picking,
+        local_action_id: None,
+        local_action_type: None,
+        local_action_in_progress: false,
+        phase_time_left_ms: None,
+    }
+}
+
+pub fn role_column_index(role: Role) -> usize {
+    match role {
+        Role::Top => 0,
+        Role::Jungle => 1,
+        Role::Mid => 2,
+        Role::Adc => 3,
+        Role::Support => 4,
+    }
+}
+
+/// Aligns raw LCU team slots (which arrive in pick order and often omit enemy assigned roles)
+/// into the 5 display columns `[Top, Jungle, Mid, Adc, Support]` for role-based queues,
+/// or sequential order `[0..5]` for non-role queues (ARAM, ARAM Mayhem, Arena).
+pub fn map_team_to_five_roles<'a>(
+    slots: &'a [DraftSlot],
+    catalog: &CatalogIndex,
+    is_role_mode: bool,
+) -> [Option<&'a DraftSlot>; 5] {
+    let mut out: [Option<&'a DraftSlot>; 5] = [None; 5];
+    if !is_role_mode {
+        for (i, slot) in slots.iter().take(5).enumerate() {
+            out[i] = Some(slot);
+        }
+        return out;
+    }
+
+    let mut placed = vec![false; slots.len()];
+
+    // Pass 1: exact assigned roles
+    for (idx, slot) in slots.iter().enumerate() {
+        if let Some(role) = slot.assigned_role {
+            let col = role_column_index(role);
+            if out[col].is_none() {
+                out[col] = Some(slot);
+                placed[idx] = true;
+            }
+        }
+    }
+
+    // Pass 2: infer role from champion when assigned_role is hidden (e.g. enemy team in Ranked LCU)
+    for (idx, slot) in slots.iter().enumerate() {
+        if placed[idx] {
+            continue;
+        }
+        if let Some(cid) = slot.champion_id
+            && let Some(champ) = catalog.champions.get(&cid)
+        {
+            let inferred = diff_core::infer_primary_role(champ);
+            let col = role_column_index(inferred);
+            if out[col].is_none() {
+                out[col] = Some(slot);
+                placed[idx] = true;
+            }
+        }
+    }
+
+    // Pass 3: fill any remaining open slots in order so no player is ever hidden
+    for (idx, slot) in slots.iter().enumerate() {
+        if placed[idx] {
+            continue;
+        }
+        if let Some(empty) = out.iter_mut().find(|entry| entry.is_none()) {
+            *empty = Some(slot);
+        }
+    }
+
+    out
+}
+
+/// Determines which Draft phase tab should be shown automatically for a live LCU session.
+pub fn auto_phase_tab_for_session(draft: &DraftState) -> Option<DraftPhaseTab> {
+    let local_locked = draft
+        .allies
+        .iter()
+        .find(|s| s.is_local_player)
+        .is_some_and(|s| s.completed && s.champion_id.is_some());
+
+    if matches!(draft.mode, GameMode::Aram | GameMode::AramMayhem) && local_locked {
+        return Some(DraftPhaseTab::Build);
+    }
+
+    match draft.session_phase {
+        DraftSessionPhase::Planning | DraftSessionPhase::Banning => Some(DraftPhaseTab::Ban),
+        DraftSessionPhase::Picking => {
+            if local_locked {
+                Some(DraftPhaseTab::Build)
+            } else {
+                Some(DraftPhaseTab::Pick)
+            }
+        }
+        DraftSessionPhase::Finalization => Some(DraftPhaseTab::Build),
+        DraftSessionPhase::Unknown => {
+            if local_locked {
+                Some(DraftPhaseTab::Build)
+            } else {
+                None
+            }
+        }
+    }
+}
+
+/// Synthesizes (or carries forward) a `DraftState` when the match is actively `InGame`,
+/// so the 5v5 lineup bar, enemy lane matchup, and damage profile work even if `diff` was
+/// opened mid-match.
+pub fn draft_from_live_game(live: &LiveGameState, prev_draft: Option<&DraftState>) -> DraftState {
+    if live.players.is_empty() {
+        if let Some(prev) = prev_draft {
+            let mut carried = prev.clone();
+            carried.mode = live.mode;
+            if live.champion_id.0 > 0 {
+                carried.local_champion = Some(live.champion_id);
+            }
+            carried.session_phase = DraftSessionPhase::Finalization;
+            carried.local_action_id = None;
+            carried.local_action_type = None;
+            carried.local_action_in_progress = false;
+            carried.phase_time_left_ms = None;
+            return carried;
+        }
+        let mut fallback = create_empty_draft(live.mode);
+        if live.champion_id.0 > 0 {
+            fallback.local_champion = Some(live.champion_id);
+            let target_role = live.local_role.unwrap_or(Role::Mid);
+            if let Some(slot) = fallback
+                .allies
+                .iter_mut()
+                .find(|s| s.assigned_role == Some(target_role))
+            {
+                slot.champion_id = Some(live.champion_id);
+                slot.is_local_player = true;
+                slot.completed = true;
+            }
+        }
+        fallback.session_phase = DraftSessionPhase::Finalization;
+        return fallback;
+    }
+
+    let mut allies = Vec::new();
+    let mut enemies = Vec::new();
+    for (idx, p) in live.players.iter().enumerate() {
+        let slot = DraftSlot {
+            cell_id: idx as u32,
+            champion_id: (p.champion_id.0 > 0).then_some(p.champion_id),
+            assigned_role: p.assigned_role,
+            is_local_player: p.is_local_player,
+            completed: p.champion_id.0 > 0,
+            is_acting: false,
+            is_hovering: false,
+        };
+        if p.is_ally {
+            allies.push(slot);
+        } else {
+            enemies.push(slot);
+        }
+    }
+
+    let mode = match prev_draft {
+        Some(prev) if live.mode == GameMode::RankedSolo && prev.mode == GameMode::Normal => {
+            GameMode::Normal
+        }
+        _ => live.mode,
+    };
+
+    DraftState {
+        mode,
+        allies,
+        enemies,
+        ally_bans: prev_draft.map(|d| d.ally_bans.clone()).unwrap_or_default(),
+        enemy_bans: prev_draft.map(|d| d.enemy_bans.clone()).unwrap_or_default(),
+        bench_champions: Vec::new(),
+        local_champion: (live.champion_id.0 > 0).then_some(live.champion_id),
+        win_probability: prev_draft.and_then(|d| d.win_probability),
+        ally_damage: prev_draft.and_then(|d| d.ally_damage.clone()),
+        recommendations: prev_draft
+            .map(|d| d.recommendations.clone())
+            .unwrap_or_default(),
+        session_phase: DraftSessionPhase::Finalization,
+        local_action_id: None,
+        local_action_type: None,
+        local_action_in_progress: false,
+        phase_time_left_ms: None,
     }
 }
 
@@ -870,7 +1089,15 @@ pub fn draft_view_candidates(
     let mut out: Vec<DraftCandidate> = Vec::new();
     if !for_ban {
         let mut unavailable: HashSet<ChampionId> = HashSet::new();
-        for s in view_draft.allies.iter().chain(view_draft.enemies.iter()) {
+        for s in &view_draft.allies {
+            // Keep the active role's uncompleted hover selectable in candidate suggestions
+            if (s.completed || s.assigned_role != Some(active_role))
+                && let Some(id) = s.champion_id
+            {
+                unavailable.insert(id);
+            }
+        }
+        for s in &view_draft.enemies {
             if let Some(id) = s.champion_id {
                 unavailable.insert(id);
             }

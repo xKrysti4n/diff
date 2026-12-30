@@ -89,9 +89,28 @@ impl ServiceState {
                 champion_id,
                 runes,
                 spells,
+                mode,
+                role,
+                core_items,
             } => self
                 .core
-                .import_custom_setup(champion_id, runes, spells)
+                .import_custom_setup(champion_id, runes, spells, mode, role, core_items)
+                .await
+                .map(UiResponse::Message)
+                .map_err(|e| e.to_string()),
+            UiRequest::ChampSelectAction {
+                action_id,
+                champion_id,
+                complete,
+            } => self
+                .core
+                .champ_select_action(action_id, champion_id, complete)
+                .await
+                .map(UiResponse::Message)
+                .map_err(|e| e.to_string()),
+            UiRequest::BenchSwap { champion_id } => self
+                .core
+                .bench_swap(champion_id)
                 .await
                 .map(UiResponse::Message)
                 .map_err(|e| e.to_string()),
@@ -108,6 +127,7 @@ impl ServiceState {
                 .map_err(|e| e.to_string()),
             UiRequest::GetUserConfig => Ok(UiResponse::UserConfig(self.core.get_config().await)),
             UiRequest::UpdateUserConfig(cfg) => {
+                let was_mock = self.core.get_config().await.mock_mode;
                 self.hybrid.set_mock_mode(cfg.mock_mode);
                 let saved: UserConfig = self
                     .core
@@ -115,6 +135,9 @@ impl ServiceState {
                     .await
                     .map_err(|e| e.to_string())?;
                 let _ = self.ui_event_tx.send(UiEvent::ConfigUpdated(saved.clone()));
+                if was_mock && !saved.mock_mode {
+                    diff_league::resync_lcu_state(&self.core, &self.lcu).await;
+                }
                 Ok(UiResponse::UserConfig(saved))
             }
             UiRequest::GetStateSnapshot => {

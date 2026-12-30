@@ -10,7 +10,7 @@ pub mod live_client;
 pub mod replay;
 
 pub use error::LeagueError;
-pub use lcu::{LcuClient, LcuHandle, LockfileInfo, run_lcu_watcher};
+pub use lcu::{LcuClient, LcuHandle, LockfileInfo, resync_lcu_state, run_lcu_watcher};
 pub use live_client::run_live_client_poller;
 pub use replay::{FixtureStore, RecordedLcuFixture};
 
@@ -20,9 +20,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use async_trait::async_trait;
 use diff_core::{CoreError, EventBus, LeagueClientPort};
 use diff_types::{
-    AppEvent, AppPhase, AugmentId, ChampionId, DamageProfile, DraftRecommendation, DraftSlot,
-    DraftState, GameMode, ItemId, ItemSetSetup, LiveGameState, MockScenario, Role, RunePageSetup,
-    StateSnapshot, SummonerSpellId,
+    AppEvent, AppPhase, AugmentId, ChampionId, DamageProfile, DraftRecommendation,
+    DraftSessionPhase, DraftSlot, DraftState, GameMode, ItemId, ItemSetSetup, LiveGamePlayer,
+    LiveGameState, MockScenario, Role, RunePageSetup, StateSnapshot, SummonerSpellId,
 };
 use tracing::info;
 
@@ -94,6 +94,11 @@ impl MockLeagueAdapter {
                             reasons: vec!["High teamfight synergy with Viego & Thresh".into()],
                         },
                     ],
+                    session_phase: DraftSessionPhase::Finalization,
+                    local_action_id: None,
+                    local_action_type: None,
+                    local_action_in_progress: false,
+                    phase_time_left_ms: Some(32_000),
                 };
                 let snap = bus.update_state(|s| {
                     s.phase = AppPhase::ChampSelect;
@@ -135,6 +140,11 @@ impl MockLeagueAdapter {
                         true_pct: 5.0,
                     }),
                     recommendations: vec![],
+                    session_phase: DraftSessionPhase::Finalization,
+                    local_action_id: None,
+                    local_action_type: None,
+                    local_action_in_progress: false,
+                    phase_time_left_ms: Some(45_000),
                 };
                 let snap = bus.update_state(|s| {
                     s.phase = AppPhase::ChampSelect;
@@ -155,6 +165,48 @@ impl MockLeagueAdapter {
                     game_time_secs: 425.0,
                     level: 11,
                     current_items: vec![ItemId(6672), ItemId(3006)],
+                    local_role: None,
+                    players: vec![
+                        LiveGamePlayer {
+                            champion_id: ChampionId(222),
+                            champion_name: "Jinx".into(),
+                            is_ally: true,
+                            is_local_player: true,
+                            assigned_role: None,
+                            level: 11,
+                            items: vec![ItemId(6672), ItemId(3006)],
+                            kills: 6,
+                            deaths: 2,
+                            assists: 9,
+                            creep_score: 48,
+                        },
+                        LiveGamePlayer {
+                            champion_id: ChampionId(103),
+                            champion_name: "Ahri".into(),
+                            is_ally: true,
+                            is_local_player: false,
+                            assigned_role: None,
+                            level: 11,
+                            items: vec![],
+                            kills: 4,
+                            deaths: 3,
+                            assists: 8,
+                            creep_score: 36,
+                        },
+                        LiveGamePlayer {
+                            champion_id: ChampionId(517),
+                            champion_name: "Sylas".into(),
+                            is_ally: false,
+                            is_local_player: false,
+                            assigned_role: None,
+                            level: 11,
+                            items: vec![],
+                            kills: 5,
+                            deaths: 4,
+                            assists: 5,
+                            creep_score: 41,
+                        },
+                    ],
                 };
                 let snap = bus.update_state(|s| {
                     s.phase = AppPhase::InGame;
@@ -188,6 +240,8 @@ fn slot(
         assigned_role,
         is_local_player,
         completed,
+        is_acting: false,
+        is_hovering: champion_id.is_some() && !completed,
     }
 }
 
@@ -235,6 +289,30 @@ impl LeagueClientPort for MockLeagueAdapter {
             "Mock LCU: imported item set"
         );
         Ok(format!("Imported \"{}\" item set (Mock Mode)", setup.title))
+    }
+
+    async fn champ_select_action(
+        &self,
+        action_id: i64,
+        champion_id: ChampionId,
+        complete: bool,
+    ) -> Result<String, CoreError> {
+        info!(
+            action_id,
+            champion_id = champion_id.0,
+            complete,
+            "Mock LCU: champ select action"
+        );
+        Ok(if complete {
+            "Confirmed selection in Champ Select (Mock Mode)".into()
+        } else {
+            "Hovered selection in Champ Select (Mock Mode)".into()
+        })
+    }
+
+    async fn bench_swap(&self, champion_id: ChampionId) -> Result<String, CoreError> {
+        info!(champion_id = champion_id.0, "Mock LCU: bench swap");
+        Ok("Swapped with bench champion (Mock Mode)".into())
     }
 }
 
@@ -323,5 +401,46 @@ impl LeagueClientPort for HybridLeagueClient {
         }
 
         self.mock.import_item_set(champion_id, setup).await
+    }
+
+    async fn champ_select_action(
+        &self,
+        action_id: i64,
+        champion_id: ChampionId,
+        complete: bool,
+    ) -> Result<String, CoreError> {
+        if !self.mock_mode.load(Ordering::Relaxed) {
+            if let Some(client) = self.lcu.client().await {
+                return client
+                    .champ_select_action(action_id, champion_id, complete)
+                    .await
+                    .map_err(|e| CoreError::Provider(e.to_string()));
+            }
+            return Err(CoreError::Provider(
+                "League Client is not running (lockfile not found). Enable Mock Mode or start LoL."
+                    .into(),
+            ));
+        }
+
+        self.mock
+            .champ_select_action(action_id, champion_id, complete)
+            .await
+    }
+
+    async fn bench_swap(&self, champion_id: ChampionId) -> Result<String, CoreError> {
+        if !self.mock_mode.load(Ordering::Relaxed) {
+            if let Some(client) = self.lcu.client().await {
+                return client
+                    .bench_swap(champion_id)
+                    .await
+                    .map_err(|e| CoreError::Provider(e.to_string()));
+            }
+            return Err(CoreError::Provider(
+                "League Client is not running (lockfile not found). Enable Mock Mode or start LoL."
+                    .into(),
+            ));
+        }
+
+        self.mock.bench_swap(champion_id).await
     }
 }

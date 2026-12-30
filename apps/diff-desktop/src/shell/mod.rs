@@ -11,8 +11,9 @@ use diff_graphics::{
     current_local_hour_and_next_tick_ms,
 };
 use diff_types::{
-    AppPhase, CacheStatus, ChampionBuild, ChampionId, DraftState, FixtureSummary, GameMode, ItemId,
-    LcuStatus, MockScenario, Role, RuneId, StateSnapshot, TierListEntry, UserConfig,
+    AppPhase, CacheStatus, ChampionBuild, ChampionId, DraftSessionPhase, DraftState,
+    FixtureSummary, GameMode, ItemId, LcuStatus, MockScenario, Role, RuneId, StateSnapshot,
+    TierListEntry, UserConfig,
 };
 use diff_ui::{
     ACCENT_GOLD, FONT_SANS, PATYNA_ACCENT, PATYNA_BASE, PATYNA_TEXT_PRIMARY, SURFACE_0,
@@ -137,6 +138,17 @@ pub struct DiffDesktopShell {
     pub(crate) draft_scroll: ScrollHandle,
     pub(crate) draft_sheet_syncing: bool,
     pub(crate) draft_sheet_synced: bool,
+    pub(crate) draft_analyze_seq: u64,
+    pub(crate) draft_tier_seq: u64,
+    pub(crate) draft_build_seq: u64,
+    pub(crate) draft_tier_loaded_key: Option<(GameMode, Option<Role>)>,
+    pub(crate) draft_live_session_active: bool,
+    pub(crate) draft_last_session_phase: DraftSessionPhase,
+    pub(crate) draft_last_local_locked: bool,
+    pub(crate) draft_last_live_local_champ: Option<ChampionId>,
+    pub(crate) draft_last_analysis_sig: Option<u64>,
+    pub(crate) draft_action_pending: bool,
+    pub(crate) draft_live_roster_backup: Option<DraftState>,
 
     // Stage 2.3: Augments state
     pub(crate) augments: AugmentsModel,
@@ -457,7 +469,7 @@ impl DiffDesktopShell {
             snapshot: StateSnapshot {
                 patch: "â€”".into(),
                 phase: AppPhase::Disconnected,
-                mock_mode: true,
+                mock_mode: false,
                 draft: None,
                 live_game: None,
             },
@@ -542,6 +554,17 @@ impl DiffDesktopShell {
             draft_scroll: ScrollHandle::new(),
             draft_sheet_syncing: false,
             draft_sheet_synced: false,
+            draft_analyze_seq: 0,
+            draft_tier_seq: 0,
+            draft_build_seq: 0,
+            draft_tier_loaded_key: None,
+            draft_live_session_active: false,
+            draft_last_session_phase: DraftSessionPhase::Unknown,
+            draft_last_local_locked: false,
+            draft_last_live_local_champ: None,
+            draft_last_analysis_sig: None,
+            draft_action_pending: false,
+            draft_live_roster_backup: None,
             augments: AugmentsModel::default(),
             augments_search_input,
             augments_scroll: ScrollHandle::new(),

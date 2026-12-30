@@ -1,18 +1,45 @@
+use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 use diff_types::{
-    AppPhase, ChampionId, DraftState, FeedbackSubmission, GameMode, MockScenario, RankTier, Role,
-    RunePageSetup, TierListFilter, UserConfig,
+    AppPhase, ChampionId, DraftSessionPhase, DraftState, FeedbackSubmission, GameMode, ItemId,
+    LiveGameState, MockScenario, RankTier, Role, RunePageSetup, TierListFilter, UserConfig,
 };
 use gpui::{Context, point, px};
 
 use crate::data::{CatalogIndex, UpdateStatus};
-use crate::models::{AppTab, ChampionTab, DraftPickerTarget, create_sample_draft};
+use crate::models::{
+    AppTab, ChampionTab, DraftPhaseTab, DraftPickerTarget, auto_phase_tab_for_session,
+    create_empty_draft, create_sample_draft, draft_from_live_game,
+};
 use crate::shell::DiffDesktopShell;
 use crate::views::builds::model::{
     BuildHistorySnapshot, BuildRankFilter, build_choices, build_diff_count, ordered_spell_pair,
     spell_pair_options, suggested_variant_for_matchup,
 };
+
+fn draft_analysis_signature(draft: &DraftState, active_role: Role) -> u64 {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    draft.mode.hash(&mut hasher);
+    active_role.hash(&mut hasher);
+    for s in &draft.allies {
+        s.cell_id.hash(&mut hasher);
+        s.champion_id.hash(&mut hasher);
+        s.assigned_role.hash(&mut hasher);
+        s.completed.hash(&mut hasher);
+        s.is_hovering.hash(&mut hasher);
+    }
+    for s in &draft.enemies {
+        s.cell_id.hash(&mut hasher);
+        s.champion_id.hash(&mut hasher);
+        s.assigned_role.hash(&mut hasher);
+        s.completed.hash(&mut hasher);
+    }
+    draft.ally_bans.hash(&mut hasher);
+    draft.enemy_bans.hash(&mut hasher);
+    draft.bench_champions.hash(&mut hasher);
+    hasher.finish()
+}
 
 impl DiffDesktopShell {
     fn is_update_blocked_by_game(&self) -> bool {
@@ -131,7 +158,11 @@ impl DiffDesktopShell {
         let rt = self.rt.clone();
         cx.spawn(async move |this, cx| {
             let res = rt
-                .spawn(async move { backend.import_custom_setup(cid, runes, spells).await })
+                .spawn(async move {
+                    backend
+                        .import_custom_setup(cid, runes, spells, None, None, None)
+                        .await
+                })
                 .await
                 .unwrap_or_else(|e| Err(format!("Worker error: {e}")));
             let _ = this.update(cx, |view, cx| {
@@ -229,6 +260,10 @@ impl DiffDesktopShell {
             self.sync_live_draft(live, cx);
             return;
         }
+        if let Some(lg) = self.snapshot.live_game.clone() {
+            self.sync_live_ingame(&lg, cx);
+            return;
+        }
         if !self.draft_seeded && !self.catalog.champion_list.is_empty() {
             self.draft_seeded = true;
             self.draft = create_sample_draft(&self.catalog);
@@ -237,28 +272,159 @@ impl DiffDesktopShell {
         self.load_draft_tier_list(cx);
     }
 
+    pub fn clear_live_draft_session(&mut self, cx: &mut Context<Self>) {
+        let was_live = self.draft_live_session_active || self.draft_live_roster_backup.is_some();
+        self.draft_live_session_active = false;
+        self.draft_last_session_phase = DraftSessionPhase::Unknown;
+        self.draft_last_local_locked = false;
+        self.draft_last_live_local_champ = None;
+        self.draft_last_analysis_sig = None;
+        self.draft_live_roster_backup = None;
+        self.draft_action_pending = false;
+        self.draft_sheet_synced = false;
+        if was_live {
+            self.draft_analyzed = None;
+            self.draft_seeded = false;
+            self.draft = create_empty_draft(self.config.preferred_mode);
+            self.draft_phase_tab = DraftPhaseTab::Pick;
+            self.draft_active_role = self.draft_local_role;
+            self.draft_selected_champ = None;
+            self.draft_ally_selected_champ = None;
+            self.draft_selected_ban = None;
+            self.draft_tier_loaded_key = None;
+            self.draft_build = None;
+            self.draft_local_build_champ = None;
+            cx.notify();
+        }
+    }
+
     pub fn sync_live_draft(&mut self, live: DraftState, cx: &mut Context<Self>) {
+        let is_new_session = !self.draft_live_session_active;
+        let was_helping_ally = self.draft_active_role != self.draft_local_role;
+
+        self.draft_live_session_active = true;
         self.draft_seeded = true;
-        if let Some(local_slot) = live.allies.iter().find(|s| s.is_local_player)
-            && let Some(r) = local_slot.assigned_role
+
+        let local_slot = live.allies.iter().find(|s| s.is_local_player);
+        let local_locked = local_slot.is_some_and(|s| s.completed && s.champion_id.is_some());
+        if let Some(r) = local_slot.and_then(|s| s.assigned_role) {
+            self.draft_local_role = r;
+            if is_new_session || !was_helping_ally {
+                self.draft_active_role = r;
+            }
+        }
+
+        let phase_changed = is_new_session || live.session_phase != self.draft_last_session_phase;
+        let just_locked_in = local_locked && !self.draft_last_local_locked;
+        if (phase_changed || just_locked_in)
+            && let Some(next_tab) = auto_phase_tab_for_session(&live)
         {
+            self.draft_phase_tab = next_tab;
+            if next_tab == DraftPhaseTab::Build {
+                self.draft_active_role = self.draft_local_role;
+                self.draft_ally_selected_champ = None;
+            }
+        }
+        self.draft_last_session_phase = live.session_phase;
+        self.draft_last_local_locked = local_locked;
+
+        // Only update selected champion when the League Client's local champion actually changes
+        // so unrelated WS ticks (e.g. enemy picks/bans/timer) don't clobber candidate previews.
+        let live_local_changed = live.local_champion != self.draft_last_live_local_champ;
+        if is_new_session || (live_local_changed && live.local_champion.is_some()) {
+            self.draft_selected_champ = live.local_champion;
+        }
+        self.draft_last_live_local_champ = live.local_champion;
+
+        let sig = draft_analysis_signature(&live, self.draft_active_role);
+        let needs_analyze = is_new_session
+            || self.draft_analyzed.is_none()
+            || self.draft_last_analysis_sig != Some(sig);
+
+        let tier_role = if matches!(live.mode, GameMode::RankedSolo | GameMode::Normal) {
+            Some(self.draft_active_role)
+        } else {
+            None
+        };
+        let needs_tier = is_new_session
+            || self.draft_tier_entries.is_empty()
+            || self.draft_tier_loaded_key != Some((live.mode, tier_role));
+
+        self.draft_live_roster_backup = Some(live.clone());
+        self.draft = live;
+
+        if needs_analyze {
+            self.draft_last_analysis_sig = Some(sig);
+            self.reanalyze_draft(cx);
+        }
+        if needs_tier {
+            self.load_draft_tier_list(cx);
+        }
+        if let Some(cid) = self.draft.local_champion.or(self.draft_selected_champ) {
+            let build_matches = self.draft_build.as_ref().is_some_and(|b| {
+                b.champion_id == cid
+                    && b.mode == self.draft.mode
+                    && (!matches!(self.draft.mode, GameMode::RankedSolo | GameMode::Normal)
+                        || b.role == Some(self.draft_local_role))
+            });
+            if !build_matches && !self.draft_build_loading {
+                self.load_draft_build(cid, cx);
+            }
+        }
+    }
+
+    pub fn sync_live_ingame(&mut self, live: &LiveGameState, cx: &mut Context<Self>) {
+        let first_ingame = !self.draft_live_session_active
+            || self.draft_phase_tab != DraftPhaseTab::InGame
+            || self.draft_live_roster_backup.is_none();
+
+        self.draft_live_session_active = true;
+        self.draft_seeded = true;
+        if let Some(r) = live.local_role {
             self.draft_local_role = r;
             self.draft_active_role = r;
         }
-        if live.local_champion.is_some() {
-            self.draft_selected_champ = live.local_champion;
+
+        let synthesized = draft_from_live_game(
+            live,
+            self.draft_live_roster_backup.as_ref().or(Some(&self.draft)),
+        );
+        if live.champion_id.0 > 0 {
+            self.draft_selected_champ = Some(live.champion_id);
         }
-        self.draft = live;
-        self.reanalyze_draft(cx);
-        self.load_draft_tier_list(cx);
-        if let Some(cid) = self.draft_selected_champ {
-            self.load_draft_build(cid, cx);
+        if first_ingame {
+            self.draft_phase_tab = DraftPhaseTab::InGame;
+            self.draft_active_role = self.draft_local_role;
+            self.draft_ally_selected_champ = None;
+        }
+
+        let sig = draft_analysis_signature(&synthesized, self.draft_active_role);
+        let needs_analyze =
+            self.draft_analyzed.is_none() || self.draft_last_analysis_sig != Some(sig);
+
+        self.draft = synthesized;
+        if needs_analyze {
+            self.draft_last_analysis_sig = Some(sig);
+            self.reanalyze_draft(cx);
+        }
+        if live.champion_id.0 > 0 {
+            let build_matches = self
+                .draft_build
+                .as_ref()
+                .is_some_and(|b| b.champion_id == live.champion_id && b.mode == live.mode);
+            if !build_matches && !self.draft_build_loading {
+                self.load_draft_build(live.champion_id, cx);
+            }
         }
     }
 
     pub fn reanalyze_draft(&mut self, cx: &mut Context<Self>) {
+        self.draft_analyze_seq = self.draft_analyze_seq.wrapping_add(1);
+        let seq = self.draft_analyze_seq;
         let draft = self.draft.clone();
         let role = Some(self.draft_active_role);
+        self.draft_last_analysis_sig =
+            Some(draft_analysis_signature(&draft, self.draft_active_role));
         let backend = Arc::clone(&self.backend);
         let rt = self.rt.clone();
         cx.spawn(async move |this, cx| {
@@ -267,6 +433,9 @@ impl DiffDesktopShell {
                 .await;
             if let Ok(Ok(analyzed)) = res {
                 let _ = this.update(cx, |view, cx| {
+                    if view.draft_analyze_seq != seq {
+                        return;
+                    }
                     view.draft_analyzed = Some(analyzed);
                     cx.notify();
                 });
@@ -276,12 +445,15 @@ impl DiffDesktopShell {
     }
 
     pub fn load_draft_tier_list(&mut self, cx: &mut Context<Self>) {
+        self.draft_tier_seq = self.draft_tier_seq.wrapping_add(1);
+        let seq = self.draft_tier_seq;
         let mode = self.draft.mode;
         let role = if matches!(mode, GameMode::RankedSolo | GameMode::Normal) {
             Some(self.draft_active_role)
         } else {
             None
         };
+        self.draft_tier_loaded_key = Some((mode, role));
         let backend = Arc::clone(&self.backend);
         let rt = self.rt.clone();
         cx.spawn(async move |this, cx| {
@@ -299,6 +471,9 @@ impl DiffDesktopShell {
                 .await;
             if let Ok(Ok(list)) = res {
                 let _ = this.update(cx, |view, cx| {
+                    if view.draft_tier_seq != seq {
+                        return;
+                    }
                     view.draft_tier_entries = list;
                     cx.notify();
                 });
@@ -308,6 +483,8 @@ impl DiffDesktopShell {
     }
 
     pub fn load_draft_build(&mut self, cid: ChampionId, cx: &mut Context<Self>) {
+        self.draft_build_seq = self.draft_build_seq.wrapping_add(1);
+        let seq = self.draft_build_seq;
         let same_champ = self.draft_local_build_champ == Some(cid)
             && self
                 .draft_build
@@ -332,7 +509,11 @@ impl DiffDesktopShell {
             self.draft_setup_tab = crate::models::DraftSetupTab::Overview;
         }
         let mode = self.draft.mode;
-        let role = Some(self.draft_local_role);
+        let role = if matches!(mode, GameMode::RankedSolo | GameMode::Normal) {
+            Some(self.draft_local_role)
+        } else {
+            None
+        };
         let backend = Arc::clone(&self.backend);
         let rt = self.rt.clone();
         cx.spawn(async move |this, cx| {
@@ -340,6 +521,9 @@ impl DiffDesktopShell {
                 .spawn(async move { backend.get_champion_build(cid, mode, role).await })
                 .await;
             let _ = this.update(cx, |view, cx| {
+                if view.draft_build_seq != seq {
+                    return;
+                }
                 view.draft_build_loading = false;
                 if let Ok(Ok(build)) = res {
                     view.draft_build = Some(build);
@@ -375,14 +559,31 @@ impl DiffDesktopShell {
             raw_spells,
             self.champ_swap_spells_df,
         ));
+        let core_items: Option<Vec<ItemId>> = if self.champ_custom_route.iter().any(Option::is_some)
+        {
+            let custom: Vec<_> = self.champ_custom_route.into_iter().flatten().collect();
+            if custom.is_empty() {
+                Self::selected_core_items(&build, self.champ_selected_core_idx)
+            } else {
+                Some(custom)
+            }
+        } else {
+            Self::selected_core_items(&build, self.champ_selected_core_idx)
+        };
         let cid = build.champion_id;
+        let mode = Some(build.mode);
+        let role = build.role;
         self.draft_sheet_syncing = true;
         cx.notify();
         let backend = Arc::clone(&self.backend);
         let rt = self.rt.clone();
         cx.spawn(async move |this, cx| {
             let res = rt
-                .spawn(async move { backend.import_custom_setup(cid, setup, spells).await })
+                .spawn(async move {
+                    backend
+                        .import_custom_setup(cid, setup, spells, mode, role, core_items)
+                        .await
+                })
                 .await
                 .unwrap_or_else(|e| Err(e.to_string()));
             let _ = this.update(cx, |view, cx| {
@@ -391,9 +592,70 @@ impl DiffDesktopShell {
                     Ok(msg) => {
                         view.draft_sheet_synced = true;
                         view.champ_synced_runes = true;
+                        view.champ_imported_build = true;
                         view.show_toast(msg, cx);
                     }
                     Err(err) => view.show_toast(format!("Sync failed: {err}"), cx),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn execute_draft_lcu_action(
+        &mut self,
+        action_id: i64,
+        champion_id: ChampionId,
+        complete: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.draft_action_pending {
+            return;
+        }
+        self.draft_action_pending = true;
+        cx.notify();
+        let backend = Arc::clone(&self.backend);
+        let rt = self.rt.clone();
+        cx.spawn(async move |this, cx| {
+            let res = rt
+                .spawn(async move {
+                    backend
+                        .champ_select_action(action_id, champion_id, complete)
+                        .await
+                })
+                .await
+                .unwrap_or_else(|e| Err(e.to_string()));
+            let _ = this.update(cx, |view, cx| {
+                view.draft_action_pending = false;
+                match res {
+                    Ok(msg) => view.show_toast(msg, cx),
+                    Err(err) => view.show_toast(format!("Champ Select action failed: {err}"), cx),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn swap_draft_bench(&mut self, champion_id: ChampionId, cx: &mut Context<Self>) {
+        if self.draft_action_pending {
+            return;
+        }
+        self.draft_action_pending = true;
+        cx.notify();
+        let backend = Arc::clone(&self.backend);
+        let rt = self.rt.clone();
+        cx.spawn(async move |this, cx| {
+            let res = rt
+                .spawn(async move { backend.bench_swap(champion_id).await })
+                .await
+                .unwrap_or_else(|e| Err(e.to_string()));
+            let _ = this.update(cx, |view, cx| {
+                view.draft_action_pending = false;
+                match res {
+                    Ok(msg) => view.show_toast(msg, cx),
+                    Err(err) => view.show_toast(format!("Bench swap failed: {err}"), cx),
                 }
                 cx.notify();
             });
@@ -558,6 +820,7 @@ impl DiffDesktopShell {
                         }
                         MockScenario::Disconnected => {
                             view.augments.clear_detected_on_disconnect();
+                            view.clear_live_draft_session(cx);
                             view.show_toast("Mock off", cx);
                         }
                     }

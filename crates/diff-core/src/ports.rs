@@ -52,4 +52,21 @@ pub trait LeagueClientPort: Send + Sync {
         champion_id: ChampionId,
         setup: &ItemSetSetup,
     ) -> Result<String, CoreError>;
+
+    async fn champ_select_action(
+        &self,
+        _action_id: i64,
+        _champion_id: ChampionId,
+        _complete: bool,
+    ) -> Result<String, CoreError> {
+        Err(CoreError::Provider(
+            "Champ Select actions are not supported by this League client adapter".into(),
+        ))
+    }
+
+    async fn bench_swap(&self, _champion_id: ChampionId) -> Result<String, CoreError> {
+        Err(CoreError::Provider(
+            "Bench swap is not supported by this League client adapter".into(),
+        ))
+    }
 }

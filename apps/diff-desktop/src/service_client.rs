@@ -879,12 +879,18 @@ impl DesktopBackend for RemoteServiceBackend {
         champion_id: ChampionId,
         runes: RunePageSetup,
         spells: Option<[SummonerSpellId; 2]>,
+        mode: Option<GameMode>,
+        role: Option<Role>,
+        core_items: Option<Vec<ItemId>>,
     ) -> Result<String, String> {
         match self
             .call(UiRequest::ImportCustomSetup {
                 champion_id,
                 runes,
                 spells,
+                mode,
+                role,
+                core_items,
             })
             .await?
         {
@@ -915,6 +921,34 @@ impl DesktopBackend for RemoteServiceBackend {
             other => Err(format!(
                 "Unexpected response for ImportChampionBuild: {other:?}"
             )),
+        }
+    }
+
+    async fn champ_select_action(
+        &self,
+        action_id: i64,
+        champion_id: ChampionId,
+        complete: bool,
+    ) -> Result<String, String> {
+        match self
+            .call(UiRequest::ChampSelectAction {
+                action_id,
+                champion_id,
+                complete,
+            })
+            .await?
+        {
+            UiResponse::Message(m) => Ok(m),
+            other => Err(format!(
+                "Unexpected response for ChampSelectAction: {other:?}"
+            )),
+        }
+    }
+
+    async fn bench_swap(&self, champion_id: ChampionId) -> Result<String, String> {
+        match self.call(UiRequest::BenchSwap { champion_id }).await? {
+            UiResponse::Message(m) => Ok(m),
+            other => Err(format!("Unexpected response for BenchSwap: {other:?}")),
         }
     }
 

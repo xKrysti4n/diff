@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{AugmentId, ChampionId, DraftState, GameMode, ItemId};
+use crate::{AugmentId, ChampionId, DraftState, GameMode, ItemId, Role};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -12,6 +12,29 @@ pub enum AppPhase {
     InGame,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveGamePlayer {
+    pub champion_id: ChampionId,
+    pub champion_name: String,
+    pub is_ally: bool,
+    pub is_local_player: bool,
+    #[serde(default)]
+    pub assigned_role: Option<Role>,
+    #[serde(default)]
+    pub level: u8,
+    #[serde(default)]
+    pub items: Vec<ItemId>,
+    #[serde(default)]
+    pub kills: u16,
+    #[serde(default)]
+    pub deaths: u16,
+    #[serde(default)]
+    pub assists: u16,
+    #[serde(default)]
+    pub creep_score: u16,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LiveGameState {
@@ -20,6 +43,10 @@ pub struct LiveGameState {
     pub game_time_secs: f32,
     pub level: u8,
     pub current_items: Vec<ItemId>,
+    #[serde(default)]
+    pub local_role: Option<Role>,
+    #[serde(default)]
+    pub players: Vec<LiveGamePlayer>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -145,7 +145,12 @@ impl DraftEngine {
         let mut out = draft.clone();
         let idx = DraftCatalogIndex::build(catalog);
 
-        let ally_ids: Vec<ChampionId> = out.allies.iter().filter_map(|s| s.champion_id).collect();
+        let ally_ids: Vec<ChampionId> = out
+            .allies
+            .iter()
+            .filter(|s| s.completed || !s.is_hovering)
+            .filter_map(|s| s.champion_id)
+            .collect();
         let enemy_ids: Vec<ChampionId> = out.enemies.iter().filter_map(|s| s.champion_id).collect();
 
         let ally_damage = idx.compute_damage_profile(&ally_ids);
@@ -170,26 +175,39 @@ impl DraftEngine {
                 .and_then(|s| s.assigned_role)
         });
 
-        let unavailable: HashSet<ChampionId> = ally_ids
+        // Do not block candidates with the local player's own uncompleted hover/intent so their
+        // hovered pick stays visible & selectable while browsing recommendations.
+        let unavailable: HashSet<ChampionId> = out
+            .allies
             .iter()
-            .chain(enemy_ids.iter())
-            .chain(out.ally_bans.iter())
-            .chain(out.enemy_bans.iter())
-            .copied()
+            .filter(|s| s.completed || !s.is_local_player)
+            .filter_map(|s| s.champion_id)
+            .chain(enemy_ids.iter().copied())
+            .chain(out.ally_bans.iter().copied())
+            .chain(out.enemy_bans.iter().copied())
             .collect();
 
         let pool_set: HashSet<ChampionId> = champion_pool.iter().copied().collect();
+        let is_aram_bench = matches!(out.mode, GameMode::Aram | GameMode::AramMayhem)
+            && !out.bench_champions.is_empty();
+        let bench_set: HashSet<ChampionId> = out.bench_champions.iter().copied().collect();
 
         let mut recs = Vec::with_capacity(catalog.champions.len());
         for champ in &catalog.champions {
-            if unavailable.contains(&champ.id) {
-                continue;
-            }
-            if let Some(role) = local_role
-                && out.mode == GameMode::RankedSolo
-                && !idx.champion_fits_role(champ, role)
-            {
-                continue;
+            if is_aram_bench {
+                if !bench_set.contains(&champ.id) {
+                    continue;
+                }
+            } else {
+                if unavailable.contains(&champ.id) {
+                    continue;
+                }
+                if let Some(role) = local_role
+                    && matches!(out.mode, GameMode::RankedSolo | GameMode::Normal)
+                    && !idx.champion_fits_role(champ, role)
+                {
+                    continue;
+                }
             }
 
             let in_pool = pool_set.contains(&champ.id);
@@ -439,7 +457,25 @@ fn score_candidate(
 mod tests {
     use super::*;
     use crate::fallback_catalog;
-    use diff_types::DraftSlot;
+    use diff_types::{DraftSessionPhase, DraftSlot};
+
+    fn test_slot(
+        cell_id: u32,
+        champion_id: Option<u32>,
+        assigned_role: Option<Role>,
+        is_local_player: bool,
+        completed: bool,
+    ) -> DraftSlot {
+        DraftSlot {
+            cell_id,
+            champion_id: champion_id.map(ChampionId),
+            assigned_role,
+            is_local_player,
+            completed,
+            is_acting: false,
+            is_hovering: champion_id.is_some() && !completed,
+        }
+    }
 
     #[test]
     fn draft_engine_recommends_ap_and_prioritizes_champion_pool() {
@@ -447,35 +483,11 @@ mod tests {
         let draft = DraftState {
             mode: GameMode::RankedSolo,
             allies: vec![
-                DraftSlot {
-                    cell_id: 0,
-                    champion_id: Some(ChampionId(266)),
-                    assigned_role: Some(Role::Top),
-                    is_local_player: false,
-                    completed: true,
-                },
-                DraftSlot {
-                    cell_id: 1,
-                    champion_id: Some(ChampionId(234)),
-                    assigned_role: Some(Role::Jungle),
-                    is_local_player: false,
-                    completed: true,
-                },
-                DraftSlot {
-                    cell_id: 2,
-                    champion_id: None,
-                    assigned_role: Some(Role::Mid),
-                    is_local_player: true,
-                    completed: false,
-                },
+                test_slot(0, Some(266), Some(Role::Top), false, true),
+                test_slot(1, Some(234), Some(Role::Jungle), false, true),
+                test_slot(2, None, Some(Role::Mid), true, false),
             ],
-            enemies: vec![DraftSlot {
-                cell_id: 5,
-                champion_id: Some(ChampionId(122)),
-                assigned_role: Some(Role::Top),
-                is_local_player: false,
-                completed: true,
-            }],
+            enemies: vec![test_slot(5, Some(122), Some(Role::Top), false, true)],
             ally_bans: vec![ChampionId(238)],
             enemy_bans: vec![],
             bench_champions: vec![],
@@ -483,6 +495,11 @@ mod tests {
             win_probability: None,
             ally_damage: None,
             recommendations: vec![],
+            session_phase: DraftSessionPhase::Picking,
+            local_action_id: None,
+            local_action_type: None,
+            local_action_in_progress: false,
+            phase_time_left_ms: None,
         };
 
         let analyzed = DraftEngine::analyze(&draft, &catalog, &[ChampionId(103)], Some(Role::Mid));
@@ -499,13 +516,7 @@ mod tests {
         let catalog = fallback_catalog();
         let empty_draft = DraftState {
             mode: GameMode::RankedSolo,
-            allies: vec![DraftSlot {
-                cell_id: 0,
-                champion_id: Some(ChampionId(999_999)),
-                assigned_role: Some(Role::Top),
-                is_local_player: false,
-                completed: true,
-            }],
+            allies: vec![test_slot(0, Some(999_999), Some(Role::Top), false, true)],
             enemies: vec![],
             ally_bans: vec![],
             enemy_bans: vec![],
@@ -514,11 +525,59 @@ mod tests {
             win_probability: None,
             ally_damage: None,
             recommendations: vec![],
+            session_phase: DraftSessionPhase::Unknown,
+            local_action_id: None,
+            local_action_type: None,
+            local_action_in_progress: false,
+            phase_time_left_ms: None,
         };
 
         let analyzed = DraftEngine::analyze(&empty_draft, &catalog, &[], Some(Role::Support));
         assert_eq!(analyzed.ally_damage.unwrap().physical_pct, 50.0);
         assert!(analyzed.win_probability.is_some());
         assert!(!analyzed.recommendations.is_empty());
+    }
+
+    #[test]
+    fn draft_engine_keeps_local_hover_available_and_scores_aram_bench() {
+        let catalog = fallback_catalog();
+        let mut draft = DraftState {
+            mode: GameMode::RankedSolo,
+            allies: vec![
+                test_slot(0, Some(266), Some(Role::Top), false, true),
+                test_slot(2, Some(103), Some(Role::Mid), true, false), // Local player hovering Ahri
+            ],
+            enemies: vec![],
+            ally_bans: vec![],
+            enemy_bans: vec![],
+            bench_champions: vec![],
+            local_champion: Some(ChampionId(103)),
+            win_probability: None,
+            ally_damage: None,
+            recommendations: vec![],
+            session_phase: DraftSessionPhase::Picking,
+            local_action_id: Some(7),
+            local_action_type: Some("pick".into()),
+            local_action_in_progress: true,
+            phase_time_left_ms: Some(25_000),
+        };
+        let analyzed = DraftEngine::analyze(&draft, &catalog, &[ChampionId(103)], Some(Role::Mid));
+        assert!(
+            analyzed
+                .recommendations
+                .iter()
+                .any(|r| r.champion_id == ChampionId(103)),
+            "Local player's uncompleted hover should remain in pick recommendations"
+        );
+
+        draft.mode = GameMode::AramMayhem;
+        draft.bench_champions = vec![ChampionId(222), ChampionId(61)];
+        let aram = DraftEngine::analyze(&draft, &catalog, &[], None);
+        assert_eq!(aram.recommendations.len(), 2);
+        assert!(
+            aram.recommendations
+                .iter()
+                .all(|r| draft.bench_champions.contains(&r.champion_id))
+        );
     }
 }

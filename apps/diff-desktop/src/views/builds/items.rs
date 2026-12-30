@@ -51,6 +51,7 @@ impl DiffDesktopShell {
                             this.champ_custom_route[i] = None;
                             this.champ_synced_runes = false;
                             this.champ_imported_build = false;
+                            this.draft_sheet_synced = false;
                             cx.notify();
                         }
                     }))
@@ -103,6 +104,7 @@ impl DiffDesktopShell {
                                 this.champ_sets_list_open = false;
                                 this.champ_synced_runes = false;
                                 this.champ_imported_build = false;
+                                this.draft_sheet_synced = false;
                                 cx.notify();
                             }))
                     })
@@ -369,6 +371,7 @@ impl DiffDesktopShell {
                                 }
                                 this.champ_synced_runes = false;
                                 this.champ_imported_build = false;
+                                this.draft_sheet_synced = false;
                                 cx.notify();
                             }))
                             // Top line: icon + WR + games

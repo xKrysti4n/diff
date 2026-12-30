@@ -215,6 +215,66 @@ impl DiffDesktopShell {
                             ),
                     ),
             )
+            .when(!self.config.mock_mode, |el| {
+                el.child(
+                    div()
+                        .rounded(px(8.0))
+                        .bg(c(SURFACE_2))
+                        .border_1()
+                        .border_color(border_line())
+                        .px(px(12.0))
+                        .py(px(10.0))
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(10.0))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(2.0))
+                                .child(
+                                    div()
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_size(px(12.0))
+                                        .text_color(c(TEXT_PRIMARY))
+                                        .child("Live League Detection Active"),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(11.0))
+                                        .text_color(c(TEXT_MUTED))
+                                        .child("Start League of Legends or enable Mock Mode to simulate lobbies."),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .id("dlg-enable-mock-btn")
+                                .flex_shrink_0()
+                                .h(px(28.0))
+                                .px(px(10.0))
+                                .rounded(px(6.0))
+                                .bg(c(SURFACE_1))
+                                .border_1()
+                                .border_color(border_high())
+                                .flex()
+                                .items_center()
+                                .cursor_pointer()
+                                .hover(|s| s.bg(c(SURFACE_3)))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    let mut next = this.config.clone();
+                                    next.mock_mode = true;
+                                    this.update_user_config(next, cx);
+                                }))
+                                .child(
+                                    div()
+                                        .text_size(px(11.0))
+                                        .text_color(c(TEXT_PRIMARY))
+                                        .child("Enable Mock"),
+                                ),
+                        ),
+                )
+            })
             .when(self.config.mock_mode, |el| {
                 el.child(
                     div()

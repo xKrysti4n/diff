@@ -5,9 +5,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use diff_core::AppCore;
-use diff_types::{AppEvent, AppPhase, ChampionId, GameMode, ItemId, LiveGameState, StaticCatalog};
+use diff_types::{
+    AppEvent, AppPhase, ChampionId, GameMode, ItemId, LiveGamePlayer, LiveGameState, Role,
+    StaticCatalog,
+};
 use serde::Deserialize;
 use tracing::{debug, info};
+
+use crate::lcu::map_position_to_role;
 
 const LIVE_CLIENT_URL: &str = "https://127.0.0.1:2999/liveclientdata/allgamedata";
 
@@ -31,6 +36,19 @@ pub struct ActivePlayer {
     pub summoner_name: String,
 }
 
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LivePlayerScores {
+    #[serde(default)]
+    pub kills: u16,
+    #[serde(default)]
+    pub deaths: u16,
+    #[serde(default)]
+    pub assists: u16,
+    #[serde(default)]
+    pub creep_score: u16,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LivePlayer {
@@ -40,6 +58,14 @@ pub struct LivePlayer {
     pub riot_id: String,
     #[serde(default)]
     pub summoner_name: String,
+    #[serde(default)]
+    pub team: String,
+    #[serde(default)]
+    pub position: String,
+    #[serde(default)]
+    pub level: u8,
+    #[serde(default)]
+    pub scores: LivePlayerScores,
     #[serde(default)]
     pub items: Vec<LiveItem>,
 }
@@ -60,26 +86,54 @@ pub struct LiveGameData {
     pub game_time: f32,
 }
 
+fn normalize_champ_token(raw: &str) -> String {
+    raw.chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .map(|c| c.to_ascii_lowercase())
+        .collect()
+}
+
+fn resolve_champion_id(name: &str, catalog: &StaticCatalog) -> ChampionId {
+    let lower = name.trim().to_lowercase();
+    if let Some(c) = catalog
+        .champions
+        .iter()
+        .find(|c| c.name.to_lowercase() == lower || c.key.to_lowercase() == lower)
+    {
+        return c.id;
+    }
+    let norm = normalize_champ_token(name);
+    if norm == "wukong"
+        && let Some(c) = catalog
+            .champions
+            .iter()
+            .find(|c| c.key.eq_ignore_ascii_case("MonkeyKing"))
+    {
+        return c.id;
+    }
+    catalog
+        .champions
+        .iter()
+        .find(|c| normalize_champ_token(&c.name) == norm || normalize_champ_token(&c.key) == norm)
+        .map(|c| c.id)
+        .unwrap_or(ChampionId(0))
+}
+
 pub fn map_live_game_data(data: &AllGameData, catalog: &StaticCatalog) -> Option<LiveGameState> {
-    let player = data
+    let local_idx = data
         .all_players
         .iter()
-        .find(|p| {
+        .position(|p| {
             (!data.active_player.riot_id.is_empty() && p.riot_id == data.active_player.riot_id)
                 || (!data.active_player.summoner_name.is_empty()
                     && p.summoner_name == data.active_player.summoner_name)
         })
-        .or_else(|| data.all_players.first())?;
+        .or_else(|| (!data.all_players.is_empty()).then_some(0))?;
 
-    let champ_name_lower = player.champion_name.to_lowercase();
-    let champion_id = catalog
-        .champions
-        .iter()
-        .find(|c| {
-            c.name.to_lowercase() == champ_name_lower || c.key.to_lowercase() == champ_name_lower
-        })
-        .map(|c| c.id)
-        .unwrap_or(ChampionId(0));
+    let player = &data.all_players[local_idx];
+    let local_team = player.team.clone();
+    let champion_id = resolve_champion_id(&player.champion_name, catalog);
+    let local_role: Option<Role> = map_position_to_role(&player.position);
 
     let mode = match data.game_data.game_mode.to_lowercase().as_str() {
         "aram" => GameMode::Aram,
@@ -96,12 +150,50 @@ pub fn map_live_game_data(data: &AllGameData, catalog: &StaticCatalog) -> Option
         .map(|i| ItemId(i.item_id))
         .collect();
 
+    let players: Vec<LiveGamePlayer> = data
+        .all_players
+        .iter()
+        .enumerate()
+        .map(|(idx, p)| {
+            let is_local_player = idx == local_idx;
+            let is_ally = if local_team.is_empty() {
+                is_local_player
+            } else {
+                p.team.eq_ignore_ascii_case(&local_team)
+            };
+            LiveGamePlayer {
+                champion_id: resolve_champion_id(&p.champion_name, catalog),
+                champion_name: p.champion_name.clone(),
+                is_ally,
+                is_local_player,
+                assigned_role: map_position_to_role(&p.position),
+                level: if is_local_player && data.active_player.level > 0 {
+                    data.active_player.level
+                } else {
+                    p.level
+                },
+                items: p
+                    .items
+                    .iter()
+                    .filter(|i| i.item_id > 0)
+                    .map(|i| ItemId(i.item_id))
+                    .collect(),
+                kills: p.scores.kills,
+                deaths: p.scores.deaths,
+                assists: p.scores.assists,
+                creep_score: p.scores.creep_score,
+            }
+        })
+        .collect();
+
     Some(LiveGameState {
         champion_id,
         mode,
         game_time_secs: data.game_data.game_time,
         level: data.active_player.level,
         current_items,
+        local_role,
+        players,
     })
 }
 
@@ -184,7 +276,21 @@ mod tests {
                     "championName": "Jinx",
                     "riotId": "Player#EUW",
                     "summonerName": "Player",
+                    "team": "ORDER",
+                    "position": "BOTTOM",
+                    "level": 11,
+                    "scores": { "kills": 5, "deaths": 1, "assists": 7, "creepScore": 142 },
                     "items": [{ "itemID": 6672 }, { "itemID": 3006 }]
+                },
+                {
+                    "championName": "Kai'Sa",
+                    "riotId": "Enemy#EUW",
+                    "summonerName": "Enemy",
+                    "team": "CHAOS",
+                    "position": "BOTTOM",
+                    "level": 10,
+                    "scores": { "kills": 2, "deaths": 3, "assists": 1, "creepScore": 120 },
+                    "items": [{ "itemID": 3006 }]
                 }
             ],
             "gameData": { "gameMode": "ARAM", "gameTime": 312.5 }
@@ -197,6 +303,13 @@ mod tests {
         assert_eq!(live.champion_id, ChampionId(222));
         assert_eq!(live.mode, GameMode::Aram);
         assert_eq!(live.level, 11);
+        assert_eq!(live.local_role, Some(Role::Adc));
         assert_eq!(live.current_items, vec![ItemId(6672), ItemId(3006)]);
+        assert_eq!(live.players.len(), 2);
+        assert!(live.players[0].is_ally && live.players[0].is_local_player);
+        assert_eq!(live.players[0].kills, 5);
+        assert_eq!(live.players[0].creep_score, 142);
+        assert!(!live.players[1].is_ally);
+        assert_eq!(live.players[1].assigned_role, Some(Role::Adc));
     }
 }

@@ -4,7 +4,8 @@ use criterion::{Criterion, Throughput, criterion_group, criterion_main};
 use diff_core::augments::{IconHashDetector, RgbaImageCrop, dhash_64};
 use diff_core::{DraftEngine, LocalJsonMetaProvider, MetaDataProvider, fallback_catalog};
 use diff_types::{
-    AugmentId, ChampionId, DraftSlot, DraftState, GameMode, RankTier, Role, TierListFilter,
+    AugmentId, ChampionId, DraftSessionPhase, DraftSlot, DraftState, GameMode, RankTier, Role,
+    TierListFilter,
 };
 
 fn build_synthetic_icon(seed: u8, width: u32, height: u32) -> RgbaImageCrop {
@@ -35,6 +36,8 @@ fn bench_draft_scoring(c: &mut Criterion) {
                 assigned_role: Some(Role::Top),
                 is_local_player: false,
                 completed: true,
+                is_acting: false,
+                is_hovering: false,
             },
             DraftSlot {
                 cell_id: 1,
@@ -42,6 +45,8 @@ fn bench_draft_scoring(c: &mut Criterion) {
                 assigned_role: Some(Role::Jungle),
                 is_local_player: false,
                 completed: true,
+                is_acting: false,
+                is_hovering: false,
             },
             DraftSlot {
                 cell_id: 2,
@@ -49,6 +54,8 @@ fn bench_draft_scoring(c: &mut Criterion) {
                 assigned_role: Some(Role::Mid),
                 is_local_player: true,
                 completed: false,
+                is_acting: true,
+                is_hovering: false,
             },
         ],
         enemies: vec![
@@ -58,6 +65,8 @@ fn bench_draft_scoring(c: &mut Criterion) {
                 assigned_role: Some(Role::Top),
                 is_local_player: false,
                 completed: true,
+                is_acting: false,
+                is_hovering: false,
             },
             DraftSlot {
                 cell_id: 6,
@@ -65,6 +74,8 @@ fn bench_draft_scoring(c: &mut Criterion) {
                 assigned_role: Some(Role::Support),
                 is_local_player: false,
                 completed: true,
+                is_acting: false,
+                is_hovering: false,
             },
         ],
         ally_bans: vec![ChampionId(238), ChampionId(157)],
@@ -74,6 +85,11 @@ fn bench_draft_scoring(c: &mut Criterion) {
         win_probability: None,
         ally_damage: None,
         recommendations: vec![],
+        session_phase: DraftSessionPhase::Picking,
+        local_action_id: None,
+        local_action_type: None,
+        local_action_in_progress: true,
+        phase_time_left_ms: None,
     };
     let pool = [ChampionId(103), ChampionId(61), ChampionId(517)];
 

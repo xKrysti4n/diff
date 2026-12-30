@@ -122,6 +122,20 @@ pub enum UiRequest {
         champion_id: ChampionId,
         runes: RunePageSetup,
         spells: Option<[SummonerSpellId; 2]>,
+        #[serde(default)]
+        mode: Option<GameMode>,
+        #[serde(default)]
+        role: Option<Role>,
+        #[serde(default)]
+        core_items: Option<Vec<ItemId>>,
+    },
+    ChampSelectAction {
+        action_id: i64,
+        champion_id: ChampionId,
+        complete: bool,
+    },
+    BenchSwap {
+        champion_id: ChampionId,
     },
     ImportChampionBuild {
         champion_id: ChampionId,
@@ -332,6 +346,60 @@ mod tests {
         assert!(matches!(
             got_focus,
             UiWireMessage::Event(UiEvent::FocusWindow)
+        ));
+
+        let cs_req = UiWireMessage::Request {
+            id: 8,
+            request: UiRequest::ChampSelectAction {
+                action_id: 14,
+                champion_id: ChampionId(103),
+                complete: true,
+            },
+        };
+        write_ui_frame(&mut tx, &cs_req).await.expect("write cs");
+        assert!(matches!(
+            read_ui_frame(&mut rx).await.unwrap().unwrap(),
+            UiWireMessage::Request {
+                id: 8,
+                request: UiRequest::ChampSelectAction {
+                    action_id: 14,
+                    champion_id: ChampionId(103),
+                    complete: true
+                }
+            }
+        ));
+
+        let bench_req = UiWireMessage::Request {
+            id: 9,
+            request: UiRequest::BenchSwap {
+                champion_id: ChampionId(222),
+            },
+        };
+        write_ui_frame(&mut tx, &bench_req)
+            .await
+            .expect("write bench");
+        assert!(matches!(
+            read_ui_frame(&mut rx).await.unwrap().unwrap(),
+            UiWireMessage::Request {
+                id: 9,
+                request: UiRequest::BenchSwap {
+                    champion_id: ChampionId(222)
+                }
+            }
+        ));
+
+        // Legacy ImportCustomSetup JSON without optional mode/role/core_items must still deserialize
+        let legacy_json = r#"{"op":"importCustomSetup","args":{"champion_id":103,"runes":{"name":"Ahri","primaryStyleId":8100,"subStyleId":8200,"selectedPerkIds":[8112]},"spells":[4,14]}}"#;
+        let parsed: UiRequest = serde_json::from_str(legacy_json).expect("legacy import");
+        assert!(matches!(
+            parsed,
+            UiRequest::ImportCustomSetup {
+                champion_id: ChampionId(103),
+                mode: None,
+                role: None,
+                core_items: None,
+                ..
+            }
         ));
     }
 

@@ -138,6 +138,9 @@ pub trait DesktopBackend: TierListDataService {
         champion_id: ChampionId,
         runes: RunePageSetup,
         spells: Option<[SummonerSpellId; 2]>,
+        mode: Option<GameMode>,
+        role: Option<Role>,
+        core_items: Option<Vec<ItemId>>,
     ) -> Result<String, String>;
     async fn import_champion_build(
         &self,
@@ -146,6 +149,13 @@ pub trait DesktopBackend: TierListDataService {
         role: Option<Role>,
         core_items: Option<Vec<ItemId>>,
     ) -> Result<String, String>;
+    async fn champ_select_action(
+        &self,
+        action_id: i64,
+        champion_id: ChampionId,
+        complete: bool,
+    ) -> Result<String, String>;
+    async fn bench_swap(&self, champion_id: ChampionId) -> Result<String, String>;
     async fn get_user_config(&self) -> Result<UserConfig, String>;
     async fn update_user_config(&self, config: UserConfig) -> Result<UserConfig, String>;
     async fn get_state_snapshot(&self) -> Result<StateSnapshot, String>;
@@ -395,11 +405,14 @@ impl DesktopBackend for LocalCoreDataService {
         champion_id: ChampionId,
         runes: RunePageSetup,
         spells: Option<[SummonerSpellId; 2]>,
+        mode: Option<GameMode>,
+        role: Option<Role>,
+        core_items: Option<Vec<ItemId>>,
     ) -> Result<String, String> {
         self.runtime()
             .await?
             .core
-            .import_custom_setup(champion_id, runes, spells)
+            .import_custom_setup(champion_id, runes, spells, mode, role, core_items)
             .await
             .map_err(|e| e.to_string())
     }
@@ -415,6 +428,29 @@ impl DesktopBackend for LocalCoreDataService {
             .await?
             .core
             .import_champion_build(champion_id, mode, role, core_items)
+            .await
+            .map_err(|e| e.to_string())
+    }
+
+    async fn champ_select_action(
+        &self,
+        action_id: i64,
+        champion_id: ChampionId,
+        complete: bool,
+    ) -> Result<String, String> {
+        self.runtime()
+            .await?
+            .core
+            .champ_select_action(action_id, champion_id, complete)
+            .await
+            .map_err(|e| e.to_string())
+    }
+
+    async fn bench_swap(&self, champion_id: ChampionId) -> Result<String, String> {
+        self.runtime()
+            .await?
+            .core
+            .bench_swap(champion_id)
             .await
             .map_err(|e| e.to_string())
     }

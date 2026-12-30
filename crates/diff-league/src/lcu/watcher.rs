@@ -65,18 +65,47 @@ impl LcuHandle {
     }
 }
 
+/// Immediately re-syncs LCU gameflow phase and active Champ Select session into `AppCore`.
+/// Used when the user disables Mock Mode while League Client is already connected.
+pub async fn resync_lcu_state(core: &Arc<AppCore>, handle: &LcuHandle) {
+    if core.get_config().await.mock_mode {
+        return;
+    }
+    let Some(client) = handle.client().await else {
+        return;
+    };
+    if let Ok(phase_str) = client.get_gameflow_phase().await {
+        let phase = map_gameflow_phase(&phase_str);
+        let mut last_auto_imported = None;
+        let mut cached_mode = None;
+        core.bus
+            .publish(AppEvent::ClientConnectionChanged { connected: true });
+        sync_phase_and_draft(
+            core,
+            &client,
+            handle,
+            phase,
+            &mut last_auto_imported,
+            &mut cached_mode,
+        )
+        .await;
+    }
+}
+
 /// Resilient LCU lockfile watcher + WebSocket event loop.
 /// Spawn this on any Tokio runtime (e.g. `tauri::async_runtime::spawn`).
 /// When `mock_mode` is enabled in `AppCore`, LCU still tracks connection status
 /// without overwriting the user's active Mock scenario on the EventBus.
 pub async fn run_lcu_watcher(core: Arc<AppCore>, handle: LcuHandle) {
     let mut last_auto_imported: Option<(ChampionId, GameMode)> = None;
+    let mut cached_mode: Option<GameMode> = None;
 
     loop {
         let Some(lockfile) = find_lockfile() else {
             if handle.client().await.is_some() {
                 handle.set_disconnected().await;
                 last_auto_imported = None;
+                cached_mode = None;
                 if !core.get_config().await.mock_mode {
                     core.bus.update_state(|s| {
                         s.phase = AppPhase::Disconnected;
@@ -113,8 +142,15 @@ pub async fn run_lcu_watcher(core: Arc<AppCore>, handle: LcuHandle) {
                 if !core.get_config().await.mock_mode {
                     core.bus
                         .publish(AppEvent::ClientConnectionChanged { connected: true });
-                    sync_phase_and_draft(&core, &client, &handle, phase, &mut last_auto_imported)
-                        .await;
+                    sync_phase_and_draft(
+                        &core,
+                        &client,
+                        &handle,
+                        phase,
+                        &mut last_auto_imported,
+                        &mut cached_mode,
+                    )
+                    .await;
                 }
             }
             Err(_) => {
@@ -124,12 +160,21 @@ pub async fn run_lcu_watcher(core: Arc<AppCore>, handle: LcuHandle) {
         }
 
         // Connect to LCU WAMP WebSocket for real-time events
-        if let Err(err) = run_ws_loop(&core, &client, &handle, &mut last_auto_imported).await {
+        if let Err(err) = run_ws_loop(
+            &core,
+            &client,
+            &handle,
+            &mut last_auto_imported,
+            &mut cached_mode,
+        )
+        .await
+        {
             debug!(error = %err, "LCU WebSocket disconnected, will retry");
         }
 
         handle.set_disconnected().await;
         last_auto_imported = None;
+        cached_mode = None;
         tokio::time::sleep(Duration::from_secs(2)).await;
     }
 }
@@ -139,6 +184,7 @@ async fn run_ws_loop(
     client: &LcuClient,
     handle: &LcuHandle,
     last_auto_imported: &mut Option<(ChampionId, GameMode)>,
+    cached_mode: &mut Option<GameMode>,
 ) -> Result<(), crate::LeagueError> {
     let mut request = client
         .info()
@@ -199,17 +245,54 @@ async fn run_ws_loop(
                 let phase = map_gameflow_phase(phase_str);
                 handle.set_phase(phase).await;
                 if !core.get_config().await.mock_mode {
-                    sync_phase_and_draft(core, client, handle, phase, last_auto_imported).await;
+                    sync_phase_and_draft(
+                        core,
+                        client,
+                        handle,
+                        phase,
+                        last_auto_imported,
+                        cached_mode,
+                    )
+                    .await;
                 }
             }
         } else if event_name == "OnJsonApiEvent_lol-champ-select_v1_session" {
             if core.get_config().await.mock_mode {
                 continue;
             }
+            if payload.get("eventType").and_then(|v| v.as_str()) == Some("Delete") {
+                *cached_mode = None;
+                *last_auto_imported = None;
+                core.bus.update_state(|s| {
+                    s.draft = None;
+                });
+                if let Ok(phase_str) = client.get_gameflow_phase().await {
+                    let phase = map_gameflow_phase(&phase_str);
+                    handle.set_phase(phase).await;
+                    if phase != AppPhase::ChampSelect {
+                        core.bus.update_state(|s| {
+                            s.phase = phase;
+                            s.draft = None;
+                        });
+                        core.bus.publish(AppEvent::PhaseChanged { phase });
+                    }
+                }
+                continue;
+            }
             if let Some(data) = payload.get("data")
                 && let Ok(session) = serde_json::from_value::<LcuChampSelectSession>(data.clone())
             {
-                let mode = resolve_game_mode(client).await;
+                if session.my_team.is_empty() && session.their_team.is_empty() {
+                    continue;
+                }
+                let mode = match *cached_mode {
+                    Some(m) => m,
+                    None => {
+                        let resolved = resolve_game_mode(client).await;
+                        *cached_mode = Some(resolved);
+                        resolved
+                    }
+                };
                 publish_draft_and_auto_import(core, session, mode, last_auto_imported).await;
             }
         }
@@ -235,10 +318,12 @@ async fn sync_phase_and_draft(
     handle: &LcuHandle,
     phase: AppPhase,
     last_auto_imported: &mut Option<(ChampionId, GameMode)>,
+    cached_mode: &mut Option<GameMode>,
 ) {
     handle.set_phase(phase).await;
     if phase != AppPhase::ChampSelect {
         *last_auto_imported = None;
+        *cached_mode = None;
     }
 
     core.bus.update_state(|s| {
@@ -254,7 +339,18 @@ async fn sync_phase_and_draft(
 
     if phase == AppPhase::ChampSelect {
         let mode = resolve_game_mode(client).await;
-        if let Ok(session) = client.get_champ_select_session().await {
+        *cached_mode = Some(mode);
+        let session = match client.get_champ_select_session().await {
+            Ok(s) => Some(s),
+            Err(_) => {
+                // Brief retry in case LCU emitted gameflow-phase before champ-select session initialized
+                tokio::time::sleep(Duration::from_millis(250)).await;
+                client.get_champ_select_session().await.ok()
+            }
+        };
+        if let Some(session) = session
+            && (!session.my_team.is_empty() || !session.their_team.is_empty())
+        {
             publish_draft_and_auto_import(core, session, mode, last_auto_imported).await;
         }
     }
