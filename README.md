@@ -1,123 +1,97 @@
+<h1 align="center">
+  <img src="./.github/art/diff.svg" width="100%" alt="diff — Draft smarter. Stay in game.">
+</h1>
+
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="./assets/hero-dark.png">
-    <img src="./assets/hero-light.png" alt="diff — League of Legends companion, built for champ-select speed" width="100%">
-  </picture>
+  <strong>A native League of Legends companion for Windows x64.</strong><br>
+  Read the draft, send runes and spells to the client, then hold <kbd>Tab</kbd> for your build.
 </p>
 
 <p align="center">
-  A native Rust &amp; GPUI companion for <b>League of Legends</b> on <b>Windows x64</b> — with tier lists, 1-click LCU sync, live draft analysis, ARAM Mayhem augments, and a Direct3D 11 overlay (<a href="#install">install</a> · <a href="#overlay">hotkeys</a> · <a href="#architecture">architecture</a> · <a href="#faq">FAQ</a>).
+  <a href="https://github.com/xKrysti4n/diff/releases/latest/download/diff-companion-win-Setup.exe"><img src="./.github/art/download.svg" width="268" alt="Download diff for Windows x64 (.exe)"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/xKrysti4n/diff/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/xKrysti4n/diff?style=flat-square&color=2e2e2e&labelColor=161616"></a>
-  <a href="https://github.com/xKrysti4n/diff/actions/workflows/release.yml"><img alt="Windows Build" src="https://img.shields.io/github/actions/workflow/status/xKrysti4n/diff/release.yml?style=flat-square&label=windows%20x64&color=239f50&labelColor=161616"></a>
-  <a href="https://www.rust-lang.org"><img alt="Rust 2024" src="https://img.shields.io/badge/Rust-Edition%202024-2e2e2e?style=flat-square&logo=rust&logoColor=white&labelColor=161616"></a>
-  <a href="./crates/diff-overlay/src/renderer_d3d11.rs"><img alt="Direct3D 11 overlay" src="https://img.shields.io/badge/Overlay-D3D11%20%2B%20DirectComposition-2e2e2e?style=flat-square&labelColor=161616"></a>
-  <a href="./LICENSE"><img alt="MIT License" src="https://img.shields.io/github/license/xKrysti4n/diff?style=flat-square&color=2e2e2e&labelColor=161616"></a>
+  <a href="https://github.com/xKrysti4n/diff/releases/latest/download/diff-companion-win-Portable.zip">Portable ZIP</a> &nbsp;·&nbsp;
+  <a href="#install">PowerShell</a> &nbsp;·&nbsp;
+  <a href="#overlay">Hotkeys</a> &nbsp;·&nbsp;
+  <a href="https://github.com/xKrysti4n/diff/releases/latest">Release notes</a> &nbsp;·&nbsp;
+  <a href="./CONTRIBUTING.md">Contribute</a>
 </p>
 
-<p align="center">
-  <a href="https://github.com/xKrysti4n/diff/releases/latest"><img alt="Download from GitHub Releases" src="https://img.shields.io/badge/GitHub%20Releases-Download%20.exe-161616?style=for-the-badge&logo=github&logoColor=white&labelColor=2e2e2e"></a>&emsp;<a href="#install"><img alt="Install on Windows" src="https://img.shields.io/badge/Windows-Installation-161616?style=for-the-badge&logo=powershell&logoColor=white&labelColor=2e2e2e"></a>&emsp;<a href="https://github.com/xKrysti4n/diff/stargazers"><img alt="GitHub Stars" src="https://img.shields.io/github/stars/xKrysti4n/diff?style=for-the-badge&logo=github&label=Star&color=161616&labelColor=2e2e2e"></a>
-</p>
+## Last pick. Ten seconds left.
 
-<p align="center">
-  <sub>Zero Electron · Zero Overwolf · Native Rust + Direct3D 11 Transparent HUD · LCU &amp; Live Client integration.</sub>
-</p>
+Your team has locked in four physical damage dealers. You’re mid. Who fits the comp, and can you get the right runes in time?
 
-<br>
+**01 &nbsp; Read the draft** &nbsp; Watch the damage split change as picks come in. Compare suggested counters against the enemy mid, then check how each pick fits your team.
 
-<h3 align="center">Tier Lists, Champion Builds &amp; 1-Click LCU Sync</h3>
+![Example draft showing Syndra adding magic damage alongside Riven, Lee Sin, Jinx and Senna](./.github/art/draft.svg)
 
-<p align="center">
-  Browse live meta rankings across <b>Ranked Solo/Duo, ARAM, ARAM Mayhem, and Arena</b> in Board or Table view with instant role and Elo filtering.<br>
-  Open any champion for region-reactive <b>Bayer 4×4 obsidian</b> pages featuring core item paths, full 1–18 skill order, matchup win-rate deltas, and <b>1-click Rune &amp; Summoner Spell import</b> directly into the League Client.
-</p>
+**02 &nbsp; Lock in** &nbsp; Press <kbd>Ctrl</kbd> + <kbd>K</kbd> to find your champion. Check the matchup, review the build and import runes and summoner spells directly into the League client.
 
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="./assets/f-tierlist-builds-dark.png">
-    <img src="./assets/f-tierlist-builds-light.png" width="100%" alt="diff Tier List and Champion Builds with Bayer splash header, 1-click LCU rune import, core items, skill order, and matchup deltas">
-  </picture>
-</p>
+**03 &nbsp; First recall** &nbsp; Hold <kbd>Tab</kbd> to check your next item or skill. Release it and the HUD disappears. You can close the desktop window for the entire match.
 
-<br>
+<details>
+<summary><strong>Playing ARAM Mayhem instead?</strong></summary>
 
-<h3 align="center">Live Draft Analysis &amp; ARAM Mayhem Augments</h3>
+Follow the bench during champ select. When the game offers three augments, compare them for your champion. Press <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>A</kbd> to search by name, or move the recommendations above the cards with <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>P</kbd>.
 
-<p align="center">
-  Track picks, bans, and ARAM benches in real time as Champ Select unfolds — with live <b>win-probability estimation</b>, <b>Physical / Magic / True damage balance</b>, and counter-pick recommendations.<br>
-  In <b>ARAM Mayhem</b> and <b>Arena</b>, compare all three Prismatic, Gold, or Silver augment choices side by side using 64M+ match statistics and perceptual <b>64-bit dHash</b> icon matching.
-</p>
+</details>
 
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="./assets/f-draft-augments-dark.png">
-    <img src="./assets/f-draft-augments-light.png" width="100%" alt="diff Live Draft Analysis with damage profile and pick recommendations alongside ARAM Mayhem 3-card Augment comparison">
-  </picture>
-</p>
+<details>
+<summary><strong>Just browsing the meta?</strong></summary>
 
-<br>
+Switch between Ranked Solo/Duo, ARAM, ARAM Mayhem and Arena. Use the board for a quick tier overview or the table to compare win, pick and ban rates. Open a champion to see item paths, skill order and matchups.
 
-<h3 align="center">In-Game Overlay</h3>
-
-<p align="center">
-  Hold <b>Tab</b> to check your build and augment choices, or press <b>Ctrl + Shift + D</b> to keep the HUD visible.<br>
-  The overlay runs in its own Rust process using <b>egui, Direct3D 11 and DirectComposition</b>. It initializes graphics resources on first use and pauses continuous redraws while hidden. You can close the desktop window and keep the HUD running.
-</p>
-
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="./assets/f-overlay-dark.png">
-    <img src="./assets/f-overlay-light.png" width="100%" alt="diff-overlay Direct3D 11 transparent in-game HUD showing live build, ARAM Mayhem augment cards, and global hotkeys">
-  </picture>
-</p>
-
-<br>
-
----
+</details>
 
 <a id="install"></a>
 
-## Install on Windows x64
+## Install
 
-Open PowerShell and run the signed installer:
+Run the [Windows installer](https://github.com/xKrysti4n/diff/releases/latest/download/diff-companion-win-Setup.exe) or use the [PowerShell bootstrap](install.ps1) to install for your account and add the `diff-app` command.
 
 ```powershell
 irm https://getdiff.pages.dev/install | iex
 ```
 
-No admin rights are required. The bootstrap verifies the release with the pinned Ed25519 key, installs to `%LOCALAPPDATA%\diff-companion` (migrating legacy Inno Setup installs automatically), installs the `diff-app` command (`diff-app`, `diff-app update`, `diff-app uninstall`, `diff-app version`; `diff.cmd` also works, while PowerShell reserves the plain `diff` alias for `Compare-Object`) and launches the app. Settings and favorites stay in `%LOCALAPPDATA%\diff`.
+Open League and set **Video → Window Mode → Borderless** so Windows can draw the HUD over the game.
 
-Alternatives:
+<details>
+<summary>Portable builds, Scoop, updates and local files</summary>
 
-- **Winget:** `winget install --id xKrysti4n.diff -e` (manifest published from the release workflow).
-- **Scoop:** `scoop bucket add diff https://github.com/xKrysti4n/diff` then `scoop install diff`.
-- **Manual:** download `diff-companion-win-Setup.exe` or the self-updating `diff-companion-win-Portable.zip` from [GitHub Releases](https://github.com/xKrysti4n/diff/releases/latest). For the portable archive, extract it into one folder and run `diff.exe`.
+- **Portable** — Extract the [ZIP](https://github.com/xKrysti4n/diff/releases/latest/download/diff-companion-win-Portable.zip) into one folder and run `diff.exe`. Exit from the tray before replacing files.
+- **Scoop** — Run `scoop bucket add diff https://github.com/xKrysti4n/diff` followed by `scoop install diff`. Check the [bucket version](bucket/diff.json) if you need the latest build.
+- **PowerShell** — Use `diff-app version`, `diff-app update` or `diff-app uninstall`. PowerShell reserves `diff` for `Compare-Object`.
+- **Updates** — Installed builds defer updates during champ select and matches. The bootstrap migrates older Inno Setup installs.
+- **Files** — The installer uses `%LOCALAPPDATA%\diff-companion`. Settings, favorites and caches live separately in `%LOCALAPPDATA%\diff`.
 
-Installed builds use Velopack for one-click installation and signed delta updates. Legacy `diff-<version>-setup.exe` and `*-windows-x86_64-portable.zip` assets remain available for transition from older Inno Setup/portable installs. Close the app from the tray before replacing a portable build.
+</details>
 
 <a id="overlay"></a>
 
-## Keyboard Shortcuts
+## Hotkeys
 
-| Shortcut | Scope | Action |
-| :--- | :--- | :--- |
-| **`Hold TAB`** | In-Game Overlay | Show the HUD while holding TAB |
-| **`Ctrl + Shift + D`** | In-Game Overlay | Pin / unpin the overlay visible without holding `TAB` |
-| **`Ctrl + Shift + L`** | In-Game Overlay | Toggle click-through lock (`WS_EX_TRANSPARENT` + `WS_EX_NOACTIVATE`) |
-| **`Ctrl + Shift + A`** | In-Game Overlay | Pin, unlock, and focus instant **ARAM Mayhem** augment search |
-| **`Ctrl + K`** | Desktop App | Open the global **Command Palette** to jump to any champion or view |
+| In game | Action |
+| --- | --- |
+| Hold <kbd>Tab</kbd> | Peek at the HUD |
+| <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>D</kbd> | Pin or unpin the HUD |
+| <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>L</kbd> | Switch between click-through and interactive mode |
+| <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>A</kbd> | Pin the HUD and focus augment search |
+| <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>P</kbd> | Move recommendations onto or above augment cards |
 
----
+On the desktop, <kbd>Ctrl</kbd> + <kbd>K</kbd> opens the command palette. To stop everything, exit diff from the system tray.
 
-## Architecture
+<a id="architecture"></a>
 
-The GPUI desktop connects to a per-user background process over Windows named pipes. The service can keep the overlay running while the main window is closed. The service owns League integration, configuration and game state; updates are verified against the pinned Ed25519 release key, applied by Velopack after the service and overlay stop, and deferred while a match is in progress. See the [production contract](ARCHITECTURE.md).
+## Why the HUD survives closing the app
 
-## Build from source
+The **[GPUI desktop](apps/diff-desktop/src)** is one of two windows into the same match. A [Rust service](apps/diff-service/src) in the tray owns the League connection and sends game state over [Windows named pipes](docs/ipc.md). The [overlay](crates/diff-overlay/src) runs in its own process, draws with egui and Direct3D 11, and pauses continuous redraws while hidden.
 
-Use Windows x64, Visual Studio Build Tools with Desktop development with C++, a Windows SDK, rustup, and (for release packaging) the .NET 8 SDK with `dotnet tool install -g vpk --version 1.2.161` plus Inno Setup 6. Run from the repository root in PowerShell.
+<details>
+<summary><strong>Build all three processes from source</strong></summary>
+
+On Windows x64, install rustup, Visual Studio Build Tools with **Desktop development with C++** and a Windows SDK. Exit any installed copy from the tray. In PowerShell, from the repository root, run
 
 ```powershell
 rustup component add rustfmt clippy
@@ -125,47 +99,28 @@ cargo build-bundle
 .\target\release\diff-desktop.exe
 ```
 
-| Working on | Guide |
-| --- | --- |
-| First change | [Development and Rust tools](docs/development.md) · [Agent instructions](AGENTS.md) |
-| Code boundaries | [Architecture](ARCHITECTURE.md) · [IPC](docs/ipc.md) |
-| Interface | [Design system](DESIGN.md) · [Desktop acceptance criteria](PLAN-GPUI.md) |
-| Verification | [Testing](docs/testing.md) · [Performance](docs/performance.md) |
-| Delivery | [Roadmap](ROADMAP.md) · [Changelog](CHANGELOG.md) · [Release procedure](docs/release.md) |
+Keep the three executables together. The desktop starts the adjacent service on launch.
 
-<details>
-<summary><b>Optional Meta Backend (<code>diff-server</code>)</b></summary>
-<br>
-
-`diff` works out of the box with the hosted meta API at `https://getdiff.pages.dev` (published from `meta-dataset.json` to Cloudflare R2), falling back transparently to local data when the server is unreachable or lacks a mode/champion. Override the server URL in **Settings → Remote Meta Server URL**, and optionally self-host the Axum + SQLite aggregator in [`crates/diff-server`](./crates/diff-server):
-
-```powershell
-# Start the HTTP meta server
-cargo run -p diff-server
-
-# One-shot Riot Match-V5 sync & export to meta-dataset.json
-$env:RIOT_API_KEY = "RGAPI-..."
-cargo run -p diff-server -- --sync
-
-# One-shot Tencent 101 Summoner's Rift sync & export to meta-dataset.json
-cargo run -p diff-server -- --sync-tencent
-```
-
-Point the desktop app to your server in **Settings → Meta Server URL**.
+[Development](docs/development.md) · [Architecture](ARCHITECTURE.md) · [Design](DESIGN.md) · [Testing](docs/testing.md) · [Performance](docs/performance.md) · [Packaging](docs/release.md)
 
 </details>
 
-## FAQ
+<details>
+<summary><strong>Data sources and self-hosting</strong></summary>
 
-- **How does the overlay work?**
-  It renders in a separate transparent window. Use Borderless mode so Windows can composite it above the game.
-- **Where do game assets &amp; ARAM Mayhem statistics come from?**
-  Static champion, item, rune, and spell data come from Riot **Data Dragon** and **CommunityDragon**; ARAM Mayhem statistics are powered by [`czgreat/aramhex-data`](https://github.com/czgreat/aramhex-data) (CC BY-NC 4.0) and official Mayhem build statistics from Tencent's public game statistics endpoint, cached locally per patch/champion.
-- **Can I test or develop without an active League match?**
-  Yes — use the mock scenarios or run the [native tests](docs/testing.md).
+Riot Data Dragon and CommunityDragon provide game assets and static data. ARAM Mayhem uses [czgreat/aramhex-data](https://github.com/czgreat/aramhex-data) (CC BY-NC 4.0) and Tencent game statistics. The desktop uses the hosted meta dataset by default and falls back to local data when entries are unavailable.
+
+See the [meta server guide](docs/meta-server.md) to run the optional Axum and SQLite backend.
+
+</details>
 
 ---
 
 <p align="center">
-  <sub><code>diff</code> is an unofficial open-source companion and is not endorsed by Riot Games. League of Legends and Riot Games are trademarks or registered trademarks of Riot Games, Inc.<br><a href="./LICENSE">MIT License</a> &copy; 2026 <a href="https://github.com/xKrysti4n">xKrysti4n</a>.</sub>
+  <a href="https://github.com/xKrysti4n/diff/issues/new/choose">Report a bug or pitch an idea</a> &nbsp;·&nbsp;
+  <a href="./ROADMAP.md">Roadmap</a> &nbsp;·&nbsp;
+  <a href="./LICENSE">MIT license</a> &nbsp;·&nbsp;
+  Built by <a href="https://github.com/xKrysti4n">xKrysti4n</a>
 </p>
+
+<p align="center"><sub>diff is an unofficial project and is not endorsed by Riot Games. League of Legends and Riot Games are trademarks or registered trademarks of Riot Games, Inc.</sub></p>

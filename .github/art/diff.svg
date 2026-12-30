@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1200 360" width="1200" height="360" role="img" aria-labelledby="title">
+  <title id="title">diff ? a League of Legends companion for Windows</title>
+  <style>
+    @media (prefers-reduced-motion: no-preference) {
+      .spark { animation: pulse 4s ease-in-out infinite alternate }
+      .rune { animation: hover 5s ease-in-out infinite }
+      .trail { animation: fall 9s linear infinite }
+    }
+    @keyframes pulse { to { opacity: .2 } }
+    @keyframes hover { 50% { transform: translateY(-9px) } }
+    @keyframes fall {
+      0%, 74% { opacity: 0 }
+      75% { transform: translate(0,0); opacity: 0 }
+      80% { opacity: 1 }
+      90%,100% { transform: translate(-230px,115px); opacity: 0 }
+    }
+  </style>
+  <defs>
+    <clipPath id="frame"><rect width="1200" height="360" rx="22"/></clipPath>
+    <radialGradient id="sky" cx="76%" cy="66%" r="62%" gradientTransform="translate(0 -.66) scale(1 2)">
+      <stop stop-color="#6df7ad"/><stop offset=".23" stop-color="#217f69"/>
+      <stop offset=".48" stop-color="#15333c"/><stop offset=".88" stop-color="#0e1019"/><stop offset="1" stop-color="#0a0a0e"/>
+    </radialGradient>
+    <pattern id="grid" width="8" height="8" patternUnits="userSpaceOnUse">
+      <path fill="#05060c" opacity=".36" d="M0 0h2v2H0zM4 4h2v2H4z"/>
+    </pattern>
+    <path id="pine" d="M0 0l-4 18h2l-6 15h4l-8 17h5l-10 18h7l-11 20h18v12h6V88h18L10 68h7L7 50h5L4 33h4L2 18h2Z"/>
+    <g id="wood">
+      <use xlink:href="#pine" transform="translate(0 26) scale(.8)"/>
+      <use xlink:href="#pine" x="22"/><use xlink:href="#pine" transform="translate(44 41) scale(.6)"/>
+      <use xlink:href="#pine" transform="translate(61 14) scale(.95)"/>
+      <use xlink:href="#pine" transform="translate(81 33) scale(.7)"/>
+    </g>
+    <path id="star" d="M0-8L1-1 6 0 1 1 0 8-1 1-6 0-1-1Z"/>
+  </defs>
+  <g clip-path="url(#frame)">
+    <rect width="1200" height="360" fill="url(#sky)"/>
+    <g fill="#a5ffdb">
+      <path d="M58 62h2v2h-2zM469 43h3v3h-3zM562 193h2v2h-2zM712 42h2v2h-2zM833 106h3v3h-3zM1180 75h2v2h-2zM760 152h2v2h-2zM1000 48h2v2h-2zM656 113h3v3h-3zM1080 102h3v3h-3zM794 68h2v2h-2zM350 79h2v2h-2z"/>
+      <g class="spark"><use xlink:href="#star" x="584" y="78"/><use xlink:href="#star" x="1032" y="123"/><use xlink:href="#star" x="738" y="108"/><use xlink:href="#star" x="1129" y="40"/></g>
+      <path class="trail" opacity="0" d="M860 8l-97 51-4-1z"/>
+    </g>
+    <g fill="none" stroke="#adffdf" opacity=".4">
+      <circle cx="912" cy="155" r="95"/><circle cx="912" cy="155" r="102" stroke-dasharray="1 7" stroke-width="4"/>
+      <path d="M912 21v254M777 155h270M842 155l70-70 70 70-70 70Z"/>
+    </g>
+    <path fill="#205450" d="M404 360l189-97 64-35 22 4 63-58 48 47 27-9 68 52 98-57 29 8 80-72 70 52 38-20v185Z"/>
+    <path fill="#132f35" d="M460 360l155-129 25-2 47-61 26 45 12-6 56 54 35-20 66 44 154-72 42-49 14 6 49-71 59 64v197Z"/>
+    <path fill="#377564" d="M687 168l26 45 12-6 56 54-62-37-4 7-19-27 4 17ZM1141 99l-22 60-10-4-15 33-16-24 14 6Z"/>
+    <path fill="#0c1c24" d="M0 320l499-14 106-39 60 17 42-25 101 48 44-15 114 4 103-53 131-36v153H0Z"/>
+    <g fill="#0c1c24">
+      <use xlink:href="#wood" transform="translate(592 224) scale(.64)"/><use xlink:href="#wood" transform="translate(670 227) scale(.5)"/>
+      <use xlink:href="#wood" transform="translate(741 271) scale(.4)"/><use xlink:href="#wood" transform="translate(1034 209) scale(.6)"/>
+      <use xlink:href="#wood" transform="translate(1090 136) scale(1.2)"/>
+    </g>
+    <rect width="1200" height="360" fill="url(#grid)"/>
+    <path fill="#090b11" d="M0 360v-16l550-8 94-35 82 25 80-8 39-41 22-4 10-19h70l10 19 24 6 34 32 46-9 139-57v115Z"/>
+    <g fill="#090b11">
+      <use xlink:href="#wood" transform="translate(595 257) scale(.9)"/>
+      <use xlink:href="#wood" transform="translate(1060 208) scale(1.2)"/>
+      <use xlink:href="#pine" transform="translate(1188 61) scale(2.6)"/>
+      <path d="M866 260v-54l15 18v12h62v-12l15-18v54Z"/>
+    </g>
+    <path fill="#389779" d="M881 236h62l-12 5h-38zm-14 37 10-19h70l-10 5h-52zM845 277l22-4-26 16-35 29Z"/>
+    <g class="rune">
+      <path fill="#d2ffe3" d="M912 79l42 76-42 68-42-68Z"/>
+      <path fill="#4ade80" d="M912 79v144l42-68Z"/>
+      <path fill="#13765c" d="M954 155l-42 68v-48Z"/>
+      <path fill="#82f7b0" d="M870 155l42 68v-48Z"/>
+      <path fill="#0c2024" fill-rule="evenodd" d="M912 118l22 37-22 36-22-36Zm0 20-10 17 10 16 10-16Z"/>
+    </g>
+    <g transform="translate(85 80)" fill="#f4f4f6" fill-rule="evenodd">
+      <path d="M77 0h31v130H78v-11Q68 133 46 133C-13 133-13 31 46 31Q68 31 77 44ZM55 58C26 58 26 106 55 106S84 58 55 58Z"/>
+      <path d="M126 34h31v96h-31Z"/><rect x="126" y="-6" width="31" height="26" rx="5" fill="#4ade80"/>
+      <path id="f" d="M184 130V59h-15V34h15V27Q184-6 219-6h20v25h-12q-12 0-12 12v3h24v25h-24v71Z"/>
+      <use xlink:href="#f" x="76"/>
+    </g>
+    <text x="86" y="266" fill="#f4f4f6" font-family="Segoe UI,Arial,sans-serif" font-size="32" font-weight="600" letter-spacing="-1">Draft smarter. Stay in game.</text>
+    <text x="88" y="307" fill="#89c8b3" font-family="Consolas,monospace" font-size="15" letter-spacing="3">LEAGUE OF LEGENDS  /  WINDOWS X64</text>
+  </g>
+</svg>

@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="174" viewBox="0 0 1000 174">
+  <title>Illustrative draft with four physical damage picks and a magic damage mid</title>
+  <style>
+    text { font-family: Segoe UI,Arial,sans-serif; fill:#f4f4f6; font-size:21px; font-weight:600 }
+    .label { font-family:Consolas,monospace; font-size:15px; letter-spacing:2px; fill:#a1a1aa }
+    .green { fill:#4ade80 }
+    @media (prefers-reduced-motion: no-preference) {
+      .pick { animation: lock 8s ease-in-out infinite }
+      .pending { animation: wait 8s ease-in-out infinite }
+      .balance { animation: split 8s ease-in-out infinite; transform-origin:30px 0 }
+    }
+    @keyframes lock { 0%,27%,100% {opacity:0} 35%,92% {opacity:1} }
+    @keyframes wait { 0%,27%,100% {opacity:1} 35%,92% {opacity:0} }
+    @keyframes split { 0%,27%,100% {transform:scaleX(1.38)} 35%,92% {transform:scaleX(1)} }
+  </style>
+  <rect x="1" y="1" width="998" height="172" rx="18" fill="#0e0f14" stroke="#282b36"/>
+  <g class="label">
+    <text class="label" x="30" y="37">TOP</text>
+    <text class="label" x="222" y="37">JUNGLE</text>
+    <text class="label green" x="414" y="37">MID / YOU</text>
+    <text class="label" x="606" y="37">BOT</text>
+    <text class="label" x="798" y="37">SUPPORT</text>
+  </g>
+  <path stroke="#282b36" d="M197 24v54m192-54v54m192-54v54m192-54v54"/>
+  <text x="30" y="70">Riven</text>
+  <text x="222" y="70">Lee Sin</text>
+  <text class="pending" opacity="0" x="414" y="70">Picking…</text>
+  <text class="pick green" x="414" y="70">Syndra</text>
+  <text x="606" y="70">Jinx</text>
+  <text x="798" y="70">Senna</text>
+  <rect x="30" y="100" width="940" height="11" rx="5" fill="#60a5fa"/>
+  <rect class="balance" x="30" y="100" width="644" height="11" rx="5" fill="#e6b968"/>
+  <circle cx="36" cy="141" r="5" fill="#e6b968"/>
+  <text class="label" x="51" y="146">PHYSICAL</text>
+  <circle cx="169" cy="141" r="5" fill="#60a5fa"/>
+  <text class="label" x="184" y="146">MAGIC</text>
+  <text class="label" x="970" y="146" text-anchor="end">EXAMPLE DRAFT</text>
+</svg>

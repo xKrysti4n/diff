@@ -1,0 +1,41 @@
+name: Bug report
+description: Help reproduce a problem in diff.
+title: "[Bug] "
+body:
+  - type: markdown
+    attributes:
+      value: This report is public. Omit player names, account IDs, credentials, raw match data and unredacted logs.
+  - type: input
+    id: environment
+    attributes:
+      label: diff version and Windows version
+      placeholder: v0.5.1, Windows 11, portable
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where did it happen?
+      options:
+        - Install or update
+        - Tier lists or builds
+        - Draft or client import
+        - Augments
+        - In-game overlay
+        - Settings or tray
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Include the game mode and phase. For overlay problems, include display mode and scaling.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
