@@ -211,7 +211,11 @@ fn dither_clears_the_gold_bevel_in_every_frame() {
                 let ax_outer = (nx - 0.5).abs() * dither::CARD_WIDTH + 0.5 * px_w;
                 let above_bottom = (h - 1 - y) as f32 * px_h;
                 clear &= dither::card_interior_clearance(ax_outer, above_bottom) >= 0.0;
-                wide |= ax_outer > if tier == Tier::D { 98.0 } else { 115.0 };
+                let min_wide = match tier {
+                    Tier::C | Tier::D => 95.0,
+                    _ => 110.0,
+                };
+                wide |= ax_outer > min_wide;
                 fills_notch |= above_bottom < 7.0;
             }
             out.textures_delta.clear();

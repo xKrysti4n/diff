@@ -182,36 +182,47 @@ impl DitherTextureCache {
                         let edge_fade = ((clearance + 1.5) / 4.0).min(1.0);
                         let dx = 2.0 * nx - 1.0;
                         let arch = 1.0 - 0.22 * dx * dx;
-                        let base_k = ny.powf(1.48) * arch;
 
-                        // Gentle glowing ember bed at the base of the card
-                        let gentle = (ny * 3.6 + phase).sin() * 0.06;
-                        let k = (base_k * (0.94 + gentle)).clamp(0.0, 1.0);
+                        // Two phase-locked traveling waves animate the upper crest cleanly
+                        // so no sparse dots freeze into a static grid at the top.
+                        let w1 = (nx * 13.0 + ny * 8.0 + phase).sin();
+                        let w2 = (nx * 21.0 - ny * 11.0 - phase * 2.0).sin() * 0.5;
+                        let crest_wave = (w1 + w2) * 0.5;
+                        let shifted_ny = ((ny - 0.18) / 0.82
+                            + crest_wave * 0.12 * (1.0 - ny * 0.5))
+                            .clamp(0.0, 1.0);
+                        let base_k = shifted_ny.powf(1.65) * arch;
+                        let k = (base_k * (1.0 + crest_wave * 0.32)).clamp(0.0, 1.0);
+                        let top_fade = ((shifted_ny - 0.10) / 0.20).clamp(0.0, 1.0);
 
-                        let threshold = BAYER4[(x % 4) + (y % 4) * 4] as f32 + 0.30;
-                        if k * vis.gain > threshold {
-                            let base_alpha =
-                                ((0.12 + 0.03 * lvl) + (0.28 + 0.06 * lvl) * k) * vis.alpha_mul;
+                        let threshold = BAYER4[(x % 4) + (y % 4) * 4] as f32 + 0.95;
+                        if k * vis.gain > threshold && top_fade > 0.01 {
+                            let base_alpha = ((0.12 + 0.03 * lvl) + (0.28 + 0.06 * lvl) * k)
+                                * vis.alpha_mul
+                                * top_fade;
                             let a = (base_alpha * edge_fade * 255.0).clamp(0.0, 255.0) as u8;
-                            pixels[y * w + x] = Color32::from_rgba_unmultiplied(r, g, b, a);
+                            if a > 0 {
+                                pixels[y * w + x] = Color32::from_rgba_unmultiplied(r, g, b, a);
+                            }
                         }
                     }
                 }
 
                 // Crisp rising 2x2 pixel embers/sparks strictly inside the card trim
-                let spark_count = (10.0 + lvl * 7.0).round() as u32;
+                let spark_count = (14.0 + lvl * 9.0).round() as u32;
                 let tier_seed = (tier as u32 + 1).wrapping_mul(101);
                 let frame_t = frame_idx as f32 / DITHER_FRAMES as f32;
-                let er = r.saturating_add(45);
-                let eg = g.saturating_add(45);
-                let eb = b.saturating_add(45);
+                let er = r.saturating_add(55);
+                let eg = g.saturating_add(55);
+                let eb = b.saturating_add(55);
+                let travel_h = h.saturating_sub(3).max(4) as f32;
                 for i in 0..spark_count {
                     let s0 = tier_seed + i * 4;
                     let base_x = 6.0 + spark_hash(s0) * (w as f32 - 12.0);
                     let p_off = spark_hash(s0 + 1);
-                    let drift = (spark_hash(s0 + 2) - 0.5) * 4.0;
+                    let drift = (spark_hash(s0 + 2) - 0.5) * 4.5;
                     let p = (frame_t + p_off).fract();
-                    let sy = ((h - 2) as f32 - p * (h.saturating_sub(4)) as f32).floor() as isize;
+                    let sy = ((h - 2) as f32 - p * travel_h).floor() as isize;
                     let sx = (base_x + (p * TAU + p_off * 10.0).sin() * drift).round() as isize;
                     if sx < 0 || sx >= w as isize || sy < 0 || sy >= h as isize {
                         continue;
@@ -224,7 +235,7 @@ impl DitherTextureCache {
                         continue;
                     }
                     let fade = (p * PI).sin();
-                    let a = (fade * (175.0 + lvl * 25.0)).clamp(0.0, 255.0) as u8;
+                    let a = (fade * (185.0 + lvl * 25.0)).clamp(0.0, 255.0) as u8;
                     if a > pixels[uy * w + ux].a() {
                         pixels[uy * w + ux] = Color32::from_rgba_unmultiplied(er, eg, eb, a);
                     }

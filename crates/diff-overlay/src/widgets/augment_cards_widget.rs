@@ -91,7 +91,7 @@ impl OverlayWidget for AugmentCardsWidget {
         let unit = win.height / 1080.0;
         let inner_w = CARD_WIDTH * unit;
         let inner_bottom = win.top + CARD_INNER_BOTTOM * unit;
-        let text_y = inner_bottom - 24.0 * unit;
+        let text_y = inner_bottom - 18.0 * unit;
 
         let painter = ctx.layer_painter(egui::LayerId::new(
             egui::Order::Foreground,
@@ -130,19 +130,48 @@ impl OverlayWidget for AugmentCardsWidget {
             let score = display_score(aug);
             let prefix = if aug.low_sample { "~" } else { "" };
             let sc_txt = format!("{prefix}{score:.1}");
-            let sc_font_size = (18. * unit).clamp(11. / ppp, 28. / ppp);
-            let iv_color = Color32::from_rgb(242, 236, 220); // #f2ecdc
-            let shadow_col = Color32::from_rgba_unmultiplied(0, 8, 14, 245);
+            let sc_font_size = (17.5 * unit).clamp(11.0 / ppp, 24.0 / ppp);
+            let tier_font_size = (10.5 * unit).clamp(8.0 / ppp, 16.0 / ppp);
+            let iv_color = Color32::from_rgb(245, 239, 226);
+            let tier_color = Color32::from_rgb(
+                vis.tone.r().saturating_add(50),
+                vis.tone.g().saturating_add(50),
+                vis.tone.b().saturating_add(50),
+            );
+            let outline_col = Color32::from_rgba_unmultiplied(2, 9, 14, 245);
             let stat_font = FontId::proportional(sc_font_size);
+            let tier_font = FontId::proportional(tier_font_size);
 
             let g_sc = painter.layout_no_wrap(sc_txt.clone(), stat_font.clone(), iv_color);
-            let g_sc_shadow = painter.layout_no_wrap(sc_txt, stat_font, shadow_col);
+            let g_tier = painter.layout_no_wrap(vis.label.into(), tier_font.clone(), tier_color);
+            let gap = 4.0 * unit;
+            let total_w = g_sc.size().x + gap + g_tier.size().x;
+            let start_x = cx - total_w * 0.5;
+            let sc_pos = Pos2::new(start_x, text_y - g_sc.size().y * 0.5);
+            let tier_pos = Pos2::new(
+                start_x + g_sc.size().x + gap,
+                text_y + g_sc.size().y * 0.5 - g_tier.size().y - 2.0 * unit,
+            );
 
-            let sc_w = g_sc.size().x;
-            let sc_h = g_sc.size().y;
-            let sc_pos = Pos2::new(cx - sc_w * 0.5, text_y - sc_h * 0.5);
-            painter.galley(sc_pos + Vec2::new(0.0, 1.5 * unit), g_sc_shadow, shadow_col);
+            let g_sc_out = painter.layout_no_wrap(sc_txt, stat_font, outline_col);
+            let g_tier_out = painter.layout_no_wrap(vis.label.into(), tier_font, outline_col);
+            let stroke_px = (1.15 * unit).max(1.0 / ppp);
+            for (ox, oy) in [
+                (-1.0, 0.0),
+                (1.0, 0.0),
+                (0.0, -1.0),
+                (0.0, 1.0),
+                (-1.0, -1.0),
+                (1.0, -1.0),
+                (-1.0, 1.0),
+                (1.0, 1.0),
+            ] {
+                let delta = Vec2::new(ox * stroke_px, oy * stroke_px);
+                painter.galley(sc_pos + delta, g_sc_out.clone(), outline_col);
+                painter.galley(tier_pos + delta, g_tier_out.clone(), outline_col);
+            }
             painter.galley(sc_pos, g_sc, iv_color);
+            painter.galley(tier_pos, g_tier, tier_color);
         }
     }
 }
