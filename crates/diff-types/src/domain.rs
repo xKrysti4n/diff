@@ -2,6 +2,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::ChampionId;
 
+/// Public hosted meta backend serving the aggregated dataset from Cloudflare R2.
+pub const DEFAULT_META_SERVER_URL: &str = "https://getdiff.pages.dev";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum GameMode {
@@ -119,9 +122,20 @@ impl Default for UserConfig {
             close_ui_in_game: false,
             auto_update: true,
             favorite_champions: vec![ChampionId(103), ChampionId(266), ChampionId(222)],
-            meta_server_url: None,
+            meta_server_url: Some(DEFAULT_META_SERVER_URL.into()),
             feedback_webhook_url: None,
         }
+    }
+}
+
+impl UserConfig {
+    /// Returns the configured remote meta server, or the hosted default when unset/blank.
+    pub fn effective_meta_server_url(&self) -> &str {
+        self.meta_server_url
+            .as_deref()
+            .map(str::trim)
+            .filter(|url| !url.is_empty())
+            .unwrap_or(DEFAULT_META_SERVER_URL)
     }
 }
 

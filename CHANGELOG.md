@@ -13,6 +13,7 @@
   - Live **In-Game** Draft view powered by the Live Client Data API (`allPlayers` 5v5 rosters, game clock, level, KDA/CS telemetry, and owned item tracking with next-buy gold prompt).
 
 ### Changed
+- Desktop now connects to the hosted meta server at `https://getdiff.pages.dev` by default and reads its published Cloudflare R2 tier list and champion builds, with transparent fallback to local data when offline; the server URL remains overridable in Settings.
 - Enabled live League Client detection by default (`UserConfig::default().mock_mode = false`), added immediate LCU state re-sync when turning off Mock Mode, and added a quick **LCU detected · Go Live** switch in the Draft masthead.
 
 ### Fixed

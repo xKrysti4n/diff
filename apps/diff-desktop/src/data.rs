@@ -201,6 +201,7 @@ struct DesktopCoreRuntime {
 pub struct LocalCoreDataService {
     rt: tokio::sync::OnceCell<Arc<DesktopCoreRuntime>>,
     mayhem_official_online: bool,
+    use_remote_meta: bool,
 }
 
 impl LocalCoreDataService {
@@ -210,6 +211,7 @@ impl LocalCoreDataService {
         Self {
             rt: tokio::sync::OnceCell::new(),
             mayhem_official_online: true,
+            use_remote_meta: true,
         }
     }
 
@@ -224,6 +226,7 @@ impl LocalCoreDataService {
         Self {
             rt: tokio::sync::OnceCell::new(),
             mayhem_official_online: false,
+            use_remote_meta: false,
         }
     }
 
@@ -248,24 +251,27 @@ impl LocalCoreDataService {
         Self {
             rt: cell,
             mayhem_official_online: true,
+            use_remote_meta: true,
         }
     }
 
     async fn runtime(&self) -> Result<&Arc<DesktopCoreRuntime>, String> {
         let mayhem_official_online = self.mayhem_official_online;
+        let use_remote_meta = self.use_remote_meta;
         self.rt
             .get_or_try_init(|| async move {
                 let runtime = tokio::task::spawn_blocking(move || {
                     let initial_cfg = ConfigStore::new().load();
                     let local_meta: Arc<dyn MetaDataProvider> =
                         Arc::new(LocalJsonMetaProvider::new());
-                    let meta_provider: Arc<dyn MetaDataProvider> =
-                        match initial_cfg.meta_server_url.as_deref() {
-                            Some(url) if !url.trim().is_empty() => {
-                                Arc::new(RemoteApiProvider::new(url, local_meta))
-                            }
-                            _ => local_meta,
-                        };
+                    let meta_provider: Arc<dyn MetaDataProvider> = if use_remote_meta {
+                        Arc::new(RemoteApiProvider::new(
+                            initial_cfg.effective_meta_server_url(),
+                            local_meta,
+                        ))
+                    } else {
+                        local_meta
+                    };
                     let asset_store = Arc::new(DDragonAssetStore::new());
                     let mock = Arc::new(MockLeagueAdapter::new());
                     let lcu = LcuHandle::new();

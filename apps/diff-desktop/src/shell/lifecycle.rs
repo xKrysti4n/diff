@@ -152,7 +152,7 @@ impl DiffDesktopShell {
                             }
                             view.cache_status = cache;
                             if let Some(c) = cfg {
-                                let meta_val = c.meta_server_url.clone().unwrap_or_default();
+                                let meta_val = c.effective_meta_server_url().to_string();
                                 let hook_val = c.feedback_webhook_url.clone().unwrap_or_default();
                                 view.settings_meta_url_input.update(cx, |st, cx| {
                                     st.set_value(meta_val, window, cx);

@@ -486,7 +486,7 @@ impl DiffDesktopShell {
                                     .text_size(px(12.0))
                                     .font_weight(gpui::FontWeight::MEDIUM)
                                     .text_color(c(0xe4e4e7))
-                                    .child("Remote Meta Server URL (diff-server)"),
+                                    .child("Remote Meta Server URL (defaults to getdiff.pages.dev)"),
                             )
                             .child(
                                 input_box()

@@ -137,7 +137,7 @@ cargo build-bundle
 <summary><b>Optional Meta Backend (<code>diff-server</code>)</b></summary>
 <br>
 
-`diff` works out of the box with local & remote datasets, and also includes an optional self-hostable Axum + SQLite aggregator in [`crates/diff-server`](./crates/diff-server):
+`diff` works out of the box with the hosted meta API at `https://getdiff.pages.dev` (published from `meta-dataset.json` to Cloudflare R2), falling back transparently to local data when the server is unreachable or lacks a mode/champion. Override the server URL in **Settings → Remote Meta Server URL**, and optionally self-host the Axum + SQLite aggregator in [`crates/diff-server`](./crates/diff-server):
 
 ```powershell
 # Start the HTTP meta server

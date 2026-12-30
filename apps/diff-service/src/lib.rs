@@ -77,13 +77,10 @@ impl ServiceState {
     pub fn new(shutdown_tx: watch::Sender<bool>) -> Arc<Self> {
         let initial_cfg = ConfigStore::new().load();
         let local_meta: Arc<dyn MetaDataProvider> = Arc::new(LocalJsonMetaProvider::new());
-        let meta_provider: Arc<dyn MetaDataProvider> = match initial_cfg.meta_server_url.as_deref()
-        {
-            Some(url) if !url.trim().is_empty() => {
-                Arc::new(RemoteApiProvider::new(url, local_meta))
-            }
-            _ => local_meta,
-        };
+        let meta_provider: Arc<dyn MetaDataProvider> = Arc::new(RemoteApiProvider::new(
+            initial_cfg.effective_meta_server_url(),
+            local_meta,
+        ));
         let asset_store = Arc::new(DDragonAssetStore::new());
         let mock = Arc::new(MockLeagueAdapter::new());
         let lcu = LcuHandle::new();

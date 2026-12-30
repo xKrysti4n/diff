@@ -55,3 +55,18 @@ impl Default for ConfigStore {
         Self::new()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn effective_meta_server_url_defaults_to_hosted_server() {
+        let mut cfg = UserConfig::default();
+        assert_eq!(cfg.effective_meta_server_url(), "https://getdiff.pages.dev");
+        cfg.meta_server_url = Some("  ".into());
+        assert_eq!(cfg.effective_meta_server_url(), "https://getdiff.pages.dev");
+        cfg.meta_server_url = Some("http://127.0.0.1:3080".into());
+        assert_eq!(cfg.effective_meta_server_url(), "http://127.0.0.1:3080");
+    }
+}
