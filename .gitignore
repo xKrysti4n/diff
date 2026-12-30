@@ -8,6 +8,7 @@
 diff-server.db
 diff-server.db-*
 meta-dataset.json
+opgg-sample.json
 
 # Secrets
 .env

@@ -8,6 +8,7 @@
 //!   `cargo run -p diff-server -- --sync-tencent`
 
 mod aggregator;
+mod opgg;
 mod riot_collector;
 mod riot_models;
 mod tencent_collector;
@@ -291,11 +292,14 @@ async fn main() -> Result<()> {
         )
         .init();
 
+    let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|a| a == "--sync-opgg") {
+        return opgg::sync().await;
+    }
     let db_path = std::env::var("DIFF_SERVER_DB").unwrap_or_else(|_| "diff-server.db".into());
     let db = init_db(&db_path)?;
     let initial_snap = load_snapshot(&db).unwrap_or_default();
 
-    let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|a| a == "--export") {
         let snapshot = load_snapshot(&db)?;
         std::fs::write(

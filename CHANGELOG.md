@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Added
+- `diff-server --sync-opgg` exports Ranked Solo/Duo and ARAM rankings and builds from OP.GG, with a separate single-champion sample mode.
 - `diff-server --sync-tencent` stores Tencent 101 Summoner's Rift rankings and champion builds/runes/spells/skills/matchups in SQLite (`tencent_rankings`, `tencent_champion_payloads`, `tencent_meta`) and exports the aggregated `meta-dataset.json`; `--export` and the HTTP server prefer the stored Tencent snapshot when present.
 - Draft keeps team rosters and damage estimates visible in Picks, Builds and In-game. Compare projected picks, filter by matchup and sync the displayed item order.
 - Standalone Draft preview with simulated picks, a Patyna match header, pick impact comparisons and the shared Builds editor. Run `cargo run --locked -p diff-desktop --example draft-preview --features draft-preview` without connecting to League.
