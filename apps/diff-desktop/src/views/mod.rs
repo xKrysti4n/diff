@@ -2,6 +2,8 @@ pub mod augments;
 pub mod builds;
 pub mod chrome;
 pub mod draft_deck;
+#[cfg(feature = "draft-preview")]
+pub mod draft_preview;
 pub mod overlays;
 pub mod settings;
 pub mod shared;

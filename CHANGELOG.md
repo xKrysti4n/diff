@@ -3,6 +3,8 @@
 ## Unreleased
 
 ### Added
+- Draft keeps team rosters and damage estimates visible in Picks, Builds and In-game. Compare projected picks, filter by matchup and sync the displayed item order.
+- Standalone Draft preview with simulated picks, a Patyna match header, pick impact comparisons and the shared Builds editor. Run `cargo run --locked -p diff-desktop --example draft-preview --features draft-preview` without connecting to League.
 - End-to-end live League Client & Live Client Data integration for the **Draft** view:
   - Live LCU phase tracking (`Planning`, `Banning`, `Picking`, `Finalization`) with automatic Draft tab progression, countdown timer, active-turn indicators, and hover vs lock-in differentiation.
   - Explicit live Champ Select actions directly from Draft (**Hover / Ban**, **Hover / Lock in** on your turn, and **ARAM / ARAM Mayhem bench swap**) routed through `diff-service` UI IPC (`ChampSelectAction`, `BenchSwap`).

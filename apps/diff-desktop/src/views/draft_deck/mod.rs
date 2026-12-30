@@ -1,16 +1,4 @@
-//! Draft / In-Game view — Patyna design system (V4 prototype implemented natively in GPUI).
-//!
-//! Layout structure:
-//! - Unified animated Patyna landscape backdrop (shared with Tier List and Builds)
-//! - Clean Patyna masthead over the landscape (mode/role kicker, phase title, quick actions)
-//! - Framed Patyna `.sheet` card:
-//!   - `.tools` toolbar: Bans | Picks | Setup | In-game + mode/role + practice controls
-//!   - Pinned top 5v5 Team Lineup bar (clickable ally slots to suggest picks, enemy slots, bans)
-//!   - Persistent Win Probability bar (always visible across Bans, Picks, Setup, Items, In-game)
-//!   - Phase content:
-//!     - Bans / Picks / Ally Suggestions: Splash-art Hero card + Blitz-style 4-col candidate cards
-//!     - Setup: Native Patyna Builds Overview (3-col Trio) & Items (6-col Shop) + Sync CTA
-//!     - In-game: Matchup hero plan + customized Runes/Spells + Build Path + Teamfight profile
+//! Draft keeps team rosters and estimates visible while the active phase scrolls.
 
 mod deck;
 mod lineup;
@@ -32,9 +20,9 @@ use gpui::{
 use gpui_component::input::Input;
 use gpui_component::scroll::Scrollbar;
 
-use crate::data::{fmt_delta, fmt_pct, mode_label, role_label, tier_label};
+use crate::data::{fmt_pct, mode_label, role_label, tier_label};
 use crate::models::{
-    DraftCandidate, DraftPhaseTab, DraftPickerTarget, DraftSetupTab, PaletteMode,
+    DraftCandidate, DraftPhaseTab, DraftPickerTarget, DraftSetupTab, DraftSort, PaletteMode,
     create_empty_draft, create_sample_draft, draft_view_candidates, map_team_to_five_roles,
     role_column_index,
 };
@@ -146,7 +134,6 @@ impl DiffDesktopShell {
             .and_then(|s| s.champion_id)
             .or(self.draft.local_champion);
         let local_slot_locked = local_slot.is_some_and(|s| s.completed && s.champion_id.is_some());
-        let active_slot_champ = active_slot.and_then(|s| s.champion_id);
         let active_slot_locked =
             active_slot.is_some_and(|s| s.completed && s.champion_id.is_some());
 
@@ -163,6 +150,52 @@ impl DiffDesktopShell {
             None
         };
 
+        let matchup_key = enemy_lane_champ
+            .as_ref()
+            .map(|enemy| (self.draft.mode, matchup_role, enemy.id));
+        if self.draft_matchup_key != matchup_key {
+            self.draft_matchup_key = matchup_key;
+            self.draft_matchups.clear();
+            if self.draft_sort == DraftSort::Counter {
+                self.draft_sort = DraftSort::Fit
+            }
+            if let Some((mode, role, id)) = matchup_key {
+                let backend = self.backend.clone();
+                let rt = self.rt.clone();
+                cx.spawn(async move |this, cx| {
+                    if let Ok(Ok(build)) = rt
+                        .spawn(
+                            async move { backend.get_champion_build(id, mode, Some(role)).await },
+                        )
+                        .await
+                    {
+                        let _ = this.update(cx, |view, cx| {
+                            if view.draft_matchup_key == matchup_key {
+                                view.draft_matchups = build.matchups;
+                                cx.notify();
+                            }
+                        });
+                    }
+                })
+                .detach();
+            }
+        }
+        if !for_ban {
+            match self.draft_sort {
+                DraftSort::Fit => {}
+                DraftSort::Meta => candidates.sort_by(|a, b| b.win_rate.total_cmp(&a.win_rate)),
+                DraftSort::Counter => {
+                    let rates: std::collections::HashMap<_, _> = self
+                        .draft_matchups
+                        .iter()
+                        .map(|m| (m.opponent_id, m.win_rate))
+                        .collect();
+                    candidates.retain(|c| rates.contains_key(&c.champion_id));
+                    candidates
+                        .sort_by(|a, b| rates[&a.champion_id].total_cmp(&rates[&b.champion_id]));
+                }
+            }
+        }
         let selected_id_pref = if for_ban {
             self.draft_selected_ban
         } else if helping_ally {
@@ -177,7 +210,16 @@ impl DiffDesktopShell {
 
         // Resolve the local player's champion for Setup / In-game / Quick Setup
         let local_champ_id = local_slot_champ
+            .filter(|_| local_slot_locked)
+            .or_else(|| {
+                if effective_phase == DraftPhaseTab::Pick && !helping_ally {
+                    selected_candidate.as_ref().map(|c| c.champion_id)
+                } else {
+                    None
+                }
+            })
             .or(self.draft_selected_champ)
+            .or(local_slot_champ)
             .or_else(|| {
                 if !for_ban && !helping_ally {
                     selected_candidate.as_ref().map(|c| c.champion_id)
@@ -200,11 +242,7 @@ impl DiffDesktopShell {
             self.load_draft_build(local_champ_id, cx);
         }
 
-        let is_active_locked = !for_ban
-            && active_slot_locked
-            && selected_candidate
-                .as_ref()
-                .is_some_and(|c| Some(c.champion_id) == active_slot_champ);
+        let is_active_locked = !for_ban && active_slot_locked;
 
         let effective_delta = match effective_phase {
             DraftPhaseTab::Ban => 0.0,
@@ -265,7 +303,9 @@ impl DiffDesktopShell {
         let vp_w = self.last_width;
         let show_valleys = vp_w >= 1400.0;
         let geom = patyna_backdrop_geometry(vp_w);
-        let pad = if show_valleys {
+        let pad = if vp_w < 1190. {
+            6.
+        } else if show_valleys {
             0.0
         } else if vp_w > 1010.0 {
             24.0
@@ -279,8 +319,8 @@ impl DiffDesktopShell {
         } else {
             vp_w
         };
-        let compact = vp_w < 1080.0;
-        let wide = vp_w >= 1400.0;
+        let compact = center_w - pad * 2. < 1190.;
+        let wide = center_w - pad * 2. >= 1420.;
 
         let state = self.compute_draft_state(cx);
 
@@ -291,7 +331,8 @@ impl DiffDesktopShell {
         let toolbar = self.df_render_toolbar(&state, compact, cx);
 
         // ── Pinned Top Lineup + Optional ARAM Bench + Persistent Win Probability Bar ──
-        let lineup_bar = self.df_render_lineup_bar(&state, compact, cx);
+        let left = self.df_render_team(&state, compact, false, cx);
+        let right = self.df_render_team(&state, compact, true, cx);
         let bench_bar = self.df_render_bench_bar(&state, cx);
         let win_bar = self.df_render_win_bar(&state, compact);
 
@@ -330,27 +371,35 @@ impl DiffDesktopShell {
             .flex()
             .flex_col()
             .child(toolbar)
-            .child(lineup_bar)
             .when_some(bench_bar, |el, b| el.child(b))
             .child(win_bar)
             .child(
                 div()
-                    .relative()
+                    .flex()
                     .flex_1()
                     .min_h_0()
-                    .w_full()
-                    .overflow_hidden()
+                    .gap(px(8.))
+                    .child(left)
                     .child(
                         div()
-                            .id("draft-patyna-scroll")
-                            .size_full()
-                            .overflow_y_scroll()
-                            .track_scroll(&self.draft_scroll)
-                            .flex()
-                            .flex_col()
-                            .child(body),
+                            .relative()
+                            .flex_1()
+                            .min_h_0()
+                            .w_full()
+                            .overflow_hidden()
+                            .child(
+                                div()
+                                    .id("draft-patyna-scroll")
+                                    .size_full()
+                                    .overflow_y_scroll()
+                                    .track_scroll(&self.draft_scroll)
+                                    .flex()
+                                    .flex_col()
+                                    .child(body),
+                            )
+                            .child(Scrollbar::vertical(&self.draft_scroll)),
                     )
-                    .child(Scrollbar::vertical(&self.draft_scroll)),
+                    .child(right),
             )
             .child(action_bar);
 
@@ -684,7 +733,7 @@ impl DiffDesktopShell {
         let tabs = [
             (DraftPhaseTab::Ban, "Bans"),
             (DraftPhaseTab::Pick, "Picks"),
-            (DraftPhaseTab::Build, "Setup"),
+            (DraftPhaseTab::Build, "Builds"),
             (DraftPhaseTab::InGame, "In-game"),
         ];
 
@@ -720,6 +769,7 @@ impl DiffDesktopShell {
                     .hover(|s| s.text_color(c(PATYNA_TEXT_PRIMARY)))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.draft_phase_tab = tab;
+                        this.draft_scroll.set_offset(point(px(0.), px(0.)));
                         this.draft_active_role = this.draft_local_role;
                         this.draft_ally_selected_champ = None;
                         this.draft_pool_only = false;
@@ -901,7 +951,7 @@ impl DiffDesktopShell {
                             "Your turn to pick — hover or lock in {cname} directly in League Client."
                         )
                     } else {
-                        format!("Draft estimate with {cname} · pp = estimated percentage-point shift.")
+                        format!("Heuristic estimate with {cname} · pp = estimated percentage-point shift.")
                     }
                 }
                 DraftPhaseTab::Build => {
@@ -927,7 +977,7 @@ impl DiffDesktopShell {
         ) {
             "/  Filter   ·   Esc  Clear"
         } else {
-            "Click any ally role above to suggest a pick"
+            "Click an ally role to suggest a pick"
         };
 
         div()

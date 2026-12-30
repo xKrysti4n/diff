@@ -2,7 +2,7 @@ use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 use diff_types::{
-    AppPhase, ChampionId, DraftSessionPhase, DraftState, FeedbackSubmission, GameMode, ItemId,
+    AppPhase, ChampionId, DraftSessionPhase, DraftState, FeedbackSubmission, GameMode,
     LiveGameState, MockScenario, RankTier, Role, RunePageSetup, TierListFilter, UserConfig,
 };
 use gpui::{Context, point, px};
@@ -275,6 +275,7 @@ impl DiffDesktopShell {
     pub fn clear_live_draft_session(&mut self, cx: &mut Context<Self>) {
         let was_live = self.draft_live_session_active || self.draft_live_roster_backup.is_some();
         self.draft_live_session_active = false;
+        self.draft_in_game = false;
         self.draft_last_session_phase = DraftSessionPhase::Unknown;
         self.draft_last_local_locked = false;
         self.draft_last_live_local_champ = None;
@@ -283,6 +284,12 @@ impl DiffDesktopShell {
         self.draft_action_pending = false;
         self.draft_sheet_synced = false;
         if was_live {
+            self.draft_build_seq = self.draft_build_seq.wrapping_add(1);
+            self.draft_analyze_seq = self.draft_analyze_seq.wrapping_add(1);
+            self.draft_build_loading = false;
+            self.draft_matchup_key = None;
+            self.draft_matchups.clear();
+            self.draft_sort = crate::models::DraftSort::Fit;
             self.draft_analyzed = None;
             self.draft_seeded = false;
             self.draft = create_empty_draft(self.config.preferred_mode);
@@ -299,6 +306,7 @@ impl DiffDesktopShell {
     }
 
     pub fn sync_live_draft(&mut self, live: DraftState, cx: &mut Context<Self>) {
+        self.draft_in_game = false;
         let is_new_session = !self.draft_live_session_active;
         let was_helping_ally = self.draft_active_role != self.draft_local_role;
 
@@ -320,6 +328,7 @@ impl DiffDesktopShell {
             && let Some(next_tab) = auto_phase_tab_for_session(&live)
         {
             self.draft_phase_tab = next_tab;
+            self.draft_scroll.set_offset(point(px(0.), px(0.)));
             if next_tab == DraftPhaseTab::Build {
                 self.draft_active_role = self.draft_local_role;
                 self.draft_ally_selected_champ = None;
@@ -374,9 +383,8 @@ impl DiffDesktopShell {
     }
 
     pub fn sync_live_ingame(&mut self, live: &LiveGameState, cx: &mut Context<Self>) {
-        let first_ingame = !self.draft_live_session_active
-            || self.draft_phase_tab != DraftPhaseTab::InGame
-            || self.draft_live_roster_backup.is_none();
+        let first_ingame = !self.draft_in_game;
+        self.draft_in_game = true;
 
         self.draft_live_session_active = true;
         self.draft_seeded = true;
@@ -493,6 +501,11 @@ impl DiffDesktopShell {
         self.draft_local_build_champ = Some(cid);
         self.draft_build_loading = true;
         if !same_champ {
+            self.draft_build = None;
+            self.champ_saved_routes.clear();
+            self.champ_undo_stack.clear();
+            self.champ_redo_stack.clear();
+            self.champ_selected_opponent = None;
             // Reset per-champion build customizations only when switching to a different champion
             self.champ_selected_core_idx = 0;
             self.champ_custom_perks = None;
@@ -535,7 +548,7 @@ impl DiffDesktopShell {
     }
 
     pub(crate) fn sync_draft_setup(&mut self, cx: &mut Context<Self>) {
-        if self.draft_sheet_syncing {
+        if self.draft_sheet_syncing || self.draft_build_loading {
             return;
         }
         let Some(build) = self.draft_build.clone() else {
@@ -559,17 +572,14 @@ impl DiffDesktopShell {
             raw_spells,
             self.champ_swap_spells_df,
         ));
-        let core_items: Option<Vec<ItemId>> = if self.champ_custom_route.iter().any(Option::is_some)
-        {
-            let custom: Vec<_> = self.champ_custom_route.into_iter().flatten().collect();
-            if custom.is_empty() {
-                Self::selected_core_items(&build, self.champ_selected_core_idx)
-            } else {
-                Some(custom)
-            }
-        } else {
-            Self::selected_core_items(&build, self.champ_selected_core_idx)
-        };
+        let choices = crate::views::builds::model::build_choices(&build);
+        let slots = crate::views::builds::model::effective_six_slots(
+            &build,
+            choices.get(self.champ_selected_core_idx),
+            &self.champ_custom_route,
+        );
+        let items: Vec<_> = slots.into_iter().flatten().collect();
+        let core_items = (!items.is_empty()).then_some(items);
         let cid = build.champion_id;
         let mode = Some(build.mode);
         let role = build.role;

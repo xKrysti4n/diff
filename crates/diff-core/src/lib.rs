@@ -20,7 +20,7 @@ pub use augments::{
 pub use bus::EventBus;
 pub use catalog::{DDragonAssetStore, fallback_augments, fallback_catalog};
 pub use config::{ConfigStore, app_data_dir};
-pub use draft::{DraftEngine, compute_damage_profile, infer_primary_role};
+pub use draft::{DraftEngine, compute_damage_profile, damage_for_champions, infer_primary_role};
 pub use error::CoreError;
 pub use mayhem_official::{MayhemOfficialBuild, MayhemOfficialStore};
 pub use meta_local::LocalJsonMetaProvider;

@@ -1072,6 +1072,13 @@ fn infer_fallback_tier(wr: f32) -> Tier {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum DraftSort {
+    Fit,
+    Meta,
+    Counter,
+}
+
 pub fn draft_view_candidates(
     view_draft: &DraftState,
     tier_entries: &[TierListEntry],
@@ -1123,8 +1130,8 @@ pub fn draft_view_candidates(
                 continue;
             }
             let te = tier_map.get(&rec.champion_id).copied();
-            let pred_wr = te.map(|t| t.win_rate).unwrap_or(51.0);
-            let est_delta = (((pred_wr - 49.8).clamp(-3.0, 4.2)) * 10.0).round() / 10.0;
+            let pred_wr = te.map(|t| t.win_rate).unwrap_or(rec.predicted_win_rate);
+            let est_delta = rec.predicted_win_rate - view_draft.win_probability.unwrap_or(50.);
             seen.insert(rec.champion_id);
             out.push(DraftCandidate {
                 champion_id: rec.champion_id,
@@ -1144,12 +1151,9 @@ pub fn draft_view_candidates(
                     )
                 },
             });
-            if out.len() >= 12 {
-                break;
-            }
         }
 
-        if out.len() < 12 {
+        {
             let mut sorted_tier: Vec<&TierListEntry> = tier_entries
                 .iter()
                 .filter(|e| !unavailable.contains(&e.champion_id) && !seen.contains(&e.champion_id))
@@ -1165,12 +1169,9 @@ pub fn draft_view_candidates(
                 sb.total_cmp(&sa)
             });
             for te in sorted_tier {
-                if out.len() >= 12 {
-                    break;
-                }
                 let rec = rec_by_id.get(&te.champion_id).copied();
                 let wr = te.win_rate;
-                let est_delta = (((wr - 49.4) * 0.72).clamp(-2.5, 3.8) * 10.0).round() / 10.0;
+                let est_delta = 0.0;
                 seen.insert(te.champion_id);
                 out.push(DraftCandidate {
                     champion_id: te.champion_id,
@@ -1191,7 +1192,12 @@ pub fn draft_view_candidates(
                 });
             }
         }
-        out.sort_by(|a, b| b.delta.total_cmp(&a.delta));
+        out.sort_by(|a, b| {
+            b.delta
+                .total_cmp(&a.delta)
+                .then_with(|| b.in_pool.cmp(&a.in_pool))
+                .then_with(|| b.win_rate.total_cmp(&a.win_rate))
+        });
     } else {
         let mut banned: HashSet<ChampionId> = HashSet::new();
         banned.extend(view_draft.ally_bans.iter().copied());
@@ -1211,7 +1217,7 @@ pub fn draft_view_candidates(
             let sb = b.ban_rate * 0.7 + (b.win_rate - 48.0) * 2.2;
             sb.total_cmp(&sa)
         });
-        for e in sorted.into_iter().take(12) {
+        for e in sorted {
             let threat_wr = e.win_rate;
             let your_expected = ((100.0 - threat_wr) * 10.0).round() / 10.0;
             let cname = catalog
@@ -1515,6 +1521,22 @@ mod draft_v4_tests {
             matches: 5000,
             counters: Vec::new(),
             trend: 0,
+        }
+    }
+
+    #[test]
+    fn search_includes_candidates_outside_first_twelve() {
+        let catalog = test_catalog();
+        let draft = create_empty_draft(GameMode::RankedSolo);
+        let mut entries: Vec<_> = (200..216)
+            .map(|id| tier_entry(id, Tier::S, 54., 10., 20.))
+            .collect();
+        entries.push(tier_entry(103, Tier::A, 48., 2., 1.));
+        for ban in [false, true] {
+            let found =
+                draft_view_candidates(&draft, &entries, &[], &catalog, "Ahri", ban, Role::Mid);
+            assert_eq!(found.len(), 1);
+            assert_eq!(found[0].champion_id, ChampionId(103));
         }
     }
 

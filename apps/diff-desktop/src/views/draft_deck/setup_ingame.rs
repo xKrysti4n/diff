@@ -119,6 +119,53 @@ impl DiffDesktopShell {
                 )
             });
 
+        let sub_tabs = sub_tabs.when_some(
+            state
+                .enemy_lane_champ
+                .as_ref()
+                .and_then(|enemy| build.matchups.iter().find(|m| m.opponent_id == enemy.id)),
+            |el, m| {
+                let suggested =
+                    crate::views::builds::model::suggested_variant_for_matchup(m, &choices);
+                el.child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(c(PATYNA_TEXT_SECONDARY))
+                        .child(format!("{} WR / {} games", fmt_pct(m.win_rate), m.matches)),
+                )
+                .children(
+                    [(0, "Standard"), (suggested, "Matchup")]
+                        .map(|(index, name)| {
+                            div()
+                                .id(name)
+                                .rounded(px(5.))
+                                .px(px(8.))
+                                .py(px(4.))
+                                .cursor_pointer()
+                                .text_size(px(12.))
+                                .text_color(c(if index == selected_idx {
+                                    PATYNA_ACCENT
+                                } else {
+                                    PATYNA_TEXT_SECONDARY
+                                }))
+                                .hover(|e| e.bg(c(PATYNA_HOVER)))
+                                .child(name)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    if this.champ_selected_core_idx != index {
+                                        this.champ_push_undo();
+                                        this.champ_remember_route();
+                                        this.champ_selected_core_idx = index;
+                                        this.champ_recall_route();
+                                        this.draft_sheet_synced = false;
+                                        cx.notify();
+                                    }
+                                }))
+                        })
+                        .into_iter()
+                        .take(if suggested == 0 { 0 } else { 2 }),
+                )
+            },
+        );
         let content = match active_tab {
             DraftSetupTab::Overview => self.bv_render_overview(
                 OverviewRenderCtx {
@@ -137,6 +184,7 @@ impl DiffDesktopShell {
 
         div()
             .w_full()
+            .flex_shrink_0()
             .flex()
             .flex_col()
             .child(sub_tabs)
@@ -978,59 +1026,6 @@ impl DiffDesktopShell {
             }
         };
 
-        // Bans strip in Picks (when desktop)
-        let bans_strip = if state.effective_phase == DraftPhaseTab::Pick && !compact {
-            let ally_bans = &self.draft.ally_bans;
-            let enemy_bans = &self.draft.enemy_bans;
-            if !ally_bans.is_empty() || !enemy_bans.is_empty() {
-                Some(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(6.0))
-                        .child(
-                            div()
-                                .font_family(FONT_MONO)
-                                .text_size(px(9.5))
-                                .text_color(c(PATYNA_TEXT_MUTED))
-                                .child("BANS"),
-                        )
-                        .children(ally_bans.iter().take(5).filter_map(|cid| {
-                            let ch = self.catalog.champions.get(cid)?;
-                            Some(game_icon(
-                                &self.image_cache,
-                                &self.rt,
-                                Some(&ch.icon_url),
-                                &ch.name,
-                                22.0,
-                                4.0,
-                                white_a(0.14),
-                                true,
-                                true,
-                            ))
-                        }))
-                        .children(enemy_bans.iter().take(5).filter_map(|cid| {
-                            let ch = self.catalog.champions.get(cid)?;
-                            Some(game_icon(
-                                &self.image_cache,
-                                &self.rt,
-                                Some(&ch.icon_url),
-                                &ch.name,
-                                22.0,
-                                4.0,
-                                c_alpha(RED_TEAM_HEX, 0.45),
-                                true,
-                                true,
-                            ))
-                        })),
-                )
-            } else {
-                None
-            }
-        } else {
-            None
-        };
-
         let phase_now = state.effective_phase;
         let sel_cand_id = state.selected_candidate.as_ref().map(|c| c.champion_id);
         let sel_cand_name = sel_cand_id
@@ -1132,7 +1127,14 @@ impl DiffDesktopShell {
             .gap(px(12.0))
             .child(left_content)
             .child(div().flex_1())
-            .when_some(bans_strip, |el, b| el.child(b))
+            .when(phase_now == DraftPhaseTab::Pick && !compact, |el| {
+                el.child(
+                    div()
+                        .text_size(px(13.))
+                        .text_color(c(PATYNA_TEXT_PRIMARY))
+                        .child(sel_cand_name),
+                )
+            })
             .when_some(hover_btn, |el, h| el.child(h))
             .child(
                 div()
@@ -1159,6 +1161,7 @@ impl DiffDesktopShell {
                             this.execute_draft_lcu_action(aid, cid, true, cx);
                             return;
                         }
+                        this.draft_scroll.set_offset(point(px(0.), px(0.)));
                         match phase_now {
                             DraftPhaseTab::Ban => {
                                 if !is_live

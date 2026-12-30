@@ -6,6 +6,13 @@ license.workspace = true
 authors.workspace = true
 default-run = "diff-desktop"
 
+[features]
+draft-preview = ["gpui_platform_windows/test-support"]
+
+[[example]]
+name = "draft-preview"
+required-features = ["draft-preview"]
+
 [dependencies]
 anyhow.workspace = true
 async-trait.workspace = true

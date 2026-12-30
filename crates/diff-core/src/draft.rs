@@ -148,10 +148,15 @@ impl DraftEngine {
         let ally_ids: Vec<ChampionId> = out
             .allies
             .iter()
-            .filter(|s| s.completed || !s.is_hovering)
+            .filter(|s| s.completed)
             .filter_map(|s| s.champion_id)
             .collect();
-        let enemy_ids: Vec<ChampionId> = out.enemies.iter().filter_map(|s| s.champion_id).collect();
+        let enemy_ids: Vec<ChampionId> = out
+            .enemies
+            .iter()
+            .filter(|s| s.completed)
+            .filter_map(|s| s.champion_id)
+            .collect();
 
         let ally_damage = idx.compute_damage_profile(&ally_ids);
         let enemy_damage = idx.compute_damage_profile(&enemy_ids);
@@ -193,6 +198,7 @@ impl DraftEngine {
         let bench_set: HashSet<ChampionId> = out.bench_champions.iter().copied().collect();
 
         let mut recs = Vec::with_capacity(catalog.champions.len());
+        let mut projected = ally_ids.clone();
         for champ in &catalog.champions {
             if is_aram_bench {
                 if !bench_set.contains(&champ.id) {
@@ -211,7 +217,7 @@ impl DraftEngine {
             }
 
             let in_pool = pool_set.contains(&champ.id);
-            let (score, pred_wr, reasons) = score_candidate(
+            let (score, reasons) = score_candidate(
                 champ,
                 ally_ids.len(),
                 &ally_damage,
@@ -220,6 +226,16 @@ impl DraftEngine {
                 in_pool,
             );
 
+            projected.push(champ.id);
+            let pred_wr = estimate_win_probability(
+                &projected,
+                &enemy_ids,
+                &idx.compute_damage_profile(&projected),
+                &enemy_damage,
+                idx.has_frontline(&projected),
+                enemy_has_frontline,
+            );
+            projected.pop();
             recs.push(DraftRecommendation {
                 champion_id: champ.id,
                 score,
@@ -230,7 +246,6 @@ impl DraftEngine {
         }
 
         recs.sort_by(|a, b| b.score.total_cmp(&a.score));
-        recs.truncate(15);
 
         out.ally_damage = Some(ally_damage);
         out.win_probability = Some(win_prob);
@@ -304,26 +319,26 @@ fn champion_damage_weights(champ: &ChampionSummary) -> (f32, f32, f32) {
 }
 
 pub fn compute_damage_profile(team: &[ChampionId], catalog: &StaticCatalog) -> DamageProfile {
-    if team.is_empty() {
-        return DamageProfile {
-            physical_pct: 50.0,
-            magic_pct: 45.0,
-            true_pct: 5.0,
-        };
-    }
+    damage_for_champions(
+        team.iter()
+            .filter_map(|id| catalog.champions.iter().find(|c| c.id == *id)),
+    )
+}
+
+pub fn damage_for_champions<'a>(
+    champions: impl Iterator<Item = &'a ChampionSummary>,
+) -> DamageProfile {
     let mut phys = 0.0f32;
     let mut magic = 0.0f32;
     let mut true_dmg = 0.0f32;
     let mut count = 0.0f32;
 
-    for id in team {
-        if let Some(c) = catalog.champions.iter().find(|c| c.id == *id) {
-            let (p, m, t) = champion_damage_weights(c);
-            phys += p;
-            magic += m;
-            true_dmg += t;
-            count += 1.0;
-        }
+    for c in champions {
+        let (p, m, t) = champion_damage_weights(c);
+        phys += p;
+        magic += m;
+        true_dmg += t;
+        count += 1.0;
     }
     if count == 0.0 {
         return DamageProfile {
@@ -400,23 +415,20 @@ fn score_candidate(
     ally_has_frontline: bool,
     enemy_has_tank: bool,
     in_pool: bool,
-) -> (f32, f32, Vec<String>) {
+) -> (f32, Vec<String>) {
     let mut score = 74.0f32 + base_champ_delta(champ.id) * 3.0;
-    let mut pred_wr = 50.5f32 + base_champ_delta(champ.id);
     let mut reasons = Vec::new();
 
     let (p, m, _) = champion_damage_weights(champ);
     if ally_count > 0 {
         if ally_dmg.physical_pct >= 62.0 && m >= 0.65 {
             score += 8.5;
-            pred_wr += 1.6;
             reasons.push(format!(
                 "Balances AD-heavy ally comp ({:.0}% AD)",
                 ally_dmg.physical_pct
             ));
         } else if ally_dmg.magic_pct >= 62.0 && p >= 0.65 {
             score += 8.5;
-            pred_wr += 1.6;
             reasons.push(format!(
                 "Adds physical DPS to AP-heavy comp ({:.0}% AP)",
                 ally_dmg.magic_pct
@@ -427,19 +439,16 @@ fn score_candidate(
     let is_frontline = champ.tags.iter().any(|t| t == "Tank" || t == "Fighter");
     if ally_count >= 2 && !ally_has_frontline && is_frontline {
         score += 7.0;
-        pred_wr += 1.3;
         reasons.push("Provides needed frontline & engage".into());
     }
 
     if enemy_has_tank && champ.tags.iter().any(|t| t == "Marksman" || t == "Fighter") {
         score += 4.5;
-        pred_wr += 0.9;
         reasons.push("Strong sustained DPS into enemy frontline".into());
     }
 
     if in_pool {
         score += 6.5;
-        pred_wr += 1.1;
         reasons.push("In your Champion Pool (comfort priority)".into());
     }
 
@@ -450,7 +459,7 @@ fn score_candidate(
         ));
     }
 
-    (score.clamp(50.0, 99.5), pred_wr.clamp(45.0, 59.5), reasons)
+    (score.clamp(50.0, 99.5), reasons)
 }
 
 #[cfg(test)]
@@ -509,6 +518,14 @@ mod tests {
         // Ahri (AP + in champion pool) should rank at the top!
         assert_eq!(analyzed.recommendations[0].champion_id, ChampionId(103));
         assert!(analyzed.recommendations[0].in_champion_pool);
+        let mut locked = draft.clone();
+        locked.allies[2].champion_id = Some(ChampionId(103));
+        locked.allies[2].completed = true;
+        let after = DraftEngine::analyze(&locked, &catalog, &[], Some(Role::Mid));
+        assert_eq!(
+            Some(analyzed.recommendations[0].predicted_win_rate),
+            after.win_probability
+        );
     }
 
     #[test]

@@ -123,6 +123,9 @@ pub struct DiffDesktopShell {
     pub(crate) draft_seeded: bool,
     pub(crate) draft_phase_tab: DraftPhaseTab,
     pub(crate) draft_setup_tab: crate::models::DraftSetupTab,
+    pub(crate) draft_sort: crate::models::DraftSort,
+    pub(crate) draft_matchup_key: Option<(GameMode, Role, ChampionId)>,
+    pub(crate) draft_matchups: Vec<diff_types::MatchupEntry>,
     pub(crate) draft_pool_only: bool,
     pub(crate) draft_local_role: Role,
     pub(crate) draft_active_role: Role,
@@ -142,6 +145,7 @@ pub struct DiffDesktopShell {
     pub(crate) draft_tier_seq: u64,
     pub(crate) draft_build_seq: u64,
     pub(crate) draft_tier_loaded_key: Option<(GameMode, Option<Role>)>,
+    pub(crate) draft_in_game: bool,
     pub(crate) draft_live_session_active: bool,
     pub(crate) draft_last_session_phase: DraftSessionPhase,
     pub(crate) draft_last_local_locked: bool,
@@ -196,6 +200,19 @@ impl DiffDesktopShell {
         launch: ShellLaunchOptions,
         window: &mut Window,
         cx: &mut Context<Self>,
+    ) -> Self {
+        Self::with_startup(backend, rt, image_cache, launch, window, cx, true)
+    }
+
+    // The standalone draft preview supplies its own fixtures and never starts a tray or session.
+    pub(crate) fn with_startup(
+        backend: Arc<dyn DesktopBackend>,
+        rt: tokio::runtime::Handle,
+        image_cache: Arc<SharedImageCache>,
+        launch: ShellLaunchOptions,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        bootstrap: bool,
     ) -> Self {
         let ShellLaunchOptions {
             initial_tab,
@@ -420,7 +437,7 @@ impl DiffDesktopShell {
         let patyna_backdrop =
             cx.new(|_| PatynaBackdropView::new(Arc::clone(&scene.prepared), raw_hwnd, rt.clone()));
 
-        let (tray, tray_rx) = if raw_hwnd != 0 {
+        let (tray, tray_rx) = if bootstrap && raw_hwnd != 0 {
             if backend.is_remote_service() {
                 // Production topology: diff-service owns the sole system tray icon.
                 // Apply our native window icon and let closing the window release GPUI resources.
@@ -539,6 +556,9 @@ impl DiffDesktopShell {
             draft_seeded: false,
             draft_phase_tab: DraftPhaseTab::Pick,
             draft_setup_tab: crate::models::DraftSetupTab::Overview,
+            draft_sort: crate::models::DraftSort::Fit,
+            draft_matchup_key: None,
+            draft_matchups: Vec::new(),
             draft_pool_only: false,
             draft_local_role: Role::Mid,
             draft_active_role: Role::Mid,
@@ -558,6 +578,7 @@ impl DiffDesktopShell {
             draft_tier_seq: 0,
             draft_build_seq: 0,
             draft_tier_loaded_key: None,
+            draft_in_game: false,
             draft_live_session_active: false,
             draft_last_session_phase: DraftSessionPhase::Unknown,
             draft_last_local_locked: false,
@@ -590,6 +611,9 @@ impl DiffDesktopShell {
         };
 
         app.spawn_image_cache_listener(cx);
+        if !bootstrap {
+            return app;
+        }
         if let Some(rx) = tray_rx {
             app.spawn_tray_listener(rx, cx);
         }
