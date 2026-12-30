@@ -4,10 +4,14 @@
 //! - Run HTTP server: `cargo run -p diff-server`
 //! - Run one-shot Riot API sync & export `meta-dataset.json`:
 //!   `RIOT_API_KEY=RGAPI-... cargo run -p diff-server -- --sync`
+//! - Run one-shot Tencent 101 Summoner's Rift sync & export `meta-dataset.json`:
+//!   `cargo run -p diff-server -- --sync-tencent`
 
 mod aggregator;
 mod riot_collector;
 mod riot_models;
+mod tencent_collector;
+mod tencent_models;
 
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
@@ -30,6 +34,8 @@ use tracing::{info, warn};
 use crate::aggregator::aggregate_from_db;
 use crate::riot_collector::{RiotCollector, SyncOptions, SyncReport};
 use crate::riot_models::SeedBracket;
+use crate::tencent_collector::{TencentCollector, TencentSyncOptions};
+use crate::tencent_models::{aggregate_tencent_from_db, init_schema as init_tencent_schema};
 
 struct ServerState {
     fallback: LocalJsonMetaProvider,
@@ -89,7 +95,17 @@ fn init_db(path: &str) -> Result<Connection> {
             crawled INTEGER NOT NULL DEFAULT 0
         );",
     )?;
+    init_tencent_schema(&conn)?;
     Ok(conn)
+}
+
+fn load_snapshot(conn: &Connection) -> Result<MetaSnapshot> {
+    if let Some(snapshot) = aggregate_tencent_from_db(conn)?
+        && (!snapshot.tier_lists.is_empty() || !snapshot.builds.is_empty())
+    {
+        return Ok(snapshot);
+    }
+    aggregate_from_db(conn)
 }
 
 async fn health(State(state): State<Arc<ServerState>>) -> Json<HealthResponse> {
@@ -253,7 +269,7 @@ async fn trigger_sync(
             .db
             .lock()
             .ok()
-            .and_then(|conn| aggregate_from_db(&conn).ok())
+            .and_then(|conn| load_snapshot(&conn).ok())
     };
     if let Some(snap) = next_snap {
         *state.snapshot.write().await = snap;
@@ -277,17 +293,18 @@ async fn main() -> Result<()> {
 
     let db_path = std::env::var("DIFF_SERVER_DB").unwrap_or_else(|_| "diff-server.db".into());
     let db = init_db(&db_path)?;
-    let initial_snap = aggregate_from_db(&db).unwrap_or_default();
+    let initial_snap = load_snapshot(&db).unwrap_or_default();
 
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|a| a == "--export") {
+        let snapshot = load_snapshot(&db)?;
         std::fs::write(
             "meta-dataset.json",
-            serde_json::to_string_pretty(&initial_snap)?,
+            serde_json::to_string_pretty(&snapshot)?,
         )?;
         info!(
-            builds = initial_snap.builds.len(),
-            matches = initial_snap.total_matches,
+            builds = snapshot.builds.len(),
+            matches = snapshot.total_matches,
             "Exported meta-dataset.json from SQLite"
         );
         return Ok(());
@@ -313,7 +330,7 @@ async fn main() -> Result<()> {
         info!(fetched, "Timeline backfill complete");
 
         let conn = db_mutex.lock().unwrap();
-        let snap = aggregate_from_db(&conn)?;
+        let snap = load_snapshot(&conn)?;
         std::fs::write("meta-dataset.json", serde_json::to_string_pretty(&snap)?)?;
         info!(
             builds = snap.builds.len(),
@@ -373,7 +390,7 @@ async fn main() -> Result<()> {
         info!(?report, "CLI Riot Match-V5 snowball sync complete");
 
         let conn = db_mutex.lock().unwrap();
-        let snap = aggregate_from_db(&conn)?;
+        let snap = load_snapshot(&conn)?;
         std::fs::write("meta-dataset.json", serde_json::to_string_pretty(&snap)?)?;
         info!(
             builds = snap.builds.len(),
@@ -405,21 +422,55 @@ async fn main() -> Result<()> {
         }
         return Ok(());
     }
+    if args.iter().any(|a| a == "--sync-tencent") {
+        let patch = std::env::var("TENCENT_PATCH")
+            .ok()
+            .filter(|value| !value.trim().is_empty());
+        let rank_tier: u32 = std::env::var("TENCENT_TIER")
+            .ok()
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(26);
+        let rate_ms: u64 = std::env::var("TENCENT_RATE_DELAY_MS")
+            .ok()
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(500);
+
+        let db_mutex = Mutex::new(db);
+        let collector = TencentCollector::new(rate_ms)?;
+        let opts = TencentSyncOptions {
+            patch,
+            rank_tier,
+            build_tier: 255,
+        };
+        let report = collector.sync(&db_mutex, &opts).await?;
+        info!(?report, "Tencent 101 Summoner's Rift sync complete");
+
+        let conn = db_mutex.lock().unwrap();
+        let snap = load_snapshot(&conn)?;
+        std::fs::write("meta-dataset.json", serde_json::to_string_pretty(&snap)?)?;
+        info!(
+            patch = %snap.patch,
+            builds = snap.builds.len(),
+            matches = snap.total_matches,
+            "Exported meta-dataset.json from Tencent 101 data"
+        );
+        return Ok(());
+    }
 
     let port: u16 = std::env::var("DIFF_SERVER_PORT")
         .ok()
         .and_then(|s| s.parse().ok())
         .unwrap_or(3080);
 
-    if initial_snap.total_matches == 0 {
+    if initial_snap.total_matches == 0 && initial_snap.builds.is_empty() {
         warn!(
-            "SQLite match_samples is empty — serving fallback data until /v1/sync or --sync is run"
+            "SQLite meta store is empty — serving fallback data until /v1/sync, --sync or --sync-tencent is run"
         );
     } else {
         info!(
             matches = initial_snap.total_matches,
             builds = initial_snap.builds.len(),
-            "Loaded aggregated Riot Match-V5 meta from SQLite"
+            "Loaded aggregated meta snapshot from SQLite"
         );
     }
 

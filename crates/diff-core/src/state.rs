@@ -5,8 +5,8 @@ use diff_types::{
     AppEvent, AugmentId, AugmentRarity, AugmentRecommendation, CacheStatus, ChampionBuild,
     ChampionId, ChampionSummary, DraftState, GameMode, ItemBuildPath, ItemId, ItemSetBlockSetup,
     ItemSetSetup, MatchupEntry, OverlayAugmentEntry, OverlayItemEntry, OverlayPayload, Role,
-    RunePageSetup, StateSnapshot, StaticCatalog, SummonerSpellId, Tier, TierListEntry,
-    TierListFilter, UserConfig,
+    RunePageSetup, StateSnapshot, StaticCatalog, SummonerSpellId, TierListEntry, TierListFilter,
+    UserConfig,
 };
 use tokio::sync::RwLock;
 
@@ -150,114 +150,6 @@ impl AppCore {
         let mut entries = self.meta_provider.get_tier_list(filter).await?;
         let is_ranked = matches!(filter.mode, GameMode::RankedSolo | GameMode::Normal);
 
-        // Index live Meraki role playrates by (champion_id, role)
-        let play_rates: HashMap<(ChampionId, Role), f32> = catalog
-            .role_play_rates
-            .iter()
-            .map(|r| ((r.champion_id, r.role), r.play_rate))
-            .collect();
-
-        // Update existing entries with live Meraki play rates where available
-        if is_ranked {
-            for e in &mut entries {
-                if let Some(role) = e.role
-                    && let Some(&pr) = play_rates.get(&(e.champion_id, role))
-                {
-                    e.pick_rate = (pr * 10.0).round() / 10.0;
-                }
-            }
-        }
-
-        // Collect all real (champion_id, role) pairs from CommunityDragon recommended_runes + Meraki playrates
-        let existing: HashSet<(ChampionId, Option<Role>)> =
-            entries.iter().map(|e| (e.champion_id, e.role)).collect();
-
-        let mut cdragon_roles_by_champ: HashMap<ChampionId, Vec<Role>> = HashMap::new();
-        if is_ranked {
-            for rec in &catalog.recommended_runes {
-                if rec.map_id != 11 {
-                    continue;
-                }
-                if let Some(role) = parse_cdragon_position(&rec.position) {
-                    let list = cdragon_roles_by_champ.entry(rec.champion_id).or_default();
-                    if !list.contains(&role) {
-                        list.push(role);
-                    }
-                }
-            }
-            for rr in &catalog.role_play_rates {
-                if rr.play_rate >= 0.4 {
-                    let list = cdragon_roles_by_champ.entry(rr.champion_id).or_default();
-                    if !list.contains(&rr.role) {
-                        list.push(rr.role);
-                    }
-                }
-            }
-        }
-
-        for champ in &catalog.champions {
-            let roles_for_champ: Vec<Option<Role>> = if is_ranked {
-                match cdragon_roles_by_champ.get(&champ.id) {
-                    Some(rs) if !rs.is_empty() => rs.iter().copied().map(Some).collect(),
-                    _ => vec![Some(infer_primary_role(champ))],
-                }
-            } else {
-                vec![None]
-            };
-
-            for role_opt in roles_for_champ {
-                if existing.contains(&(champ.id, role_opt)) {
-                    continue;
-                }
-                if let Some(wanted_role) = filter.role
-                    && is_ranked
-                    && role_opt != Some(wanted_role)
-                {
-                    continue;
-                }
-
-                let live_pr = role_opt.and_then(|r| play_rates.get(&(champ.id, r)).copied());
-                let role_salt = role_opt.map(|r| r as u32 + 1).unwrap_or(0);
-                let seed = champ.id.0.wrapping_mul(2654435761)
-                    ^ (filter.mode as u32).wrapping_mul(97)
-                    ^ role_salt.wrapping_mul(31337);
-                let pr = live_pr.unwrap_or(1.2 + (((seed >> 6) % 75) as f32 / 10.0));
-                let wr = 48.2 + ((seed % 52) as f32 / 10.0); // 48.2% .. 53.3%
-                let br = if is_ranked {
-                    0.5 + (((seed >> 13) % 120) as f32 / 10.0)
-                } else {
-                    0.0
-                };
-                let matches = ((pr * 4200.0) as u32).max(1_800);
-                let tier = if wr >= 52.6 {
-                    Tier::SPlus
-                } else if wr >= 51.6 {
-                    Tier::S
-                } else if wr >= 50.4 {
-                    Tier::A
-                } else if wr >= 49.4 {
-                    Tier::B
-                } else if wr >= 48.6 {
-                    Tier::C
-                } else {
-                    Tier::D
-                };
-
-                let rounded_wr = (wr * 10.0).round() / 10.0;
-                entries.push(TierListEntry {
-                    champion_id: champ.id,
-                    role: role_opt,
-                    tier,
-                    win_rate: rounded_wr,
-                    pick_rate: (pr * 10.0).round() / 10.0,
-                    ban_rate: (br * 10.0).round() / 10.0,
-                    matches,
-                    counters: Vec::new(),
-                    trend: ((rounded_wr - 50.0) / 1.8).round().clamp(-3.0, 3.0) as i8,
-                });
-            }
-        }
-
         // Populate counters and trend for ranked entries when not provided by upstream
         if is_ranked {
             let champ_by_id: HashMap<ChampionId, &ChampionSummary> =
@@ -325,8 +217,8 @@ impl AppCore {
             .meta_provider
             .get_champion_build(champion_id, mode, role, &patch)
             .await?;
-        let was_real_snapshot = build.runes.name.starts_with("diff • Riot Meta #");
-        let snapshot_spells = build.summoner_spells;
+        let was_real_snapshot = build.runes.name.starts_with("diff • Riot Meta #")
+            || build.runes.name.starts_with("diff • CN Meta #");
         let was_standard_fallback = build.runes.name.contains("Standard #");
 
         // Apply real CommunityDragon recommended Rune Page & Summoner Spells (1:1 with Riot live meta)
@@ -357,7 +249,7 @@ impl AppCore {
                     .find(|r| r.champion_id == champion_id && r.map_id == target_map)
             });
 
-        if let Some(rec) = cdragon_rune {
+        if !was_real_snapshot && let Some(rec) = cdragon_rune {
             let champ_name = catalog
                 .champions
                 .iter()
@@ -379,22 +271,6 @@ impl AppCore {
             if rec.summoner_spell_ids.len() >= 2 {
                 build.summoner_spells = [rec.summoner_spell_ids[0], rec.summoner_spell_ids[1]];
             }
-        }
-
-        // Own timeline-derived ARAM Mayhem snapshots keep their spell pair; CDragon
-        // spells are only a fallback when no real snapshot exists.
-        if was_real_snapshot && mode == GameMode::AramMayhem {
-            build.summoner_spells = snapshot_spells;
-        }
-
-        // Update pick_rate from live Meraki role playrate if available
-        if let Some(r) = build.role
-            && let Some(rate) = catalog
-                .role_play_rates
-                .iter()
-                .find(|rr| rr.champion_id == champion_id && rr.role == r)
-        {
-            build.pick_rate = (rate.play_rate * 10.0).round() / 10.0;
         }
 
         // Replace generic AP fallback items with role- & archetype-accurate verified items
@@ -1218,4 +1094,252 @@ fn build_role_matchups(
             }
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use async_trait::async_trait;
+    use diff_types::{
+        BuildAnalytics, ChampionRoleRate, RankTier, RecommendedRuneEntry, RuneId, SkillKey, Tier,
+    };
+
+    struct StubMeta {
+        entries: Vec<TierListEntry>,
+        build: ChampionBuild,
+    }
+
+    #[async_trait]
+    impl MetaDataProvider for StubMeta {
+        async fn get_tier_list(
+            &self,
+            _filter: &TierListFilter,
+        ) -> Result<Vec<TierListEntry>, CoreError> {
+            Ok(self.entries.clone())
+        }
+
+        async fn get_champion_build(
+            &self,
+            _champion_id: ChampionId,
+            _mode: GameMode,
+            _role: Option<Role>,
+            _patch: &str,
+        ) -> Result<ChampionBuild, CoreError> {
+            Ok(self.build.clone())
+        }
+
+        async fn get_augment_tier_list(
+            &self,
+            _champion_id: Option<ChampionId>,
+        ) -> Result<Vec<AugmentRecommendation>, CoreError> {
+            Ok(Vec::new())
+        }
+    }
+
+    struct StubAssets {
+        catalog: StaticCatalog,
+    }
+
+    #[async_trait]
+    impl StaticAssetStore for StubAssets {
+        async fn load_catalog(
+            &self,
+            _force_refresh: bool,
+        ) -> Result<(StaticCatalog, CacheStatus), CoreError> {
+            Ok((
+                self.catalog.clone(),
+                CacheStatus {
+                    patch: self.catalog.patch.clone(),
+                    cache_dir: String::new(),
+                    champions_count: self.catalog.champions.len() as u32,
+                    items_count: self.catalog.items.len() as u32,
+                    runes_count: self.catalog.runes.len() as u32,
+                    augments_count: self.catalog.augments.len() as u32,
+                    loaded_from_network: false,
+                },
+            ))
+        }
+    }
+
+    struct NoopLeague;
+
+    #[async_trait]
+    impl LeagueClientPort for NoopLeague {
+        async fn import_runes(
+            &self,
+            _champion_id: ChampionId,
+            _runes: &RunePageSetup,
+        ) -> Result<String, CoreError> {
+            Ok("ok".into())
+        }
+
+        async fn import_summoner_spells(
+            &self,
+            _champion_id: ChampionId,
+            _spells: [SummonerSpellId; 2],
+        ) -> Result<String, CoreError> {
+            Ok("ok".into())
+        }
+
+        async fn import_item_set(
+            &self,
+            _champion_id: ChampionId,
+            _setup: &ItemSetSetup,
+        ) -> Result<String, CoreError> {
+            Ok("ok".into())
+        }
+    }
+
+    fn catalog_with_off_meta_roles() -> StaticCatalog {
+        let mut catalog = fallback_catalog();
+        if !catalog.champions.iter().any(|c| c.id == ChampionId(20)) {
+            catalog.champions.push(ChampionSummary {
+                id: ChampionId(20),
+                key: "Nunu".into(),
+                name: "Nunu & Willump".into(),
+                title: "the Boy and His Yeti".into(),
+                tags: vec!["Tank".into(), "Mage".into()],
+                icon_url: String::new(),
+            });
+        }
+        catalog.recommended_runes.push(RecommendedRuneEntry {
+            champion_id: ChampionId(20),
+            map_id: 11,
+            position: "MIDDLE".into(),
+            is_default: false,
+            primary_style_id: 8000,
+            sub_style_id: 8200,
+            perk_ids: vec![RuneId(8010)],
+            summoner_spell_ids: vec![SummonerSpellId(4), SummonerSpellId(14)],
+        });
+        catalog.role_play_rates.push(ChampionRoleRate {
+            champion_id: ChampionId(20),
+            role: Role::Mid,
+            play_rate: 8.1,
+        });
+        catalog.role_play_rates.push(ChampionRoleRate {
+            champion_id: ChampionId(103),
+            role: Role::Mid,
+            play_rate: 99.9,
+        });
+        catalog
+    }
+
+    fn sample_build() -> ChampionBuild {
+        ChampionBuild {
+            champion_id: ChampionId(103),
+            mode: GameMode::RankedSolo,
+            role: Some(Role::Mid),
+            patch: "16.24.1".into(),
+            win_rate: 51.4,
+            pick_rate: 3.6,
+            runes: RunePageSetup {
+                name: "diff • CN Meta #103".into(),
+                primary_style_id: 8100,
+                sub_style_id: 8200,
+                selected_perk_ids: vec![RuneId(8112), RuneId(8139), RuneId(8137)],
+            },
+            summoner_spells: [SummonerSpellId(4), SummonerSpellId(14)],
+            skill_order: vec![SkillKey::Q; 18],
+            items: ItemBuildPath {
+                starter: vec![ItemId(1056)],
+                boots: vec![ItemId(3020)],
+                core: vec![ItemId(3118), ItemId(4645), ItemId(3157)],
+                situational: vec![],
+            },
+            matchups: Vec::new(),
+            augments: Vec::new(),
+            analytics: BuildAnalytics::default(),
+        }
+    }
+
+    #[tokio::test]
+    async fn tier_list_does_not_fabricate_missing_roles_or_overwrite_real_rates() {
+        let catalog = catalog_with_off_meta_roles();
+        let entry = TierListEntry {
+            champion_id: ChampionId(103),
+            role: Some(Role::Mid),
+            tier: Tier::S,
+            win_rate: 51.4,
+            pick_rate: 3.6,
+            ban_rate: 0.5,
+            matches: 424_182,
+            counters: Vec::new(),
+            trend: 0,
+        };
+        let core = AppCore::new(
+            Arc::new(StubMeta {
+                entries: vec![entry],
+                build: sample_build(),
+            }),
+            Arc::new(StubAssets {
+                catalog: catalog.clone(),
+            }),
+            Arc::new(NoopLeague),
+        );
+        *core.catalog.write().await = Arc::new(catalog);
+
+        let entries = core
+            .get_tier_list(&TierListFilter {
+                mode: GameMode::RankedSolo,
+                role: None,
+                rank: RankTier::EmeraldPlus,
+                search: None,
+            })
+            .await
+            .expect("tier list");
+
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].champion_id, ChampionId(103));
+        assert_eq!(entries[0].pick_rate, 3.6);
+        assert!(
+            !entries
+                .iter()
+                .any(|entry| entry.champion_id == ChampionId(20)),
+            "Nunu mid must not be synthesized when the provider has no data for it"
+        );
+    }
+
+    #[tokio::test]
+    async fn champion_build_keeps_real_cn_snapshot_runes_spells_and_pick_rate() {
+        let mut catalog = catalog_with_off_meta_roles();
+        catalog.recommended_runes.push(RecommendedRuneEntry {
+            champion_id: ChampionId(103),
+            map_id: 11,
+            position: "MIDDLE".into(),
+            is_default: true,
+            primary_style_id: 8000,
+            sub_style_id: 8200,
+            perk_ids: vec![RuneId(8005)],
+            summoner_spell_ids: vec![SummonerSpellId(4), SummonerSpellId(12)],
+        });
+        let core = AppCore::new(
+            Arc::new(StubMeta {
+                entries: Vec::new(),
+                build: sample_build(),
+            }),
+            Arc::new(StubAssets {
+                catalog: catalog.clone(),
+            }),
+            Arc::new(NoopLeague),
+        );
+        *core.catalog.write().await = Arc::new(catalog);
+
+        let build = core
+            .get_champion_build(ChampionId(103), GameMode::RankedSolo, Some(Role::Mid))
+            .await
+            .expect("champion build");
+
+        assert_eq!(build.runes.name, "diff • CN Meta #103");
+        assert_eq!(build.runes.primary_style_id, 8100);
+        assert_eq!(
+            build.runes.selected_perk_ids,
+            vec![RuneId(8112), RuneId(8139), RuneId(8137)]
+        );
+        assert_eq!(
+            build.summoner_spells,
+            [SummonerSpellId(4), SummonerSpellId(14)]
+        );
+        assert_eq!(build.pick_rate, 3.6);
+    }
 }

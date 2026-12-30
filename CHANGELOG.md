@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Added
+- `diff-server --sync-tencent` stores Tencent 101 Summoner's Rift rankings and champion builds/runes/spells/skills/matchups in SQLite (`tencent_rankings`, `tencent_champion_payloads`, `tencent_meta`) and exports the aggregated `meta-dataset.json`; `--export` and the HTTP server prefer the stored Tencent snapshot when present.
 - Draft keeps team rosters and damage estimates visible in Picks, Builds and In-game. Compare projected picks, filter by matchup and sync the displayed item order.
 - Standalone Draft preview with simulated picks, a Patyna match header, pick impact comparisons and the shared Builds editor. Run `cargo run --locked -p diff-desktop --example draft-preview --features draft-preview` without connecting to League.
 - End-to-end live League Client & Live Client Data integration for the **Draft** view:
@@ -15,6 +16,7 @@
 - Enabled live League Client detection by default (`UserConfig::default().mock_mode = false`), added immediate LCU state re-sync when turning off Mock Mode, and added a quick **LCU detected · Go Live** switch in the Draft masthead.
 
 ### Fixed
+- Tier List no longer fabricates hash-derived stats and S+ entries for champion-role combinations missing from the active dataset (such as Nunu mid), and Builds/Tier List keep real snapshot runes, summoner spells and pick rates instead of overwriting them with CommunityDragon recommendations or stale Meraki play rates.
 - Aligned real LCU 5v5 team slots by assigned role (and inferred enemy champion role when Riot hides enemy positions) instead of raw pick-order indices.
 - Merged completed `ban` actions from LCU `session.actions` alongside `session.bans` so Ranked bans appear immediately during Ban phase, ignored `Delete` Champ Select events on lobby exit, and cleared stale draft state on dodge or match end.
 - Preserved user candidate browsing and ally-role inspection across frequent LCU WebSocket ticks with deduplicated, sequence-guarded draft analysis, tier list, and build requests.

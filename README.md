@@ -146,6 +146,9 @@ cargo run -p diff-server
 # One-shot Riot Match-V5 sync & export to meta-dataset.json
 $env:RIOT_API_KEY = "RGAPI-..."
 cargo run -p diff-server -- --sync
+
+# One-shot Tencent 101 Summoner's Rift sync & export to meta-dataset.json
+cargo run -p diff-server -- --sync-tencent
 ```
 
 Point the desktop app to your server in **Settings → Meta Server URL**.
