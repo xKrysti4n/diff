@@ -8,11 +8,14 @@
 | Native suite | `cargo test-native` and `cargo lint-native` |
 | Type checking | `cargo check-native` |
 | Formatting | `cargo fmt --all -- --check` or `./scripts/check-format.ps1` |
+| Homepage and README | `python scripts/test-site.py` with Chrome and the Python `playwright` package installed |
 | Advisories and sources | `cargo deny check advisories sources` |
 | Installer and release scripts | `./scripts/test-installer.ps1` (after `cargo build-bundle`; checks Ed25519 verification, manifests and shim) |
 | Release packaging | `./scripts/package.ps1 -Version 0.0.1-local` (needs Inno Setup 6 and `vpk 1.2.161`; then `winget validate` on `dist/winget`) |
 
 [Windows CI](../.github/workflows/ci.yml) runs on pull requests, pushes to main and manual dispatch. Formatting diffs, security advisories and Clippy warnings (`-D warnings`) fail the build.
+
+The homepage test intercepts browser requests and serves local assets with the Pages content security policy. It checks the desktop and mobile layouts, keyboard and touch interactions, local README links and download destinations. Downloads must stay available when release metadata is unavailable. The test does not contact League, run an installer or publish to Pages.
 
 ## End-to-end scenarios
 

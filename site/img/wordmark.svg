@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 75 31" fill="#f3f8e9">
+  <title>diff</title>
+  <path fill-rule="evenodd" d="M14 1h8v30H4v-2H2v-2H0V14h2v-2h2v-2h10zm0 15H9v1H8v7h1v1h5z"/>
+  <path d="M25 10h8v21h-8zM38 31V16h-3v-6h3V5h2V3h2V1h13v6h-8v1h-1v2h8v6h-8v15zm20 0V16h-2v-6h2V5h2V3h2V1h13v6h-8v1h-1v2h8v6h-8v15z"/>
+  <path fill="#71f3bc" d="M25 0h8v7h-8z"/>
+</svg>

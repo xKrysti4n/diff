@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Changed
+
+- The homepage now follows Patyna Valley from morning to night. Choose a sky, save a wallpaper, preview the desktop and try draft, HUD and ARAM Mayhem demos without connecting to League. The README includes a theme-aware banner and an illustrated Tab preview.
+
 ## 0.5.2
 
 ### Added
